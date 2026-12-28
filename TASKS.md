@@ -104,12 +104,12 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | S1 | 验证 VSS 与 WIMGAPI | T00、E01 | agent，需管理员虚拟机 | 待办 |
 | S2 | 验证 PE 运行环境 | T00、E01 | agent，需 ADK 与虚拟机 | 待办 |
 | S3 | 验证磁盘与引导行为 | S2 | agent，需虚拟机 | 待办 |
-| T10 | 清单格式与读取校验 | T00 | agent | 待办 |
-| T11 | 容量与分区布局计算 | T00 | agent | 待办 |
-| T12 | 设备枚举与文件身份 | T00 | agent | 待办 |
+| T10 | 清单格式与读取校验 | T00 | agent | 进行中 |
+| T11 | 容量与分区布局计算 | T00 | agent | 进行中 |
+| T12 | 设备枚举与文件身份 | T00 | agent | 进行中 |
 | T13 | 保护规则、操作计划与确认 | T11、T12 | agent | 待办 |
-| T14 | 操作记录与诊断 | T00 | agent | 待办 |
-| T15 | 交互规范、文案与共用控件 | T00 | agent，维护者审阅 | 待办 |
+| T14 | 操作记录与诊断 | T00 | agent | 进行中 |
+| T15 | 交互规范、文案与共用控件 | T00 | agent，维护者审阅 | 进行中 |
 | T20 | VSS 组件 | S1 | agent | 待办 |
 | T21 | WIM 引擎 | S1 | agent | 待办 |
 | T22 | 备份读取与完整校验 | T10、T12、T21 | agent | 待办 |
