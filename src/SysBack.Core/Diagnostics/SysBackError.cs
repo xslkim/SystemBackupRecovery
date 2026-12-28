@@ -14,7 +14,6 @@ public enum SysBackErrorId
     VssFailed,
     WimFailed,
     DriveLetterFixFailed,
-    CloudSyncGuardFailed,
     RepartitionRequired,
     BootRepairRequired,
     Canceled

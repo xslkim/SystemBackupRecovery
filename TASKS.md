@@ -81,7 +81,7 @@ T00 建立下列契约的命名空间和签名，后续任务只实现。签名�
 | `IOperationJournal` | `Core/Diagnostics` | 每步先记意图，再记结果。写入位置须在计划范围外 | T14 |
 | `SysBackError` | `Core/Diagnostics` | 固定错误标识、原生错误码、阶段、处理建议 | T00、T14 |
 
-错误标识至少包含：`DeviceIdentityChanged`、`SourceConflict`、`BootDiskConflict`、`VolumeInUse`、`InsufficientSpace`、`BackupInvalid`、`VersionUnsupported`、`UnsupportedFile`、`VssFailed`、`WimFailed`、`DriveLetterFixFailed`、`CloudSyncGuardFailed`、`RepartitionRequired`、`BootRepairRequired`、`Canceled`。
+错误标识至少包含：`DeviceIdentityChanged`、`SourceConflict`、`BootDiskConflict`、`VolumeInUse`、`InsufficientSpace`、`BackupInvalid`、`VersionUnsupported`、`UnsupportedFile`、`VssFailed`、`WimFailed`、`DriveLetterFixFailed`、`RepartitionRequired`、`BootRepairRequired`、`Canceled`。
 
 每个任务提交前运行：
 
@@ -104,7 +104,6 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | S1 | 验证 VSS 与 WIMGAPI | T00、E01 | agent，需管理员虚拟机 | 待办 |
 | S2 | 验证 PE 运行环境 | T00、E01 | agent，需 ADK 与虚拟机 | 待办 |
 | S3 | 验证磁盘与引导行为 | S2 | agent，需虚拟机 | 待办 |
-| S4 | 验证云文件跳过与 OneDrive 暂停 | S1、S2 | agent，维护者提供测试账号 | 待办 |
 | T10 | 清单格式与读取校验 | T00 | agent | 待办 |
 | T11 | 容量与分区布局计算 | T00 | agent | 待办 |
 | T12 | 设备枚举与文件身份 | T00 | agent | 待办 |
@@ -114,7 +113,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | T20 | VSS 组件 | S1 | agent | 待办 |
 | T21 | WIM 引擎 | S1 | agent | 待办 |
 | T22 | 备份读取与完整校验 | T10、T12、T21 | agent | 待办 |
-| T23 | 在线备份流程 | S4、T13、T14、T20、T22 | agent | 待办 |
+| T23 | 在线备份流程 | T13、T14、T20、T22 | agent | 待办 |
 | T24 | Windows 端备份界面 | T15、T23 | agent | 待办 |
 | T30 | PE 介质构建脚本 | S2 | agent | 待办 |
 | T31 | PE 程序外壳、卷访问与解锁 | T12、T14、T15、T30 | agent | 待办 |
@@ -122,7 +121,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | T32 | U 盘写入器 | T30、T40 | agent | 待办 |
 | T33 | 介质制作界面 | T24、T32 | agent | 待办 |
 | T41 | 盘符映射、引导与 WinRE | S3、T12、T14 | agent | 待办 |
-| T45 | 云同步保护与恢复后检查 | S4、T24、T41 | agent | 待办 |
+| T45 | 恢复后检查 | T24、T41 | agent | 待办 |
 | T42 | 恢复流程 A/B | T22、T30、T40、T41、T45 | agent | 待办 |
 | T43 | 离线备份 | T23、T31 | agent | 待办 |
 | T44 | 恢复向导、只读演练与引导修复 | T31、T42、T43 | agent | 待办 |
@@ -133,17 +132,17 @@ dotnet test tests/SysBack.UI.Tests -c Release
 可并行的组：
 
 1. T00 之后：S1、S2、T10、T11、T12、T14、T15。
-2. S1 之后：T20、T21。S2 之后：S3、T30。S1 和 S2 都完成后：S4，它是 T23 的前置，应尽早做。
+2. S1 之后：T20、T21。S2 之后：S3、T30。
 3. T13、T14 与 S3 完成后：T40、T41 可与 T22、T23 同时进行。
 
-S1–S4 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
+S1–S3 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
 
 ## 6. M0：准备与技术验证
 
 ### E01 准备环境（维护者）
 
 - 安装 .NET 10 SDK、ADK 10.1.26100.9457、同版本 WinPE 附加组件和适用补丁。
-- 准备支持 UEFI、Secure Boot、vTPM、检查点和多虚拟磁盘的虚拟机软件。安装至少一台 Windows 11 x64 测试虚拟机，系统盘不小于 80 GiB，另加一块备份盘和一块空白盘，并保留干净检查点。为 S4 准备一个只含测试文件的微软账号。
+- 准备支持 UEFI、Secure Boot、vTPM、检查点和多虚拟磁盘的虚拟机软件。安装至少一台 Windows 11 x64 测试虚拟机，系统盘不小于 80 GiB，另加一块备份盘和一块空白盘，并保留干净检查点。
 - 验收：`dotnet --list-sdks` 显示 10.x；存在 `copype.cmd` 和 amd64 的 `winpe.wim`；虚拟机能从 ISO 启动。
 
 ### T00 解决方案骨架与共享契约
@@ -185,19 +184,7 @@ S1–S4 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
   7. `reagentc /setreimage` 与 `/enable /osguid` 离线执行后，首次启动时的 WinRE 状态。
 - 验收：七项均有结论；修正盘符映射后的系统能从新盘冷启动并登录。
 
-### S4 验证云文件跳过与 OneDrive 暂停
-
-- 文件：`spikes/S4-CloudFiles/`、`docs/decisions/S4.md`。依据 §3.5。
-- 使用专用测试账号和虚拟机，不使用任何人的真实 OneDrive。账号由维护者登录，凭据不写入仓库或日志。
-- 确认：
-  1. 从快照捕获时，能否区分未下载、已下载和始终保留的文件，通过 WIMGAPI 回调只跳过第一类，且不触发下载。
-  2. 未填充的云目录如何识别和跳过。
-  3. 离线设置 `DisableFileSyncNGSC` 后，首次启动时 OneDrive 是否完全不同步。
-  4. 不设置时，备份后新增的云端文件和被跳过的文件是否会被删除（对照组）。
-  5. 取消旧链接、解除限制、重新登录的安全顺序，确认云端文件不减少。
-- 验收：五项均有结论，并给出 T45 的操作顺序。第 3 或第 5 项不成立时标记阻塞。
-
-**关口 G0**：维护者审阅 S1–S4 结论，必要时修订 `PLAN.md`。相应结论未获认可前，不开始依赖它的任务。
+**关口 G0**：维护者审阅 S1–S3 结论，必要时修订 `PLAN.md`。相应结论未获认可前，不开始依赖它的任务。
 
 ## 7. M1–M4：实现
 
@@ -264,8 +251,8 @@ S1–S4 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
 ### T23 在线备份流程
 
 - 文件：`Windows/Backup/`、对应测试。依据 §3.1、§3.3。
-- 串联预检、快照、捕获、追加、哈希、清单、发布和清理。预检遇到 EFS 文件停止，遇到未下载的云文件则统计并跳过。另包含空间估算和防睡眠。
-- 验收（虚拟机）：运行中的 Windows 能生成可完整校验的备份；有未下载的云文件时备份成功且不触发下载，跳过数量和列表准确；快照创建后的修改不进入备份；空间耗尽、拔除目标盘、取消、强制结束进程后没有可被识别为有效的半成品；备份到源卷或其挂载点别名被拒绝。
+- 串联预检、快照、捕获、追加、哈希、清单、发布和清理。预检遇到 EFS 文件停止。另包含空间估算和防睡眠。
+- 验收（虚拟机）：运行中的 Windows 能生成可完整校验的备份；快照创建后的修改不进入备份；空间耗尽、拔除目标盘、取消、强制结束进程后没有可被识别为有效的半成品；备份到源卷或其挂载点别名被拒绝。
 
 ### T24 Windows 端备份界面
 
@@ -312,17 +299,17 @@ S1–S4 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
 - 盘符映射的二进制编码为独立纯函数，长度固定 24 字节。
 - 验收：编码用例通过；配置单元在任何失败路径都会卸载；BCD 指向 PE 或其他盘时报错；A 保留既有其他启动项和恢复分区；B 的 WinRE 能实际进入。
 
-### T45 云同步保护与恢复后检查
+### T45 恢复后检查
 
-- 文件：`Windows/CloudSync/`、`src/SysBack.App/PostRestore/`、对应测试。依据 §3.5 和 S4。
-- 复用 T41 的离线配置单元加载。检测映像中的 OneDrive，设置暂停策略并记录原值，把“恢复后检查”程序和公共桌面入口放入目标系统。
-- “恢复后检查”显示启动、盘符、WinRE、BitLocker 和 OneDrive 状态，引导用户完成 S4 确认的重新链接步骤。解除限制只能由用户点击，并还原原值。
-- 验收：原值不存在、为 0、为 1 三种情况均正确处理；写入失败时完成页明确提示断网；使用测试账号验证恢复并重新链接后，云端文件没有减少。
+- 文件：`src/SysBack.App/PostRestore/`、对应测试。依据 §3.5。
+- 复用 T41 的离线配置单元加载，把“恢复后检查”程序和公共桌面入口放入目标系统。
+- “恢复后检查”显示启动、盘符、WinRE 和 BitLocker 状态。
+- 验收：四项状态在已配置、缺失、待启用和失败时显示正确；程序或入口写入失败时完成页明确说明；不包含任何云同步或 OneDrive 逻辑。
 
 ### T42 恢复流程 A/B
 
 - 文件：`Windows/Restore/`、对应测试。依据 §5.2–§5.7。
-- 顺序固定：完整校验 → 计划 → 确认 → 复核 → 分区或格式化 → 应用 → 核对联接与盘符 → 云同步保护 → 引导 → WinRE → 自检。只接受 `VerifiedBackup` 和有效的 `Confirmation`。
+- 顺序固定：完整校验 → 计划 → 确认 → 复核 → 分区或格式化 → 应用 → 核对联接与盘符 → 引导 → WinRE → 自检。只接受 `VerifiedBackup` 和有效的 `Confirmation`。
 - 验收（虚拟机）：A 保留同盘数据分区；B 恢复到更大、等大和更小但足够的空白盘；两者移除介质后冷启动并登录；写入前的任何失败都使目标盘逐字节不变；应用或引导失败时不报告成功，重进 PE 可看到停在哪一步。
 
 ### T43 离线备份
@@ -359,7 +346,7 @@ S1–S4 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
 - 文件：`docs/`（不含 `decisions/`、`format/`、`testing/`）、`.github/`、`README.md`、`LICENSE` 等。依据 §9。
 - 用户手册、恢复手册、兼容性表、构建说明、第三方声明、变更记录、安全报告方式。CI 只运行模拟测试和构建。
 - 许可证、签名证书、代码托管位置由维护者决定，agent 不代为选择。
-- 验收：干净环境可按文档构建；发布包扫描不到微软 PE 文件、未许可驱动、私钥或个人数据；手册写明云文件、EFS、扩展属性和跨机型限制。
+- 验收：干净环境可按文档构建；发布包扫描不到微软 PE 文件、未许可驱动、私钥或个人数据；手册写明 EFS、扩展属性和跨机型限制。
 
 ## 9. 交付格式
 
@@ -381,7 +368,7 @@ S1–S4 争用同一虚拟机时，各用独立的虚拟机副本或检查点。
 
 | 事项 | 决定 |
 | --- | --- |
-| 未下载的 OneDrive 等云文件 | 跳过并继续备份，告知数量。恢复后默认暂停 OneDrive，由用户确认后恢复 |
+| 云文件与 OneDrive | 不处理：v1 不扫描、不跳过、不暂停，也不做恢复后的重新链接；S4 与 T45 的云同步内容已移出范围 |
 | 目标盘有无法解锁或识别的分区 | 提示用户需要重新分区，单独确认后可用模式 B 清空 |
 | 任一 VSS 写入器失败 | 停止在线备份，提示离线备份 |
 | 目标用户 | 初级用户能独立完成，遵守 §1.5 |

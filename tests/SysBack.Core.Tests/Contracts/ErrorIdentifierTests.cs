@@ -18,7 +18,6 @@ public sealed class ErrorIdentifierTests
         "VssFailed",
         "WimFailed",
         "DriveLetterFixFailed",
-        "CloudSyncGuardFailed",
         "RepartitionRequired",
         "BootRepairRequired",
         "Canceled",

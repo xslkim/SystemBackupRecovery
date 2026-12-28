@@ -9,7 +9,6 @@ public enum OperationPhase
     PartitionsReady,
     WindowsApplied,
     DriveMappingVerified,
-    CloudSyncProtected,
     BootChecked,
     AwaitingFirstBoot,
     FilesReadBack,

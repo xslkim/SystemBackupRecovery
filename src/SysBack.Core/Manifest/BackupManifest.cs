@@ -122,8 +122,6 @@ public sealed record BackupCapture
     public required IReadOnlyList<ImageCaptureSource> ImageSources { get; init; }
 
     public required SourceEncryptionState SourceEncryption { get; init; }
-
-    public required SkippedCloudFiles SkippedCloudFiles { get; init; }
 }
 
 public sealed record VssWriterStatus
@@ -140,14 +138,6 @@ public sealed record ImageCaptureSource
     public required string Source { get; init; }
 
     public required DateTimeOffset CapturedUtc { get; init; }
-}
-
-public sealed record SkippedCloudFiles
-{
-    public required int Count { get; init; }
-
-    /// <summary>云文件提供方名称（例如 "OneDrive"）。</summary>
-    public required IReadOnlyList<string> Providers { get; init; }
 }
 
 public enum ImageRole
