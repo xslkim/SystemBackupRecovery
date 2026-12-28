@@ -100,7 +100,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | ID | 任务 | 依赖 | 执行者 | 状态 |
 | --- | --- | --- | --- | --- |
 | E01 | 准备 SDK、ADK、虚拟机 | 无 | 维护者 | 待办 |
-| T00 | 解决方案骨架与共享契约 | E01 的 .NET 10 SDK | agent | 待办 |
+| T00 | 解决方案骨架与共享契约 | E01 的 .NET 10 SDK | agent | 完成 |
 | S1 | 验证 VSS 与 WIMGAPI | T00、E01 | agent，需管理员虚拟机 | 待办 |
 | S2 | 验证 PE 运行环境 | T00、E01 | agent，需 ADK 与虚拟机 | 待办 |
 | S3 | 验证磁盘与引导行为 | S2 | agent，需虚拟机 | 待办 |

@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SysBack.App/SysBack.App.csproj" />
+    <Project Path="src/SysBack.Core/SysBack.Core.csproj" />
+    <Project Path="src/SysBack.RE/SysBack.RE.csproj" />
+    <Project Path="src/SysBack.UI/SysBack.UI.csproj" />
+    <Project Path="src/SysBack.Windows/SysBack.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SysBack.Core.Tests/SysBack.Core.Tests.csproj" />
+    <Project Path="tests/SysBack.UI.Tests/SysBack.UI.Tests.csproj" />
+    <Project Path="tests/SysBack.VmTests/SysBack.VmTests.csproj" />
+    <Project Path="tests/SysBack.Windows.Tests/SysBack.Windows.Tests.csproj" />
+  </Folder>
+</Solution>

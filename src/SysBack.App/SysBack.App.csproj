@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>SysBack.App</RootNamespace>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SysBack.Core\SysBack.Core.csproj" />
+    <ProjectReference Include="..\SysBack.Windows\SysBack.Windows.csproj" />
+    <ProjectReference Include="..\SysBack.UI\SysBack.UI.csproj" />
+  </ItemGroup>
+</Project>

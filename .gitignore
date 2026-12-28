@@ -1,0 +1,32 @@
+# Build outputs
+[Bb]in/
+[Oo]bj/
+**/publish/
+TestResults/
+*.trx
+*.user
+*.suo
+.vs/
+
+# Native build intermediates
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.tlog
+*.lastbuildstate
+*.pch
+*.iobj
+*.ipdb
+
+# Local test or tooling artifacts
+*.partial/
+
+# Media and payload artifacts (never commit)
+payload/
+*.wim
+*.iso
+*.vhdx
+*.vhd
+*.vmdk
+*.vdi
