@@ -109,9 +109,9 @@ dotnet test tests/SysBack.UI.Tests -c Release
 
 | ID | 任务 | 依赖 | 执行者 | 状态 |
 | --- | --- | --- | --- | --- |
-| E01 | [建立 VMware 隔离环境并验收回退](#e01-建立-vmware-隔离环境并验收回退维护者) | 无 | 维护者 | 待办 |
+| E01 | [建立 VMware 隔离环境并验收回退](#e01-建立-vmware-隔离环境并验收回退维护者) | 无 | 维护者 | 完成 |
 | T00 | [解决方案骨架与共享契约](#t00-解决方案骨架与共享契约) | 无 | agent | 完成 |
-| S1 | [验证 VSS 与 WIMGAPI](#s1-验证-vss-与-wimgapi) | T00、E01 | agent，需管理员虚拟机 | 待办 |
+| S1 | [验证 VSS 与 WIMGAPI](#s1-验证-vss-与-wimgapi) | T00、E01 | agent，需管理员虚拟机 | 进行中 |
 | S2 | [验证 PE 运行环境](#s2-验证-pe-运行环境) | T00、E01 | agent，需 ADK 与虚拟机 | 待办 |
 | S3 | [验证磁盘与引导行为](#s3-验证磁盘与引导行为) | S2 | agent，需虚拟机 | 待办 |
 | T10 | [清单格式与读取校验](#t10-清单格式与读取校验) | T00 | agent | 完成 |
@@ -153,12 +153,12 @@ dotnet test tests/SysBack.UI.Tests -c Release
 工作目录为 `.local/vmware/`、`.local/media/` 和 `.local/runs/`。依据 §2、§8，按以下顺序检查。
 
 - [x] 已查到第 3 节列出的 SDK、ADK、WinPE 附加组件与 VMware Workstation Pro，已定位 `copype.cmd` 和 amd64 的 `winpe.wim`。
-- [ ] 创建来宾前，将 `/.local/` 加入本仓库 `.git/info/exclude`。用 `git check-ignore` 核对 VMX、VMDK、NVRAM、快照、日志和 ISO 均被排除。核算宿主剩余空间，计入快照增量和导出结果。
-- [ ] 核对 ADK、WinPE 版本与适用补丁，在专用副本生成参考 WinPE ISO。此处只验证环境，产品救援 ISO 由 T30 构建。
-- [ ] 首台来宾用 Windows 11 x64、UEFI、Secure Boot、vTPM 2.0，建议 4 个虚拟 CPU 和 6 GiB 内存。按需加密虚拟机，凭据单独保存。按第 2 节关闭直通和共享。其他系统按 §1.3 分批验证。
-- [ ] 创建三块文件型 VMDK。建议系统盘 128 GiB，GPT，Windows 分区至少 80 GiB，另建保留分区并保存合成文件及摘要。备份盘 128 GiB、NTFS，放备份、日志、暂存和 ESP 副本，始终禁止选为恢复目标。换盘目标为 160 GiB 空白盘，后续换用等大、较小但足够和空间不足的盘。只读 ISO 通过虚拟光驱接入。
-- [ ] 分别启动来宾 Windows 和参考 PE。逐盘核对身份、角色、容量及扇区大小，确认只见预期设备。保留未安装 ADK 的干净 Windows 关机快照供 T33 使用，所有可写盘均纳入快照。
-- [ ] 用合成标记验证一次关机快照回退，核对系统盘和备份盘均已回退、空白盘仍为空白。先导出需要保留的结果，再回退。
+- [x] 创建来宾前，将 `/.local/` 加入本仓库 `.git/info/exclude`。用 `git check-ignore` 核对 VMX、VMDK、NVRAM、快照、日志和 ISO 均被排除。核算宿主剩余空间，计入快照增量和导出结果。
+- [x] 核对 ADK、WinPE 版本与适用补丁，在专用副本生成参考 WinPE ISO。此处只验证环境，产品救援 ISO 由 T30 构建。
+- [x] 首台来宾用 Windows 11 x64、UEFI、Secure Boot、vTPM 2.0，建议 4 个虚拟 CPU 和 6 GiB 内存。按需加密虚拟机，凭据单独保存。按第 2 节关闭直通和共享。其他系统按 §1.3 分批验证。
+- [x] 创建三块文件型 VMDK。建议系统盘 128 GiB，GPT，Windows 分区至少 80 GiB，另建保留分区并保存合成文件及摘要。备份盘 128 GiB、NTFS，放备份、日志、暂存和 ESP 副本，始终禁止选为恢复目标。换盘目标为 160 GiB 空白盘，后续换用等大、较小但足够和空间不足的盘。只读 ISO 通过虚拟光驱接入。
+- [x] 分别启动来宾 Windows 和参考 PE。逐盘核对身份、角色、容量及扇区大小，确认只见预期设备。保留未安装 ADK 的干净 Windows 关机快照供 T33 使用，所有可写盘均纳入快照。
+- [x] 用合成标记验证一次关机快照回退，核对系统盘和备份盘均已回退、空白盘仍为空白。先导出需要保留的结果，再回退。
 
 以上各项通过并有脱敏记录后，E01 才能标为完成。T23 的备份快照由 T23 验收。
 
