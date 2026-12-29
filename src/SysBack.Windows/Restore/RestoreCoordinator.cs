@@ -1,0 +1,713 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SysBack.Core.Diagnostics;
+using SysBack.Core.Execution;
+using SysBack.Core.Imaging;
+using SysBack.Core.Manifest;
+using SysBack.Core.Planning;
+using SysBack.Windows.Backups;
+using SysBack.Windows.Boot;
+
+namespace SysBack.Windows.Restore;
+
+/// <summary>
+/// 模式 A（保留其他分区只恢复 Windows）与模式 B（整盘清空重建 GPT 恢复）端到端恢复协调器
+/// （PLAN.md §3.5、§5.2–§5.7；TASKS.md T42）。
+/// </summary>
+public sealed class RestoreCoordinator
+{
+    private const string DefaultWinPePostRestoreSourceDir = @"X:\Program Files\SysBack\PostRestore";
+
+    private static readonly string[] KnownSystemJunctionRelativePaths =
+    [
+        "Documents and Settings",
+        @"Users\Default User",
+        @"ProgramData\Application Data",
+        @"ProgramData\Desktop",
+        @"ProgramData\Documents"
+    ];
+
+    private static readonly JsonSerializerOptions PostRestoreContextJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private readonly IStorageExecutor _storageExecutor;
+    private readonly IWimEngine _wimEngine;
+    private readonly IRestoreTargetVolumeBinder _volumeBinder;
+    private readonly EspArchiver _espArchiver;
+    private readonly OfflineMountedDevicesService _mountedDevicesService;
+    private readonly UefiBootService _uefiBootService;
+    private readonly WinReConfigurationService _winReService;
+
+    public RestoreCoordinator(
+        IStorageExecutor storageExecutor,
+        IWimEngine wimEngine,
+        IRestoreTargetVolumeBinder? volumeBinder = null,
+        EspArchiver? espArchiver = null,
+        OfflineMountedDevicesService? mountedDevicesService = null,
+        UefiBootService? uefiBootService = null,
+        WinReConfigurationService? winReService = null)
+    {
+        ArgumentNullException.ThrowIfNull(storageExecutor);
+        ArgumentNullException.ThrowIfNull(wimEngine);
+
+        _storageExecutor = storageExecutor;
+        _wimEngine = wimEngine;
+        _volumeBinder = volumeBinder ?? new Win32RestoreTargetVolumeBinder();
+        _espArchiver = espArchiver ?? new EspArchiver();
+        _mountedDevicesService = mountedDevicesService ?? new OfflineMountedDevicesService();
+        _uefiBootService = uefiBootService ?? new UefiBootService();
+        _winReService = winReService ?? new WinReConfigurationService();
+    }
+
+    public async Task<RestoreExecutionResult> ExecuteRestoreAsync(
+        RestoreExecutionRequest request,
+        IOperationJournal journal,
+        IProgress<RestoreProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(journal);
+        ArgumentNullException.ThrowIfNull(request.VerifiedBackup);
+        ArgumentNullException.ThrowIfNull(request.Plan);
+        ArgumentNullException.ThrowIfNull(request.Confirmation);
+        ArgumentNullException.ThrowIfNull(request.ConfirmedSnapshot);
+
+        if (request.Plan.Kind is not (OperationKind.RestoreModeA or OperationKind.RestoreModeB))
+        {
+            throw new ArgumentException("RestoreCoordinator only executes RestoreModeA or RestoreModeB plans.", nameof(request));
+        }
+
+        Guid operationId = Guid.NewGuid();
+        OperationPhase currentPhase = OperationPhase.Verified;
+        var modifiedScopes = new List<string>();
+        PlanStep? currentStep = null;
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // 1. Pre-write revalidation of handle-locked VerifiedBackup & Confirmation (ZERO target writes on failure!)
+            progress?.Report(new RestoreProgress(OperationPhase.Verified, "正在写入前再次复核备份句柄身份与用户确认…", 3));
+            request.VerifiedBackup.ReverifyOpenIdentity();
+
+            ConfirmationManager.ValidateForExecution(
+                request.Plan,
+                request.Confirmation,
+                request.ConfirmedSnapshot,
+                new ConfirmedSourceIdentity.Backup(request.VerifiedBackup.BackupIdentity));
+
+            currentPhase = OperationPhase.Confirmed;
+
+            if (string.IsNullOrWhiteSpace(request.OutOfScopeWorkspaceDirectory))
+            {
+                throw CreateError(SysBackErrorId.SourceConflict, currentPhase, "OutOfScopeWorkspaceDirectory is required.");
+            }
+
+            string workRoot = Path.Combine(
+                Path.GetFullPath(request.OutOfScopeWorkspaceDirectory),
+                $"restore-{DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}-{operationId.ToString("N")[..8]}");
+            Directory.CreateDirectory(workRoot);
+
+            int targetDiskNumber = request.Plan.Steps[0].Target.DiskNumber;
+            PlanStep applyWinStep = FindRequiredStep(request.Plan, "apply-windows-image");
+            PlanStep bootStep = FindRequiredStep(request.Plan, "rebuild-uefi-boot");
+            PlanStep mountedDevStep = request.Plan.Steps.FirstOrDefault(s => s.StepKey is "verify-mounted-devices" or "fix-mounted-devices")
+                ?? throw CreateError(SysBackErrorId.BackupInvalid, currentPhase, "Plan is missing MountedDevices step.");
+            PlanStep? archiveEspStep = request.Plan.Steps.FirstOrDefault(s => s.StepKey == "archive-existing-esp");
+            PlanStep? winReStep = request.Plan.Steps.FirstOrDefault(s => s.StepKey == "deploy-and-configure-winre");
+
+            ByteRange windowsRange = applyWinStep.WriteRange;
+            ByteRange espRange = bootStep.WriteRange;
+            ByteRange? winReRange = winReStep?.WriteRange;
+
+            await journal.WriteEventAsync(new OperationJournalEntry
+            {
+                OperationId = operationId,
+                TaskKind = request.Plan.Kind,
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Kind = JournalEntryKind.OperationStarted,
+                Phase = OperationPhase.Confirmed,
+                Message = $"Starting {request.Plan.Kind} for backup {request.VerifiedBackup.Manifest.BackupId:D} onto disk {targetDiskNumber}."
+            }, cancellationToken).ConfigureAwait(false);
+
+            // 2. Mode A Reusing Existing ESP: MUST archive & SHA-256 verify ESP to external media BEFORE any destructive disk/volume write!
+            EspArchiveResult? espArchiveResult = null;
+            if (archiveEspStep is not null)
+            {
+                currentStep = archiveEspStep;
+                progress?.Report(new RestoreProgress(OperationPhase.Confirmed, "正在格式化前独立留档并核验现有启动分区文件…", 8));
+
+                await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, archiveEspStep,
+                    "Archiving existing ESP files to out-of-scope workspace before any target write.", cancellationToken).ConfigureAwait(false);
+
+                string espArchiveDir = Path.Combine(workRoot, "esp-archive");
+                using (IDisposableRestoreVolumeLease preEspLease = _volumeBinder.MountExistingEspReadOnlyForArchive(targetDiskNumber, espRange))
+                {
+                    espArchiveResult = _espArchiver.ArchiveAndVerifyEsp(preEspLease.RootDirectoryPath, espArchiveDir);
+                }
+
+                await WriteStepResultAsync(journal, operationId, request.Plan.Kind, currentPhase, archiveEspStep,
+                    $"Archived and SHA-256 verified {espArchiveResult.ArchivedFileCount} ESP files ({espArchiveResult.TotalArchivedBytes} bytes).", cancellationToken).ConfigureAwait(false);
+            }
+
+            // 3. Destructive Storage Execution (Mode A format / optional new ESP, or Mode B Clear -> GPT -> ESP/MSR/Windows/optional WinRE)
+            currentPhase = OperationPhase.WriteStarted;
+            progress?.Report(new RestoreProgress(currentPhase, "正在按确认计划准备目标分区…", 15));
+
+            var storageProg = new SynchronousProgress<StorageExecutionProgress>(sp =>
+            {
+                string desc = RestoreJournalRecoveryInspector.DescribeStepImpact(sp.StepKey);
+                if (!modifiedScopes.Contains(desc, StringComparer.Ordinal))
+                {
+                    modifiedScopes.Add(desc);
+                }
+            });
+
+            await _storageExecutor.ExecuteAsync(request.Plan, request.Confirmation, storageProg, cancellationToken).ConfigureAwait(false);
+            if (modifiedScopes.Count == 0)
+            {
+                modifiedScopes.Add(request.Plan.Kind == OperationKind.RestoreModeA
+                    ? "目标硬盘 Windows 系统分区已被格式化清空"
+                    : "目标硬盘原有分区表已被清空并重建新分区");
+            }
+
+            currentPhase = OperationPhase.PartitionsReady;
+
+            // 4. Bind newly formatted target partitions and mount temporary drive letters
+            using BoundRestoreVolumesSession boundTargets = _volumeBinder.BindAndMountFormattedTargets(
+                targetDiskNumber,
+                espRange,
+                windowsRange,
+                winReRange);
+
+            string wimTempDir = Path.Combine(workRoot, "wim-temp");
+            Directory.CreateDirectory(wimTempDir);
+
+            // 5. Role-based WIM Image Application (NEVER hardcode image 2 = WinRE; look up actual index by ImageRole!)
+            ManifestImage windowsImage = request.VerifiedBackup.Manifest.Images.FirstOrDefault(i => i.Role == ImageRole.Windows)
+                ?? throw CreateError(SysBackErrorId.BackupInvalid, currentPhase, "Backup manifest contains no Windows role image.");
+
+            request.VerifiedBackup.ReverifyOpenIdentity();
+            currentStep = applyWinStep;
+            AddModifiedScopeOnce(modifiedScopes, RestoreJournalRecoveryInspector.DescribeStepImpact(applyWinStep.StepKey));
+
+            await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, applyWinStep,
+                $"Applying Windows WIM image index {windowsImage.Index} to target Windows partition.", cancellationToken).ConfigureAwait(false);
+
+            var wimApplyProg = new SynchronousProgress<WimProgress>(wp =>
+            {
+                int? pct = wp.Percent.HasValue ? 22 + (int)Math.Round(wp.Percent.Value * 0.55) : null;
+                progress?.Report(new RestoreProgress(OperationPhase.PartitionsReady, "正在还原 Windows 系统文件（含完整性核对）…", pct, wp.CurrentPath));
+            });
+
+            // Never auto-retry on WIM apply failure (§5.7, T42)
+            await _wimEngine.ApplyImageAsync(new WimApplyRequest
+            {
+                WimPath = request.VerifiedBackup.WimPath,
+                ImageIndex = windowsImage.Index,
+                TargetRootPath = boundTargets.WindowsRootPath,
+                TemporaryPath = wimTempDir
+            }, wimApplyProg, cancellationToken).ConfigureAwait(false);
+
+            await WriteStepResultAsync(journal, operationId, request.Plan.Kind, OperationPhase.WindowsApplied, applyWinStep,
+                "Windows WIM image applied and verified.", cancellationToken).ConfigureAwait(false);
+
+            currentPhase = OperationPhase.WindowsApplied;
+
+            // Optional separate WinRE WIM image application in Mode B (using actual ManifestImage.Index where Role == ImageRole.WinRe!)
+            if (request.Plan.Kind == OperationKind.RestoreModeB &&
+                winReStep is not null &&
+                !string.IsNullOrWhiteSpace(boundTargets.WinReRootPath) &&
+                request.VerifiedBackup.Manifest.WinRe.Kind == WinReKind.SeparateImage)
+            {
+                ManifestImage? separateWinReImage = request.VerifiedBackup.Manifest.Images.FirstOrDefault(i => i.Role == ImageRole.WinRe);
+                if (separateWinReImage is not null)
+                {
+                    currentStep = winReStep;
+                    progress?.Report(new RestoreProgress(currentPhase, "正在还原系统自带恢复环境分区文件…", 80));
+
+                    await _wimEngine.ApplyImageAsync(new WimApplyRequest
+                    {
+                        WimPath = request.VerifiedBackup.WimPath,
+                        ImageIndex = separateWinReImage.Index,
+                        TargetRootPath = boundTargets.WinReRootPath,
+                        TemporaryPath = wimTempDir
+                    }, progress: null, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            // 6. Verify system junctions (WIM_FLAG_NO_RP_FIX) WITHOUT following reparse points, then verify/patch offline MountedDevices!
+            char expectedDriveLetter = ParseExpectedWindowsDriveLetter(request.VerifiedBackup.Manifest.Source.WindowsDriveLetter);
+            VerifyRestoredSystemJunctionsDoNotLeakPeDriveLetters(boundTargets.WindowsRootPath, expectedDriveLetter);
+
+            currentStep = mountedDevStep;
+            progress?.Report(new RestoreProgress(currentPhase, "正在核对并修正系统盘符离线注册表映射…", 84));
+            await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, mountedDevStep,
+                $"Verifying or patching offline SYSTEM\\MountedDevices for {expectedDriveLetter}: -> {boundTargets.TargetWindowsPartitionGuid:D}.", cancellationToken).ConfigureAwait(false);
+
+            string hiveBackupDir = Path.Combine(workRoot, "system-hive-backup");
+            MountedDevicesFixResult mountedFix = _mountedDevicesService.VerifyOrPatchOfflineDriveLetter(
+                boundTargets.WindowsRootPath,
+                expectedDriveLetter,
+                boundTargets.TargetWindowsPartitionGuid,
+                hiveBackupDir);
+
+            AddModifiedScopeOnce(modifiedScopes, RestoreJournalRecoveryInspector.DescribeStepImpact(mountedDevStep.StepKey));
+            await WriteStepResultAsync(journal, operationId, request.Plan.Kind, OperationPhase.DriveMappingVerified, mountedDevStep,
+                $"MountedDevices verified (alreadyMatching={mountedFix.GuidWasAlreadyMatching}, removedConflicts={mountedFix.RemovedConflictingValueNames.Count}).", cancellationToken).ConfigureAwait(false);
+
+            currentPhase = OperationPhase.DriveMappingVerified;
+
+            // 7. Rebuild UEFI Boot & verify binary BCD store targets strictly (never auto-retry!)
+            currentStep = bootStep;
+            progress?.Report(new RestoreProgress(currentPhase, "正在重建启动分区引导并校验二进制启动配置…", 90));
+            AddModifiedScopeOnce(modifiedScopes, RestoreJournalRecoveryInspector.DescribeStepImpact(bootStep.StepKey));
+
+            await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, bootStep,
+                "Rebuilding UEFI boot files and verifying binary BCD hive device targets.", cancellationToken).ConfigureAwait(false);
+
+            UefiBootRebuildResult bootResult = _uefiBootService.RebuildAndVerifyUefiBoot(new UefiBootRebuildRequest
+            {
+                WindowsVolumeRootPath = boundTargets.WindowsRootPath,
+                EspVolumeRootPath = boundTargets.EspRootPath,
+                TargetDiskGuid = boundTargets.TargetDiskGuid,
+                TargetEspPartitionGuid = boundTargets.TargetEspPartitionGuid,
+                TargetWindowsPartitionGuid = boundTargets.TargetWindowsPartitionGuid,
+                UseBootEx2023Chain = request.UseBootEx2023Chain,
+                AllowOverwriteThirdPartyFallbackBootx64 = request.AllowOverwriteThirdPartyFallbackBootx64
+            });
+
+            await WriteStepResultAsync(journal, operationId, request.Plan.Kind, OperationPhase.BootChecked, bootStep,
+                $"UEFI boot verified (loader={bootResult.DefaultOsLoaderGuid:D}, bootEx={bootResult.UsedBootEx2023Chain}).", cancellationToken).ConfigureAwait(false);
+
+            currentPhase = OperationPhase.BootChecked;
+
+            // 8. WinRE check (Mode A) or offline provisioning + release temporary R: mount & enforce 0x8000000000000001 (Mode B)
+            progress?.Report(new RestoreProgress(currentPhase, "正在检查或配置系统自带恢复环境…", 94));
+            WinReConfigurationResult winReResult;
+
+            if (request.Plan.Kind == OperationKind.RestoreModeA)
+            {
+                winReResult = _winReService.InspectModeAPreservedWinRe(
+                    boundTargets.WindowsRootPath,
+                    boundTargets.HasPreservedRecoveryPartitionOnDisk);
+            }
+            else if (winReStep is not null && !string.IsNullOrWhiteSpace(boundTargets.WinReRootPath))
+            {
+                currentStep = winReStep;
+                AddModifiedScopeOnce(modifiedScopes, RestoreJournalRecoveryInspector.DescribeStepImpact(winReStep.StepKey));
+                await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, winReStep,
+                    "Configuring Mode B WinRE image and offline reagentc registration.", cancellationToken).ConfigureAwait(false);
+
+                winReResult = _winReService.ConfigureModeBWinRe(
+                    boundTargets.WindowsRootPath,
+                    boundTargets.WinReRootPath,
+                    bootResult.DefaultOsLoaderGuid);
+
+                boundTargets.ReleaseWinReMountEarly();
+
+                await WriteStepResultAsync(journal, operationId, request.Plan.Kind, winReResult.Phase, winReStep,
+                    $"Mode B WinRE state={winReResult.State} (setRc={winReResult.SetReimageExitCode}, enableRc={winReResult.EnableExitCode}).", cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                winReResult = _winReService.ConfigureModeBWinRe(
+                    boundTargets.WindowsRootPath,
+                    mountedWinReRootPath: null,
+                    bootResult.DefaultOsLoaderGuid);
+            }
+
+            // 9. Offline deployment of T45 PostRestore checker & Public Desktop shortcut (non-fatal warning if unavailable/fails!)
+            progress?.Report(new RestoreProgress(currentPhase, "正在向目标系统投放“恢复后检查”桌面入口…", 97));
+            (bool postRestoreOk, string? postRestoreWarn, IReadOnlyList<string> manualSteps) = TryDeployPostRestoreOffline(
+                boundTargets.WindowsRootPath,
+                expectedDriveLetter,
+                request.Plan.Kind == OperationKind.RestoreModeA ? "ModeA" : "ModeB",
+                winReResult.State,
+                request.VerifiedBackup.Manifest.Capture.SourceEncryption == SourceEncryptionState.UnlockedCaptured,
+                request.PostRestoreSourceDirectory ?? DefaultWinPePostRestoreSourceDir);
+
+            // 10. Final post-write self-check before declaring AwaitingFirstBoot (§3.6, §5.7)
+            PerformFinalOfflineSelfCheck(boundTargets.WindowsRootPath, boundTargets.EspRootPath);
+
+            currentPhase = OperationPhase.AwaitingFirstBoot;
+            await journal.WriteEventAsync(new OperationJournalEntry
+            {
+                OperationId = operationId,
+                TaskKind = request.Plan.Kind,
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Kind = JournalEntryKind.OperationCompleted,
+                Phase = OperationPhase.AwaitingFirstBoot,
+                Message = "Restore write and boot verification completed; awaiting cold first boot confirmation."
+            }, CancellationToken.None).ConfigureAwait(false);
+            await journal.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+
+            progress?.Report(new RestoreProgress(OperationPhase.AwaitingFirstBoot, "恢复写入完成，待首次启动确认", 100));
+
+            return new RestoreExecutionResult
+            {
+                FinalPhase = OperationPhase.AwaitingFirstBoot,
+                TargetDiskGuid = boundTargets.TargetDiskGuid,
+                TargetEspPartitionGuid = boundTargets.TargetEspPartitionGuid,
+                TargetWindowsPartitionGuid = boundTargets.TargetWindowsPartitionGuid,
+                TargetWinRePartitionGuid = boundTargets.TargetWinRePartitionGuid,
+                EspArchive = espArchiveResult,
+                MountedDevicesFix = mountedFix,
+                BootResult = bootResult,
+                WinReResult = winReResult,
+                PostRestoreDeployed = postRestoreOk,
+                PostRestoreDeploymentWarning = postRestoreWarn,
+                PostRestoreManualSteps = manualSteps
+            };
+        }
+        catch (SysBackException sbEx)
+        {
+            await RecordFailureSafeAsync(journal, operationId, request.Plan.Kind, currentPhase, currentStep, sbEx.Error, modifiedScopes).ConfigureAwait(false);
+            throw new RestoreExecutionException(sbEx.Error, currentPhase, modifiedScopes, sbEx);
+        }
+        catch (OperationCanceledException oce)
+        {
+            var cancelErr = new SysBackError
+            {
+                Id = SysBackErrorId.Canceled,
+                Phase = currentPhase,
+                Detail = modifiedScopes.Count == 0
+                    ? "恢复操作已在写入开始前取消，目标硬盘未做任何改动。"
+                    : $"恢复操作在中途已取消，目标硬盘部分区域已被改写：{string.Join("；", modifiedScopes)}。"
+            };
+            await RecordFailureSafeAsync(journal, operationId, request.Plan.Kind, currentPhase, currentStep, cancelErr, modifiedScopes).ConfigureAwait(false);
+            throw new RestoreExecutionException(cancelErr, currentPhase, modifiedScopes, oce);
+        }
+        catch (Exception ex)
+        {
+            var unexpectedErr = new SysBackError
+            {
+                Id = currentPhase >= OperationPhase.DriveMappingVerified ? SysBackErrorId.BootRepairRequired : SysBackErrorId.WimFailed,
+                Phase = currentPhase,
+                Detail = ex.Message
+            };
+            await RecordFailureSafeAsync(journal, operationId, request.Plan.Kind, currentPhase, currentStep, unexpectedErr, modifiedScopes).ConfigureAwait(false);
+            throw new RestoreExecutionException(unexpectedErr, currentPhase, modifiedScopes, ex);
+        }
+    }
+
+    private static void VerifyRestoredSystemJunctionsDoNotLeakPeDriveLetters(string windowsRootPath, char expectedWindowsDriveLetter)
+    {
+        string expectedPrefix = $"{char.ToUpperInvariant(expectedWindowsDriveLetter)}:\\";
+        string trimmedRoot = windowsRootPath.TrimEnd('\\');
+
+        foreach (string rel in KnownSystemJunctionRelativePaths)
+        {
+            string candidatePath = Path.Combine(trimmedRoot, rel);
+            var di = new DirectoryInfo(candidatePath);
+            if (!di.Exists && (di.Attributes == (FileAttributes)(-1)))
+            {
+                continue;
+            }
+
+            if ((di.Attributes & FileAttributes.ReparsePoint) == 0)
+            {
+                continue;
+            }
+
+            string? linkTarget = di.LinkTarget;
+            if (string.IsNullOrWhiteSpace(linkTarget))
+            {
+                continue;
+            }
+
+            // Reject if WIMGAPI path fixup leaked a temporary WinPE drive letter (like W:\ or X:\) instead of expected C:\!
+            if (linkTarget.Length >= 3 && char.IsAsciiLetter(linkTarget[0]) && linkTarget[1] == ':' && linkTarget[2] == '\\')
+            {
+                if (!linkTarget.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw CreateError(
+                        SysBackErrorId.WimFailed,
+                        OperationPhase.WindowsApplied,
+                        $"System junction '{rel}' points to '{linkTarget}' instead of expected '{expectedPrefix}...' (WIM_FLAG_NO_RP_FIX invariant violated).");
+                }
+            }
+        }
+    }
+
+    private static (bool Deployed, string? Warning, IReadOnlyList<string> ManualSteps) TryDeployPostRestoreOffline(
+        string windowsRootPath,
+        char expectedDriveLetter,
+        string restoreMode,
+        WinReProvisioningState offlineWinReState,
+        bool sourceWasBitLockerEncrypted,
+        string postRestoreSourceDir)
+    {
+        string[] manualFallbackSteps =
+        [
+            $"1. 首次启动进入桌面后，请打开“此电脑”确认系统运行在 {char.ToUpperInvariant(expectedDriveLetter)}: 盘；",
+            "2. 若需确认系统自带恢复功能，请以管理员身份打开命令提示符运行 reagentc /info（若显示禁用可运行 reagentc /enable）；",
+            "3. 若原系统开启过 BitLocker 硬盘加密，恢复后当前处于未加密状态，可在“Windows 设置 → 隐私和安全性 → 设备加密”重新开启并保存新恢复密钥。"
+        ];
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(postRestoreSourceDir) ||
+                !Directory.Exists(postRestoreSourceDir) ||
+                !File.Exists(Path.Combine(postRestoreSourceDir, "SysBack.App.exe")))
+            {
+                return (
+                    false,
+                    "当前救援介质中未附带“恢复后检查”独立程序目录（不影响 Windows 正常启动与使用）。",
+                    manualFallbackSteps);
+            }
+
+            string root = windowsRootPath.TrimEnd('\\');
+
+            // Security rule (§3.5): NEVER follow reparse points on offline target directories when writing files!
+            string[] mustNotBeReparseSegments =
+            [
+                Path.Combine(root, "ProgramData"),
+                Path.Combine(root, @"ProgramData\SysBack"),
+                Path.Combine(root, @"ProgramData\SysBack\PostRestore"),
+                Path.Combine(root, "Users"),
+                Path.Combine(root, @"Users\Public"),
+                Path.Combine(root, @"Users\Public\Desktop")
+            ];
+
+            foreach (string seg in mustNotBeReparseSegments)
+            {
+                EnsureDirectoryExistsAndNotReparsePoint(seg);
+            }
+
+            string targetAppDir = Path.Combine(root, @"ProgramData\SysBack\PostRestore");
+            CopyDirectoryWithoutReparsePoints(postRestoreSourceDir, targetAppDir);
+
+            string contextPath = Path.Combine(targetAppDir, "post-restore-context.json");
+            byte[] contextJson = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                expectedWindowsDriveLetter = $"{char.ToUpperInvariant(expectedDriveLetter)}:",
+                restoreMode,
+                restoredUtc = DateTimeOffset.UtcNow,
+                offlineWinReState,
+                sourceWasBitLockerEncrypted
+            }, PostRestoreContextJsonOptions);
+            File.WriteAllBytes(contextPath, contextJson);
+
+            string targetExeInBootedOs = $@"{char.ToUpperInvariant(expectedDriveLetter)}:\ProgramData\SysBack\PostRestore\SysBack.App.exe";
+            string launcherCmdPath = Path.Combine(root, @"Users\Public\Desktop\SysBack 恢复后检查.cmd");
+            if (File.Exists(launcherCmdPath) && (File.GetAttributes(launcherCmdPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("Refusing to overwrite a reparse point on Public Desktop.");
+            }
+
+            string cmdContent =
+                "@echo off\r\n" +
+                $"start \"\" \"{targetExeInBootedOs}\" --task post-restore\r\n";
+            File.WriteAllText(launcherCmdPath, cmdContent, Encoding.Default);
+
+            return (true, null, []);
+        }
+        catch (Exception ex)
+        {
+            return (
+                false,
+                $"未能向目标系统桌面自动投放“恢复后检查”快捷入口（{ex.Message}），不影响系统正常启动。",
+                manualFallbackSteps);
+        }
+    }
+
+    private static void EnsureDirectoryExistsAndNotReparsePoint(string dirPath)
+    {
+        var di = new DirectoryInfo(dirPath);
+        if (di.Exists)
+        {
+            if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException($"Offline target directory '{dirPath}' is a reparse point; refusing offline file deployment.");
+            }
+
+            return;
+        }
+
+        Directory.CreateDirectory(dirPath);
+    }
+
+    private static void CopyDirectoryWithoutReparsePoints(string sourceDir, string targetDir)
+    {
+        var srcInfo = new DirectoryInfo(sourceDir);
+        foreach (FileSystemInfo fsi in srcInfo.EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+        {
+            if ((fsi.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            string rel = Path.GetRelativePath(sourceDir, fsi.FullName);
+            string dst = Path.Combine(targetDir, rel);
+            if (fsi is DirectoryInfo)
+            {
+                EnsureDirectoryExistsAndNotReparsePoint(dst);
+            }
+            else if (fsi is FileInfo fi)
+            {
+                string? parent = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    EnsureDirectoryExistsAndNotReparsePoint(parent);
+                }
+
+                if (File.Exists(dst) && (File.GetAttributes(dst) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException($"Target file '{dst}' is a reparse point.");
+                }
+
+                fi.CopyTo(dst, overwrite: true);
+                File.SetAttributes(dst, FileAttributes.Normal);
+            }
+        }
+    }
+
+    private static void PerformFinalOfflineSelfCheck(string windowsRootPath, string espRootPath)
+    {
+        string winload = Path.Combine(windowsRootPath, @"Windows\System32\winload.efi");
+        string systemHive = Path.Combine(windowsRootPath, @"Windows\System32\config\SYSTEM");
+        string bootmgfw = Path.Combine(espRootPath, @"EFI\Microsoft\Boot\bootmgfw.efi");
+        string bcd = Path.Combine(espRootPath, @"EFI\Microsoft\Boot\BCD");
+
+        if (!File.Exists(winload) || new FileInfo(winload).Length == 0 ||
+            !File.Exists(systemHive) || new FileInfo(systemHive).Length == 0)
+        {
+            throw CreateError(
+                SysBackErrorId.WimFailed,
+                OperationPhase.BootChecked,
+                "Final offline self-check failed: target Windows winload.efi or SYSTEM registry hive is missing.");
+        }
+
+        if (!File.Exists(bootmgfw) || new FileInfo(bootmgfw).Length == 0 ||
+            !File.Exists(bcd) || new FileInfo(bcd).Length == 0)
+        {
+            throw CreateError(
+                SysBackErrorId.BootRepairRequired,
+                OperationPhase.BootChecked,
+                "Final offline self-check failed: target ESP bootmgfw.efi or BCD store is missing.");
+        }
+    }
+
+    private static char ParseExpectedWindowsDriveLetter(string raw)
+    {
+        if (!string.IsNullOrWhiteSpace(raw) && char.IsAsciiLetter(raw.Trim()[0]))
+        {
+            char upper = char.ToUpperInvariant(raw.Trim()[0]);
+            if (upper != 'X')
+            {
+                return upper;
+            }
+        }
+
+        return 'C';
+    }
+
+    private static PlanStep FindRequiredStep(OperationPlan plan, string stepKey) =>
+        plan.Steps.FirstOrDefault(s => s.StepKey == stepKey)
+        ?? throw CreateError(SysBackErrorId.BackupInvalid, OperationPhase.Confirmed, $"OperationPlan is missing required step '{stepKey}'.");
+
+    private static void AddModifiedScopeOnce(List<string> scopes, string description)
+    {
+        if (!scopes.Contains(description, StringComparer.Ordinal))
+        {
+            scopes.Add(description);
+        }
+    }
+
+    private static async Task WriteStepIntentAsync(
+        IOperationJournal journal,
+        Guid opId,
+        OperationKind kind,
+        OperationPhase phase,
+        PlanStep step,
+        string msg,
+        CancellationToken ct)
+    {
+        await journal.WriteIntentAsync(new OperationJournalEntry
+        {
+            OperationId = opId,
+            TaskKind = kind,
+            TimestampUtc = DateTimeOffset.UtcNow,
+            Kind = JournalEntryKind.StepIntent,
+            Phase = phase,
+            StepOrder = step.Order,
+            StepKey = step.StepKey,
+            Message = msg
+        }, ct).ConfigureAwait(false);
+        await journal.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task WriteStepResultAsync(
+        IOperationJournal journal,
+        Guid opId,
+        OperationKind kind,
+        OperationPhase phase,
+        PlanStep step,
+        string msg,
+        CancellationToken ct)
+    {
+        await journal.WriteResultAsync(new OperationJournalEntry
+        {
+            OperationId = opId,
+            TaskKind = kind,
+            TimestampUtc = DateTimeOffset.UtcNow,
+            Kind = JournalEntryKind.StepResult,
+            Phase = phase,
+            StepOrder = step.Order,
+            StepKey = step.StepKey,
+            Message = msg
+        }, ct).ConfigureAwait(false);
+        await journal.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task RecordFailureSafeAsync(
+        IOperationJournal journal,
+        Guid opId,
+        OperationKind kind,
+        OperationPhase phase,
+        PlanStep? step,
+        SysBackError err,
+        IReadOnlyList<string> modifiedScopes)
+    {
+        try
+        {
+            await journal.WriteEventAsync(new OperationJournalEntry
+            {
+                OperationId = opId,
+                TaskKind = kind,
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Kind = JournalEntryKind.Error,
+                Phase = phase,
+                StepOrder = step?.Order,
+                StepKey = step?.StepKey,
+                Message = $"{err.Detail} | ModifiedScopes=[{string.Join("; ", modifiedScopes)}]",
+                Error = err
+            }, CancellationToken.None).ConfigureAwait(false);
+            await journal.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            // ignore secondary journal failure
+        }
+    }
+
+    private static SysBackException CreateError(SysBackErrorId id, OperationPhase phase, string detail) =>
+        new(new SysBackError
+        {
+            Id = id,
+            Phase = phase,
+            Detail = detail
+        });
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+}
