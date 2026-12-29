@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using SysBack.App.PostRestore;
 using SysBack.App.Services;
 
 namespace SysBack.App;
@@ -20,9 +21,16 @@ internal static class Program
             return 2;
         }
 
-        var backend = new WindowsAppWorkspaceBackend();
         var elevation = new WindowsElevationService();
+        if (launchTask == AppLaunchTask.PostRestore ||
+            (args.Length == 0 && WindowsPostRestoreProbe.HasDeployedContextInBaseDirectory()))
+        {
+            using var postRestoreForm = new PostRestoreCheckForm(new PostRestoreInspector(), elevation);
+            Application.Run(postRestoreForm);
+            return 0;
+        }
 
+        var backend = new WindowsAppWorkspaceBackend();
         using var mainForm = new MainForm(backend, elevation, launchTask);
         Application.Run(mainForm);
         return 0;

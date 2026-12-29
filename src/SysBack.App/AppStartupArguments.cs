@@ -5,7 +5,8 @@ public enum AppLaunchTask
     Home,
     Backup,
     Media,
-    Manage
+    Manage,
+    PostRestore
 }
 
 /// <summary>
@@ -58,6 +59,7 @@ public static class AppStartupArguments
         AppLaunchTask.Backup => "--task backup",
         AppLaunchTask.Media => "--task media",
         AppLaunchTask.Manage => "--task manage",
+        AppLaunchTask.PostRestore => "--task post-restore",
         _ => throw new ArgumentOutOfRangeException(nameof(task), task, "Home task does not require --task argument.")
     };
 
@@ -73,6 +75,9 @@ public static class AppStartupArguments
                 return true;
             case "manage":
                 task = AppLaunchTask.Manage;
+                return true;
+            case "post-restore":
+                task = AppLaunchTask.PostRestore;
                 return true;
             default:
                 task = AppLaunchTask.Home;
