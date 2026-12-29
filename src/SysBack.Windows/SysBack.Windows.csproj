@@ -4,6 +4,9 @@
     <RootNamespace>SysBack.Windows</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Management.Infrastructure" NoWarn="NU1701" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\SysBack.Core\SysBack.Core.csproj" />
   </ItemGroup>
 </Project>
