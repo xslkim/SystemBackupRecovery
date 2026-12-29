@@ -1,0 +1,691 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Management.Infrastructure;
+using Microsoft.Win32.SafeHandles;
+using SysBack.Core.Devices;
+using SysBack.Windows.Devices;
+
+namespace SysBack.Windows.Storage;
+
+/// <summary>
+/// 基于 <c>Microsoft.Management.Infrastructure</c>（<c>root\Microsoft\Windows\Storage</c>）与 Win32 IOCTL 的生产存储执行后端（PLAN.md §5.6、S3 §4.1）。
+/// </summary>
+public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
+{
+    private const string StorageWmiNamespace = @"root\Microsoft\Windows\Storage";
+    private const string BitLockerWmiNamespace = @"root\CIMV2\Security\MicrosoftVolumeEncryption";
+
+    private const uint GenericRead = 0x80000000;
+    private const uint GenericWrite = 0x40000000;
+    private const uint FileShareRead = 0x00000001;
+    private const uint FileShareWrite = 0x00000002;
+    private const uint OpenExisting = 3;
+
+    private const uint FsctlLockVolume = 0x00090018;
+    private const uint FsctlUnlockVolume = 0x0009001C;
+    private const uint IoctlDiskGetDriveLayoutEx = 0x00070050;
+    private const uint IoctlDiskSetDriveLayoutEx = 0x0007C054;
+    private const uint IoctlDiskUpdateProperties = 0x00070140;
+
+    private readonly IDeviceEnumerator _deviceEnumerator;
+
+    public WmiWin32StorageExecutionBackend(IDeviceEnumerator? deviceEnumerator = null)
+    {
+        _deviceEnumerator = deviceEnumerator ?? new WindowsDeviceEnumerator();
+    }
+
+    public Task<DeviceSnapshot> EnumerateLiveDevicesAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => _deviceEnumerator.Enumerate(cancellationToken), cancellationToken);
+
+    public Win32DiskLayoutObservation QueryWin32DiskLayout(int diskNumber)
+    {
+        using SafeFileHandle hDisk = CreateFileW(
+            $@"\\.\PhysicalDrive{diskNumber}",
+            0,
+            FileShareRead | FileShareWrite,
+            IntPtr.Zero,
+            OpenExisting,
+            0,
+            IntPtr.Zero);
+        if (hDisk.IsInvalid)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Failed to open PhysicalDrive{diskNumber}.");
+        }
+
+        byte[] buf = new byte[48 + (128 * 144)];
+        if (!DeviceIoControl(hDisk, IoctlDiskGetDriveLayoutEx, null, 0, buf, (uint)buf.Length, out uint ret, IntPtr.Zero) || ret < 48)
+        {
+            int err = Marshal.GetLastWin32Error();
+            // Uninitialized RAW disk may return ERROR_INVALID_FUNCTION / PartitionStyle RAW
+            if (ret < 8)
+            {
+                return new Win32DiskLayoutObservation(PartitionStyle.Unknown, null, null, []);
+            }
+
+            _ = err;
+        }
+
+        int rawStyle = BitConverter.ToInt32(buf, 0);
+        int count = BitConverter.ToInt32(buf, 4);
+
+        PartitionStyle style = rawStyle switch
+        {
+            0 => PartitionStyle.Mbr,
+            1 => PartitionStyle.Gpt,
+            2 => PartitionStyle.Unknown, // PARTITION_STYLE_RAW
+            _ => PartitionStyle.Unknown
+        };
+
+        if (style == PartitionStyle.Unknown)
+        {
+            return new Win32DiskLayoutObservation(PartitionStyle.Unknown, null, null, []);
+        }
+
+        Guid? gptDiskGuid = style == PartitionStyle.Gpt ? new Guid(buf.AsSpan(8, 16)) : null;
+        uint? mbrSig = style == PartitionStyle.Mbr ? BitConverter.ToUInt32(buf, 8) : null;
+
+        // Note: Windows reports MBR with signature 0 and 0 partitions on newly cleared disks in some drivers;
+        // verify whether all MBR entries are unused when rawStyle == 0 and mbrSig == 0!
+        var partitions = new List<Win32PartitionObservation>();
+        for (int i = 0; i < count; i++)
+        {
+            int entryOff = 48 + (i * 144);
+            if (entryOff + 144 > ret)
+            {
+                break;
+            }
+
+            int entryStyle = BitConverter.ToInt32(buf, entryOff);
+            long start = BitConverter.ToInt64(buf, entryOff + 8);
+            long len = BitConverter.ToInt64(buf, entryOff + 16);
+            int partNum = BitConverter.ToInt32(buf, entryOff + 24);
+            if (len <= 0)
+            {
+                continue;
+            }
+
+            if (entryStyle == 1) // GPT
+            {
+                Guid typeGuid = new(buf.AsSpan(entryOff + 32, 16));
+                Guid uniqueGuid = new(buf.AsSpan(entryOff + 48, 16));
+                ulong attrs = BitConverter.ToUInt64(buf, entryOff + 64);
+                partitions.Add(new Win32PartitionObservation(partNum, start, len, typeGuid, uniqueGuid, attrs, null, false));
+            }
+            else if (entryStyle == 0) // MBR
+            {
+                byte mbrType = buf[entryOff + 32];
+                bool bootInd = buf[entryOff + 33] != 0;
+                bool recognized = buf[entryOff + 34] != 0;
+                if (mbrType == 0 && !recognized)
+                {
+                    continue;
+                }
+
+                partitions.Add(new Win32PartitionObservation(partNum, start, len, null, null, 0UL, mbrType, bootInd));
+            }
+        }
+
+        if (style == PartitionStyle.Mbr && mbrSig == 0 && partitions.Count == 0)
+        {
+            // Confirm against Storage WMI PartitionStyle (0 = RAW vs 1 = MBR)
+            using CimSession session = CimSession.Create(null);
+            using CimInstance? d = TryFindDiskInstance(session, diskNumber, expectedUniqueId: null);
+            if (d is not null)
+            {
+                int wmiStyle = Convert.ToInt32(d.CimInstanceProperties["PartitionStyle"]?.Value ?? 0, CultureInfo.InvariantCulture);
+                if (wmiStyle == 0)
+                {
+                    return new Win32DiskLayoutObservation(PartitionStyle.Unknown, null, null, []);
+                }
+            }
+        }
+
+        return new Win32DiskLayoutObservation(
+            style,
+            gptDiskGuid,
+            mbrSig,
+            partitions.OrderBy(p => p.OffsetBytes).ToArray());
+    }
+
+    public bool TryProbeVolumeExclusiveAccess(string volumeGuidPath, out int win32Error)
+    {
+        string trimmed = volumeGuidPath.Trim().TrimEnd('\\');
+        using SafeFileHandle hVol = CreateFileW(
+            trimmed,
+            GenericRead | GenericWrite,
+            FileShareRead | FileShareWrite,
+            IntPtr.Zero,
+            OpenExisting,
+            0,
+            IntPtr.Zero);
+        if (hVol.IsInvalid)
+        {
+            win32Error = Marshal.GetLastWin32Error();
+            return false;
+        }
+
+        byte[] dummy = new byte[16];
+        if (!DeviceIoControl(hVol, FsctlLockVolume, null, 0, dummy, 0, out _, IntPtr.Zero))
+        {
+            win32Error = Marshal.GetLastWin32Error();
+            return false;
+        }
+
+        // Immediately unlock and close so Storage WMI provider can acquire its own lock (§5.6 item 3)
+        _ = DeviceIoControl(hVol, FsctlUnlockVolume, null, 0, dummy, 0, out _, IntPtr.Zero);
+        win32Error = 0;
+        return true;
+    }
+
+    public bool IsVolumeBitLockerEncryptedOrLocked(string volumeGuidPath)
+    {
+        string trimmed = volumeGuidPath.Trim().TrimEnd('\\');
+
+        // 1. Check boot sector OEM signature for "-FVE-FS-"
+        using (SafeFileHandle hVol = CreateFileW(
+                   trimmed,
+                   GenericRead,
+                   FileShareRead | FileShareWrite,
+                   IntPtr.Zero,
+                   OpenExisting,
+                   0,
+                   IntPtr.Zero))
+        {
+            if (hVol.IsInvalid)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err == unchecked((int)0x80310000) || err == 5)
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                byte[] sector = new byte[4096];
+                if (ReadFile(hVol, sector, 4096, out uint read, IntPtr.Zero) && read >= 16)
+                {
+                    string oem = Encoding.ASCII.GetString(sector, 3, 8);
+                    if (string.Equals(oem, "-FVE-FS-", StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 2. Check Win32_EncryptableVolume (LockStatus != 0 or ConversionStatus != 0 [FullyDecrypted])
+        try
+        {
+            string normTarget = NormalizeBraceGuid(trimmed);
+            using CimSession session = CimSession.Create(null);
+            foreach (CimInstance enc in session.QueryInstances(BitLockerWmiNamespace, "WQL", "SELECT * FROM Win32_EncryptableVolume"))
+            {
+                using (enc)
+                {
+                    string devId = NormalizeBraceGuid(enc.CimInstanceProperties["DeviceID"]?.Value?.ToString() ?? string.Empty);
+                    if (!string.Equals(devId, normTarget, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    CimMethodResult lockRes = session.InvokeMethod(enc, "GetLockStatus", null);
+                    uint lockStatus = Convert.ToUInt32(TryGetOutParam(lockRes, "LockStatus") ?? 0u, CultureInfo.InvariantCulture);
+                    if (lockStatus != 0)
+                    {
+                        return true;
+                    }
+
+                    CimMethodResult convRes = session.InvokeMethod(enc, "GetConversionStatus", null);
+                    uint convStatus = Convert.ToUInt32(TryGetOutParam(convRes, "ConversionStatus") ?? 0u, CultureInfo.InvariantCulture);
+                    return convStatus != 0; // 0 = FullyDecrypted
+                }
+            }
+        }
+        catch
+        {
+            // BitLocker WMI namespace absent -> boot sector check above already confirmed non-FVE
+        }
+
+        return false;
+    }
+
+    public StorageProviderCallResult ClearDisk(int diskNumber, string? expectedUniqueId)
+    {
+        using CimSession session = CimSession.Create(null);
+        using CimInstance? disk = TryFindDiskInstance(session, diskNumber, expectedUniqueId);
+        if (disk is null)
+        {
+            return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
+        }
+
+        // S3 §4.1 Item 1: Exact MOF parameter names RemoveData, RemoveOEM, ZeroOutEntireDisk (NOT ZeroDisk!)
+        using var inParams = new CimMethodParametersCollection
+        {
+            CimMethodParameter.Create("RemoveData", true, CimType.Boolean, CimFlags.In),
+            CimMethodParameter.Create("RemoveOEM", true, CimType.Boolean, CimFlags.In),
+            CimMethodParameter.Create("ZeroOutEntireDisk", false, CimType.Boolean, CimFlags.In)
+        };
+        CimMethodResult res = session.InvokeMethod(disk, "Clear", inParams);
+        RefreshDiskSafe(session, diskNumber);
+        return ToCallResult(res);
+    }
+
+    public StorageProviderCallResult InitializeDisk(int diskNumber, string? expectedUniqueId, PartitionStyle targetStyle)
+    {
+        ushort wmiStyle = targetStyle switch
+        {
+            PartitionStyle.Mbr => 1,
+            PartitionStyle.Gpt => 2,
+            _ => throw new ArgumentOutOfRangeException(nameof(targetStyle))
+        };
+
+        using CimSession session = CimSession.Create(null);
+        using CimInstance? disk = TryFindDiskInstance(session, diskNumber, expectedUniqueId);
+        if (disk is null)
+        {
+            return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
+        }
+
+        using var inParams = new CimMethodParametersCollection
+        {
+            CimMethodParameter.Create("PartitionStyle", wmiStyle, CimType.UInt16, CimFlags.In)
+        };
+        CimMethodResult res = session.InvokeMethod(disk, "Initialize", inParams);
+        RefreshDiskSafe(session, diskNumber);
+        return ToCallResult(res);
+    }
+
+    public StorageProviderCallResult DeletePartition(int diskNumber, long offsetBytes, long lengthBytes, Guid? expectedPartitionGuid)
+    {
+        using CimSession session = CimSession.Create(null);
+        using CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedPartitionGuid);
+        if (part is null)
+        {
+            return new StorageProviderCallResult(2, "Target MSFT_Partition object not found.");
+        }
+
+        CimMethodResult res = session.InvokeMethod(part, "DeleteObject", null);
+        RefreshDiskSafe(session, diskNumber);
+        return ToCallResult(res);
+    }
+
+    public StorageProviderCallResult CreateGptPartition(
+        int diskNumber,
+        string? expectedUniqueId,
+        long offsetBytes,
+        long sizeBytes,
+        uint alignmentBytes,
+        Guid gptTypeGuid)
+    {
+        using CimSession session = CimSession.Create(null);
+        using CimInstance? disk = TryFindDiskInstance(session, diskNumber, expectedUniqueId);
+        if (disk is null)
+        {
+            return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
+        }
+
+        // S3 §4.1 Item 2: ALWAYS pass explicit Alignment!
+        using var inParams = new CimMethodParametersCollection
+        {
+            CimMethodParameter.Create("Offset", (ulong)offsetBytes, CimType.UInt64, CimFlags.In),
+            CimMethodParameter.Create("Size", (ulong)sizeBytes, CimType.UInt64, CimFlags.In),
+            CimMethodParameter.Create("Alignment", alignmentBytes, CimType.UInt32, CimFlags.In),
+            CimMethodParameter.Create("GptType", $"{{{gptTypeGuid:D}}}", CimType.String, CimFlags.In),
+            CimMethodParameter.Create("AssignDriveLetter", false, CimType.Boolean, CimFlags.In)
+        };
+
+        CimMethodResult res = session.InvokeMethod(disk, "CreatePartition", inParams);
+        if (TryGetOutParam(res, "CreatedPartition") is CimInstance created)
+        {
+            created.Dispose();
+        }
+
+        RefreshDiskSafe(session, diskNumber);
+        return ToCallResult(res);
+    }
+
+    public StorageProviderCallResult CreateMbrPartition(
+        int diskNumber,
+        string? expectedUniqueId,
+        long offsetBytes,
+        long sizeBytes,
+        uint alignmentBytes,
+        ushort mbrType,
+        bool isActive)
+    {
+        using CimSession session = CimSession.Create(null);
+        using CimInstance? disk = TryFindDiskInstance(session, diskNumber, expectedUniqueId);
+        if (disk is null)
+        {
+            return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
+        }
+
+        using var inParams = new CimMethodParametersCollection
+        {
+            CimMethodParameter.Create("Offset", (ulong)offsetBytes, CimType.UInt64, CimFlags.In),
+            CimMethodParameter.Create("Size", (ulong)sizeBytes, CimType.UInt64, CimFlags.In),
+            CimMethodParameter.Create("Alignment", alignmentBytes, CimType.UInt32, CimFlags.In),
+            CimMethodParameter.Create("MbrType", mbrType, CimType.UInt16, CimFlags.In),
+            CimMethodParameter.Create("IsActive", isActive, CimType.Boolean, CimFlags.In),
+            CimMethodParameter.Create("AssignDriveLetter", false, CimType.Boolean, CimFlags.In)
+        };
+
+        CimMethodResult res = session.InvokeMethod(disk, "CreatePartition", inParams);
+        if (TryGetOutParam(res, "CreatedPartition") is CimInstance created)
+        {
+            created.Dispose();
+        }
+
+        RefreshDiskSafe(session, diskNumber);
+        return ToCallResult(res);
+    }
+
+    public StorageProviderCallResult FormatPartitionVolume(
+        int diskNumber,
+        long partitionOffsetBytes,
+        long partitionLengthBytes,
+        Guid? expectedPartitionGuid,
+        string fileSystem,
+        string label)
+    {
+        using CimSession session = CimSession.Create(null);
+        using CimInstance? volume = WaitAndFindAssociatedVolume(
+            session,
+            diskNumber,
+            partitionOffsetBytes,
+            partitionLengthBytes,
+            expectedPartitionGuid);
+
+        if (volume is null)
+        {
+            return new StorageProviderCallResult(2, $"Associated MSFT_Volume did not appear for partition at offset {partitionOffsetBytes}.");
+        }
+
+        using var inParams = new CimMethodParametersCollection
+        {
+            CimMethodParameter.Create("FileSystem", fileSystem, CimType.String, CimFlags.In),
+            CimMethodParameter.Create("FileSystemLabel", label, CimType.String, CimFlags.In),
+            CimMethodParameter.Create("Full", false, CimType.Boolean, CimFlags.In),
+            CimMethodParameter.Create("Force", false, CimType.Boolean, CimFlags.In)
+        };
+
+        CimMethodResult res = session.InvokeMethod(volume, "Format", inParams);
+        if (TryGetOutParam(res, "FormattedVolume") is CimInstance fmtVol)
+        {
+            fmtVol.Dispose();
+        }
+
+        RefreshDiskSafe(session, diskNumber);
+        return ToCallResult(res);
+    }
+
+    public ulong SetAndVerifyGptPartitionAttributes(int diskNumber, Guid partitionUniqueGuid, ulong gptAttributes)
+    {
+        using SafeFileHandle hDisk = CreateFileW(
+            $@"\\.\PhysicalDrive{diskNumber}",
+            GenericRead | GenericWrite,
+            FileShareRead | FileShareWrite,
+            IntPtr.Zero,
+            OpenExisting,
+            0,
+            IntPtr.Zero);
+        if (hDisk.IsInvalid)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Failed to open PhysicalDrive{diskNumber} for GPT attribute update.");
+        }
+
+        byte[] buf = new byte[48 + (128 * 144)];
+        if (!DeviceIoControl(hDisk, IoctlDiskGetDriveLayoutEx, null, 0, buf, (uint)buf.Length, out uint ret, IntPtr.Zero) || ret < 48)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "IOCTL_DISK_GET_DRIVE_LAYOUT_EX failed.");
+        }
+
+        int style = BitConverter.ToInt32(buf, 0);
+        int count = BitConverter.ToInt32(buf, 4);
+        if (style != 1)
+        {
+            throw new InvalidOperationException("Target disk is not GPT.");
+        }
+
+        bool found = false;
+        for (int i = 0; i < count; i++)
+        {
+            int entryOff = 48 + (i * 144);
+            if (entryOff + 144 > ret)
+            {
+                break;
+            }
+
+            long len = BitConverter.ToInt64(buf, entryOff + 16);
+            if (len <= 0)
+            {
+                continue;
+            }
+
+            Guid uniqueGuid = new(buf.AsSpan(entryOff + 48, 16));
+            if (uniqueGuid == partitionUniqueGuid)
+            {
+                buf[entryOff + 28] = 1; // RewritePartition = TRUE
+                BitConverter.GetBytes(gptAttributes).CopyTo(buf, entryOff + 64);
+                found = true;
+            }
+            else
+            {
+                buf[entryOff + 28] = 0;
+            }
+        }
+
+        if (!found)
+        {
+            throw new InvalidOperationException($"GPT partition {partitionUniqueGuid:D} not found on PhysicalDrive{diskNumber}.");
+        }
+
+        int inSize = 48 + (count * 144);
+        byte[] setIn = buf[..inSize];
+        byte[] dummyOut = new byte[16];
+        if (!DeviceIoControl(hDisk, IoctlDiskSetDriveLayoutEx, setIn, (uint)setIn.Length, dummyOut, 0, out _, IntPtr.Zero))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "IOCTL_DISK_SET_DRIVE_LAYOUT_EX failed.");
+        }
+
+        _ = DeviceIoControl(hDisk, IoctlDiskUpdateProperties, null, 0, dummyOut, 0, out _, IntPtr.Zero);
+
+        Win32DiskLayoutObservation verify = QueryWin32DiskLayout(diskNumber);
+        Win32PartitionObservation? updated = verify.Partitions.FirstOrDefault(p => p.GptUniqueGuid == partitionUniqueGuid);
+        if (updated is null || updated.GptAttributes != gptAttributes)
+        {
+            throw new InvalidOperationException($"GPT attribute read-back mismatch (expected=0x{gptAttributes:X16}, actual=0x{updated?.GptAttributes ?? 0UL:X16}).");
+        }
+
+        return updated.GptAttributes;
+    }
+
+    private static CimInstance? TryFindDiskInstance(CimSession session, int diskNumber, string? expectedUniqueId)
+    {
+        foreach (CimInstance d in session.QueryInstances(StorageWmiNamespace, "WQL", $"SELECT * FROM MSFT_Disk WHERE Number = {diskNumber}"))
+        {
+            if (!string.IsNullOrWhiteSpace(expectedUniqueId))
+            {
+                string uid = d.CimInstanceProperties["UniqueId"]?.Value?.ToString() ?? string.Empty;
+                string serial = d.CimInstanceProperties["SerialNumber"]?.Value?.ToString() ?? string.Empty;
+                if (!UniqueIdsEqual(uid, expectedUniqueId) && !UniqueIdsEqual(serial, expectedUniqueId))
+                {
+                    d.Dispose();
+                    return null;
+                }
+            }
+
+            return d;
+        }
+
+        return null;
+    }
+
+    private static CimInstance? TryFindPartitionInstance(
+        CimSession session,
+        int diskNumber,
+        long offsetBytes,
+        long lengthBytes,
+        Guid? expectedGuid)
+    {
+        foreach (CimInstance p in session.QueryInstances(StorageWmiNamespace, "WQL", $"SELECT * FROM MSFT_Partition WHERE DiskNumber = {diskNumber}"))
+        {
+            long off = Convert.ToInt64(p.CimInstanceProperties["Offset"]?.Value ?? -1L, CultureInfo.InvariantCulture);
+            long size = Convert.ToInt64(p.CimInstanceProperties["Size"]?.Value ?? -1L, CultureInfo.InvariantCulture);
+
+            bool guidMatches = true;
+            if (expectedGuid is Guid g && g != Guid.Empty)
+            {
+                string rawG = (p.CimInstanceProperties["Guid"]?.Value?.ToString() ?? string.Empty).Trim().Trim('{', '}');
+                guidMatches = Guid.TryParse(rawG, out Guid parsed) && parsed == g;
+            }
+
+            if (off == offsetBytes && size == lengthBytes && guidMatches)
+            {
+                return p;
+            }
+
+            p.Dispose();
+        }
+
+        return null;
+    }
+
+    private static CimInstance? WaitAndFindAssociatedVolume(
+        CimSession session,
+        int diskNumber,
+        long offsetBytes,
+        long lengthBytes,
+        Guid? expectedGuid)
+    {
+        for (int attempt = 0; attempt < 25; attempt++)
+        {
+            using (CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedGuid))
+            {
+                if (part is not null)
+                {
+                    foreach (CimInstance vol in session.EnumerateAssociatedInstances(
+                                 StorageWmiNamespace,
+                                 part,
+                                 "MSFT_PartitionToVolume",
+                                 "MSFT_Volume",
+                                 "Partition",
+                                 "Volume"))
+                    {
+                        return vol;
+                    }
+                }
+            }
+
+            RefreshDiskSafe(session, diskNumber);
+            Thread.Sleep(350);
+        }
+
+        return null;
+    }
+
+    private static void RefreshDiskSafe(CimSession session, int diskNumber)
+    {
+        try
+        {
+            using CimInstance? disk = TryFindDiskInstance(session, diskNumber, expectedUniqueId: null);
+            if (disk is not null)
+            {
+                _ = session.InvokeMethod(disk, "Refresh", null);
+            }
+        }
+        catch
+        {
+            // ignore transient refresh failure
+        }
+    }
+
+    private static StorageProviderCallResult ToCallResult(CimMethodResult res)
+    {
+        uint rv = Convert.ToUInt32(res.ReturnValue?.Value ?? 1u, CultureInfo.InvariantCulture);
+        string? extDesc = null;
+        int? extCode = null;
+
+        if (TryGetOutParam(res, "ExtendedStatus") is CimInstance extInst)
+        {
+            using (extInst)
+            {
+                extDesc = extInst.CimInstanceProperties["Description"]?.Value?.ToString();
+                if (extInst.CimInstanceProperties["ErrorCode"]?.Value is object codeVal)
+                {
+                    extCode = Convert.ToInt32(codeVal, CultureInfo.InvariantCulture);
+                }
+            }
+        }
+
+        return rv == 0
+            ? StorageProviderCallResult.Ok()
+            : new StorageProviderCallResult(rv, extDesc, extCode);
+    }
+
+    private static object? TryGetOutParam(CimMethodResult res, string name) =>
+        res.OutParameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    private static bool UniqueIdsEqual(string a, string b)
+    {
+        if (string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        static string StripPrefix(string s)
+        {
+            string t = s.Trim();
+            if (t.StartsWith("eui.", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("naa.", StringComparison.OrdinalIgnoreCase))
+            {
+                return t[4..].Trim();
+            }
+
+            return t;
+        }
+
+        return string.Equals(StripPrefix(a), StripPrefix(b), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeBraceGuid(string raw)
+    {
+        string t = raw.Trim().TrimEnd('\\');
+        int o = t.IndexOf('{');
+        int c = t.IndexOf('}');
+        return (o >= 0 && c > o) ? t[(o + 1)..c].ToUpperInvariant() : t.ToUpperInvariant();
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadFile(
+        SafeFileHandle hFile,
+        [Out] byte[] lpBuffer,
+        uint nNumberOfBytesToRead,
+        out uint lpNumberOfBytesRead,
+        IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle hDevice,
+        uint dwIoControlCode,
+        byte[]? lpInBuffer,
+        uint nInBufferSize,
+        [Out] byte[] lpOutBuffer,
+        uint nOutBufferSize,
+        out uint lpBytesReturned,
+        IntPtr lpOverlapped);
+}
