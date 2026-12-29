@@ -364,6 +364,37 @@ public sealed class WindowsDeviceEnumeratorTests
         Assert.DoesNotContain("SYNTH-USB-SECOND", masked, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ParseStorageDeviceIdDescriptorBuffer_ExtractsDeviceEui64_AndIgnoresControllerAssociation()
+    {
+        // Build 2 STORAGE_IDENTIFIER entries:
+        // Entry 0: Association = 2 (Target/Controller) -> must be ignored!
+        // Entry 1: Association = 0 (Device), CodeSet = 1 (Binary), Type = 2 (EUI64), 16 bytes
+        byte[] eui16 = Convert.FromHexString("C351C466454541F4000C29627210CABD");
+        byte[] buf = new byte[12 + 24 + 32];
+        BitConverter.GetBytes(1).CopyTo(buf, 0);          // Version
+        BitConverter.GetBytes(buf.Length).CopyTo(buf, 4); // Size
+        BitConverter.GetBytes(2).CopyTo(buf, 8);          // NumberOfIdentifiers = 2
+
+        // Entry 0 at offset 12 (size 24)
+        BitConverter.GetBytes(1).CopyTo(buf, 12);         // CodeSet = Binary
+        BitConverter.GetBytes(2).CopyTo(buf, 16);         // Type = EUI64
+        BitConverter.GetBytes((ushort)8).CopyTo(buf, 20); // IdentifierSize = 8
+        BitConverter.GetBytes((ushort)24).CopyTo(buf, 22);// NextOffset = 24
+        BitConverter.GetBytes(2).CopyTo(buf, 24);         // Association = 2 (Target/Controller -> ignore!)
+
+        // Entry 1 at offset 36 (size 32)
+        BitConverter.GetBytes(1).CopyTo(buf, 36);          // CodeSet = Binary
+        BitConverter.GetBytes(2).CopyTo(buf, 40);          // Type = EUI64
+        BitConverter.GetBytes((ushort)16).CopyTo(buf, 44); // IdentifierSize = 16
+        BitConverter.GetBytes((ushort)0).CopyTo(buf, 46);  // NextOffset = 0
+        BitConverter.GetBytes(0).CopyTo(buf, 48);          // Association = 0 (Device!)
+        eui16.CopyTo(buf, 52);                             // Identifier at +16
+
+        string? parsed = Win32StorageProbe.ParseStorageDeviceIdDescriptorBuffer(buf);
+        Assert.Equal("eui.C351C466454541F4000C29627210CABD", parsed);
+    }
+
     [Fact(Explicit = true)]
     [Trait("Category", "HostReadOnlyProbe")]
     public void HostNormalPrivilegeReadOnlyEnumeration_CompletesAndMasksAllSerialNumbers()

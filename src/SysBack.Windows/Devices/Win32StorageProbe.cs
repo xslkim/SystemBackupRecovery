@@ -157,6 +157,7 @@ public sealed class Win32StorageProbe : IStorageProbe
 
         (string? vendor, string? product, string? model, string? serial, string? serialReason, StorageBusType busType) =
             QueryStorageDeviceDescriptor(handle);
+        string? hardwareUniqueDesc = QueryHardwareUniqueDescriptor(handle);
 
         (int? logicalSector, int? physicalSector, string? sectorReason) = QuerySectorAlignment(handle);
         (long diskSizeBytes, int? geomBytesPerSector) = QueryGeometryEx(handle);
@@ -181,6 +182,7 @@ public sealed class Win32StorageProbe : IStorageProbe
             Model = model,
             SerialNumber = serial,
             SerialNumberUnavailableReason = serialReason,
+            HardwareUniqueDescriptor = hardwareUniqueDesc,
             SizeBytes = diskSizeBytes,
             LogicalSectorSize = logicalSector,
             PhysicalSectorSize = physicalSector,
@@ -247,6 +249,79 @@ public sealed class Win32StorageProbe : IStorageProbe
         }
 
         return (vendor, product, model, serial, serialReason, MapBusType(rawBus));
+    }
+
+    /// <summary>
+    /// 读取只读 VPD Page 0x83 (<c>StorageDeviceIdProperty = 2</c>) 设备级唯一描述符（如 NVMe 命名空间 EUI-64 / NGUID / NAA），
+    /// 解决同一控制器下多块 NVMe 空白盘共用控制器序列号导致 <c>UniqueId</c> 重复的问题。
+    /// </summary>
+    public static string? ParseStorageDeviceIdDescriptorBuffer(ReadOnlySpan<byte> buf)
+    {
+        if (buf.Length < 12)
+        {
+            return null;
+        }
+
+        int count = BitConverter.ToInt32(buf.Slice(8, 4));
+        if (count <= 0)
+        {
+            return null;
+        }
+
+        string? bestValue = null;
+        int bestPriority = int.MaxValue;
+        int offset = 12;
+
+        for (int i = 0; i < count && offset + 16 <= buf.Length; i++)
+        {
+            int codeSet = BitConverter.ToInt32(buf.Slice(offset, 4));
+            int idType = BitConverter.ToInt32(buf.Slice(offset + 4, 4));
+            ushort idSize = BitConverter.ToUInt16(buf.Slice(offset + 8, 2));
+            ushort nextOffset = BitConverter.ToUInt16(buf.Slice(offset + 10, 2));
+            int association = BitConverter.ToInt32(buf.Slice(offset + 12, 4));
+
+            if (association == 0 && idSize > 0 && offset + 16 + idSize <= buf.Length) // 0 = StorageIdAssocDevice
+            {
+                ReadOnlySpan<byte> idBytes = buf.Slice(offset + 16, idSize);
+                (int priority, string? formatted) = (idType, codeSet) switch
+                {
+                    (2, 1) => (1, $"eui.{Convert.ToHexString(idBytes)}"), // StorageIdTypeEUI64 (Binary)
+                    (3, 1) => (2, $"naa.{Convert.ToHexString(idBytes)}"), // StorageIdTypeFCPHName / NAA (Binary)
+                    (8, 2 or 3) => (3, Encoding.UTF8.GetString(idBytes).TrimEnd('\0').Trim()), // ScsiNameString
+                    _ => (99, null)
+                };
+
+                if (!string.IsNullOrWhiteSpace(formatted) && priority < bestPriority)
+                {
+                    bestPriority = priority;
+                    bestValue = formatted;
+                }
+            }
+
+            if (nextOffset == 0)
+            {
+                break;
+            }
+
+            offset += nextOffset;
+        }
+
+        return bestValue;
+    }
+
+    private static string? QueryHardwareUniqueDescriptor(SafeFileHandle handle)
+    {
+        byte[] query = new byte[12];
+        BitConverter.GetBytes(2).CopyTo(query, 0); // PropertyId = 2 (StorageDeviceIdProperty), QueryType = 0
+        byte[] buf = new byte[1024];
+
+        if (!DeviceIoControl(handle, IoctlStorageQueryProperty, query, query.Length, buf, buf.Length, out int returned, IntPtr.Zero)
+            || returned < 28)
+        {
+            return null;
+        }
+
+        return ParseStorageDeviceIdDescriptorBuffer(buf.AsSpan(0, returned));
     }
 
     private static (int? Logical, int? Physical, string? Reason) QuerySectorAlignment(SafeFileHandle handle)
@@ -421,6 +496,12 @@ public sealed class Win32StorageProbe : IStorageProbe
                     Name = string.IsNullOrWhiteSpace(name) ? null : name,
                 });
             }
+        }
+
+        if (style == PartitionStyle.Mbr && partitions.Count == 0 && BitConverter.ToUInt32(buf, 8) == 0u)
+        {
+            style = PartitionStyle.Unknown;
+            diskGuidReason = "raw-uninitialized-disk";
         }
 
         string? styleReason = style == PartitionStyle.Unknown ? "raw-uninitialized-disk" : null;
