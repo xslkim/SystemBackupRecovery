@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  build-test-and-audit:
+    name: Build, Mock Unit Tests & Release Hygiene (win-x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pinned .NET SDK from global.json
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Verify exact .NET SDK version (10.0.405)
+        shell: pwsh
+        run: |
+          $ver = (dotnet --version).Trim()
+          Write-Host "Detected .NET SDK: $ver"
+          if ($ver -ne "10.0.405") {
+            throw "Expected exact .NET SDK 10.0.405 from global.json, but got '$ver'."
+          }
+
+      - name: Build native VSS component SysBack.Vss.Native (Release | x64)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path -LiteralPath $vswhere)) {
+            throw "vswhere.exe not found at $vswhere"
+          }
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) {
+            throw "Visual Studio C++ x64 MSBuild not found."
+          }
+          & $msbuild src\SysBack.Vss.Native\SysBack.Vss.Native.vcxproj /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) {
+            throw "Native build failed with exit code $LASTEXITCODE"
+          }
+          $nativeDll = "src\SysBack.Vss.Native\bin\x64\Release\SysBack.Vss.Native.dll"
+          if (-not (Test-Path -LiteralPath $nativeDll)) {
+            throw "Expected native binary missing: $nativeDll"
+          }
+
+      - name: Restore NuGet packages in locked mode
+        shell: pwsh
+        run: dotnet restore --locked-mode
+
+      - name: Build managed solution (Release, warnings as errors)
+        shell: pwsh
+        run: dotnet build SysBack.slnx -c Release --no-restore
+
+      - name: Run synthetic & mock-device unit tests (no admin, no real disk writes)
+        shell: pwsh
+        run: |
+          # Safety guard: ensure destructive VM flags are NEVER set in public CI
+          Remove-Item Env:SYSBACK_DESTRUCTIVE_TESTS -ErrorAction SilentlyContinue
+          Remove-Item Env:SYSBACK_ALLOWED_TARGET_UNIQUE_IDS -ErrorAction SilentlyContinue
+
+          dotnet test tests/SysBack.Core.Tests -c Release --no-build
+          if ($LASTEXITCODE -ne 0) { throw "SysBack.Core.Tests failed." }
+
+          dotnet test tests/SysBack.Windows.Tests -c Release --no-build
+          if ($LASTEXITCODE -ne 0) { throw "SysBack.Windows.Tests failed." }
+
+          dotnet test tests/SysBack.UI.Tests -c Release --no-build
+          if ($LASTEXITCODE -ne 0) { throw "SysBack.UI.Tests failed." }
+
+      - name: Publish self-contained SysBack.App and SysBack.RE directories
+        shell: pwsh
+        run: |
+          dotnet publish src\SysBack.App\SysBack.App.csproj -c Release --self-contained true -o artifacts\publish\SysBack.App
+          if ($LASTEXITCODE -ne 0) { throw "Publish SysBack.App failed." }
+
+          dotnet publish src\SysBack.RE\SysBack.RE.csproj -c Release --self-contained true -o artifacts\publish\SysBack.RE
+          if ($LASTEXITCODE -ne 0) { throw "Publish SysBack.RE failed." }
+
+      - name: Audit source tree & published outputs for forbidden files and safety invariants
+        shell: pwsh
+        run: |
+          # 1. Verify tracked Git files exclude forbidden media, keys, build outputs, and VM artifacts
+          $tracked = git ls-files
+          $forbiddenTrackedPatterns = @(
+            '^\.local/',
+            '^payload/',
+            '\.(wim|iso|sdi|vhdx|vhd|vmdk|vdi|pfx|p12|key|snk)$',
+            'adksetup\.exe$',
+            'adkwinpesetup\.exe$',
+            'bootmgfw.*\.efi$',
+            'bootx64\.efi$'
+          )
+          foreach ($file in $tracked) {
+            foreach ($pat in $forbiddenTrackedPatterns) {
+              if ($file -match $pat) {
+                throw "Forbidden file tracked in Git repository: '$file' (matched '$pat')"
+              }
+            }
+          }
+
+          # 2. Verify production source code under src/ never references destructive test switches
+          $prodHits = Select-String -Path (Get-ChildItem -Path src -Recurse -Include *.cs,*.cpp,*.h) `
+            -Pattern 'SYSBACK_DESTRUCTIVE_TESTS|SYSBACK_ALLOWED_TARGET_UNIQUE_IDS'
+          if ($prodHits) {
+            $details = ($prodHits | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join "; "
+            throw "Destructive test switch leaked into production source: $details"
+          }
+
+          # 3. Verify SysBack.App publish contains SysBack.Vss.Native.dll, while SysBack.RE contains ZERO VSS binaries
+          if (-not (Test-Path -LiteralPath "artifacts\publish\SysBack.App\SysBack.Vss.Native.dll")) {
+            throw "SysBack.App publish directory is missing SysBack.Vss.Native.dll."
+          }
+          $reVssFiles = Get-ChildItem -Path "artifacts\publish\SysBack.RE" -Recurse -Filter "*Vss*"
+          if ($reVssFiles) {
+            throw "SysBack.RE publish directory must not contain VSS binaries: $($reVssFiles.FullName -join ', ')"
+          }
+
+          # 4. Verify published directories contain zero Microsoft PE/ADK installers, disk images, or private keys
+          $badPublished = Get-ChildItem -Path "artifacts\publish" -Recurse -Include *.wim,*.iso,*.sdi,*.vhdx,*.vmdk,*.pfx,*.p12,*.key,adksetup.exe,adkwinpesetup.exe
+          if ($badPublished) {
+            throw "Forbidden redistributable or key found in publish output: $($badPublished.FullName -join ', ')"
+          }
+
+          # 5. Record SHA-256 digests of built primary binaries for reproducibility inspection
+          $targets = @(
+            "src\SysBack.Vss.Native\bin\x64\Release\SysBack.Vss.Native.dll",
+            "artifacts\publish\SysBack.App\SysBack.App.dll",
+            "artifacts\publish\SysBack.App\SysBack.App.exe",
+            "artifacts\publish\SysBack.RE\SysBack.RE.dll",
+            "artifacts\publish\SysBack.RE\SysBack.RE.exe"
+          )
+          Write-Host "=== Primary Artifact SHA-256 Digests ==="
+          foreach ($t in $targets) {
+            $h = (Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "$h  $t"
+          }
