@@ -1,0 +1,1311 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.Globalization;
+using System.Windows.Forms;
+using SysBack.App.Services;
+using SysBack.Core.Devices;
+using SysBack.Core.Diagnostics;
+using SysBack.Core.Manifest;
+using SysBack.Core.Planning;
+using SysBack.Core.Text;
+using SysBack.UI.Controls;
+using SysBack.Windows.Backup;
+
+namespace SysBack.App.Views;
+
+public enum BackupWizardStep
+{
+    SelectLocation,
+    ConfirmPreflight,
+    Executing,
+    Completed,
+    FailedOrCanceled
+}
+
+/// <summary>
+/// A1–A4 Windows 端在线系统备份向导（PLAN.md §1.4、§1.5、§3.3；docs/ux/app-flows-and-wireframes.md；TASKS.md T24）。
+/// </summary>
+public sealed class BackupWizardView : UserControl
+{
+    private readonly IAppWorkspaceBackend _backend;
+    private readonly Action _onReturnHome;
+    private readonly Action _onNavigateMediaMaker;
+
+    private IReadOnlyList<BackupTargetCandidate> _candidates = [];
+    private BackupTargetCandidate? _selectedCandidate;
+    private string _selectedTargetDirectory = string.Empty;
+    private bool _acknowledgeSameDiskRisk;
+    private bool _includeWinRe = true;
+    private bool _includeEspArchive;
+    private string _userNote = string.Empty;
+
+    private BackupPreflightInspection? _latestPreflight;
+    private OnlineBackupResult? _completedResult;
+    private CancellationTokenSource? _backupCts;
+    private DateTimeOffset? _observedSnapshotLocalTime;
+    private DateTimeOffset _executionStartUtc;
+
+    private CheckBox? _sameDiskRiskCheckBox;
+    private TextBox? _noteTextBox;
+    private Label? _targetFolderValueLabel;
+    private Label? _step1InlineConflictLabel;
+
+    public BackupWizardView(
+        IAppWorkspaceBackend backend,
+        Action onReturnHome,
+        Action onNavigateMediaMaker)
+    {
+        ArgumentNullException.ThrowIfNull(backend);
+        ArgumentNullException.ThrowIfNull(onReturnHome);
+        ArgumentNullException.ThrowIfNull(onNavigateMediaMaker);
+
+        _backend = backend;
+        _onReturnHome = onReturnHome;
+        _onNavigateMediaMaker = onNavigateMediaMaker;
+
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Dock = DockStyle.Fill;
+
+        Shell = new WizardShellControl
+        {
+            Dock = DockStyle.Fill,
+            HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup
+        };
+
+        Shell.CancelButton.Click += (_, _) => HandleCancelClicked();
+        Shell.BackButton.Click += (_, _) => HandleBackClicked();
+        Shell.NextButton.Click += (_, _) => HandleNextClicked();
+
+        Controls.Add(Shell);
+        ReloadStep1DevicesAndRender();
+    }
+
+    public WizardShellControl Shell { get; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public BackupWizardStep CurrentStep { get; private set; } = BackupWizardStep.SelectLocation;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool IsBusy { get; private set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string UserNoteText
+    {
+        get => _noteTextBox?.Text ?? _userNote;
+        set
+        {
+            _userNote = value ?? string.Empty;
+            if (_noteTextBox is not null)
+            {
+                _noteTextBox.Text = _userNote;
+            }
+        }
+    }
+
+    public bool CanProceedFromStep1 =>
+        !IsBusy &&
+        !string.IsNullOrWhiteSpace(_selectedTargetDirectory) &&
+        (_selectedCandidate is null || !_selectedCandidate.IsSamePhysicalDiskAsSource || _acknowledgeSameDiskRisk);
+
+    public bool SelectCandidateByRoot(string rootPath)
+    {
+        string normalized = rootPath.EndsWith('\\') ? rootPath : rootPath + "\\";
+        BackupTargetCandidate? target = _candidates.FirstOrDefault(c =>
+            c.IsSelectable && string.Equals(c.RootPath, normalized, StringComparison.OrdinalIgnoreCase));
+        if (target is null)
+        {
+            return false;
+        }
+
+        ApplySelectedCandidate(target, target.DefaultCatalogDirectory, resetRiskAck: true);
+        RenderStep1Body();
+        return true;
+    }
+
+    public void SetSameDiskRiskAcknowledged(bool acknowledged)
+    {
+        _acknowledgeSameDiskRisk = acknowledged;
+        if (_sameDiskRiskCheckBox is not null && _sameDiskRiskCheckBox.Checked != acknowledged)
+        {
+            _sameDiskRiskCheckBox.Checked = acknowledged;
+        }
+
+        UpdateStep1NextButtonState();
+    }
+
+    public void AdvanceToPreflightConfirmation()
+    {
+        if (CurrentStep == BackupWizardStep.SelectLocation && CanProceedFromStep1)
+        {
+            _ = RunPreflightAndShowStep2Async();
+        }
+    }
+
+    public void StartBackupExecution()
+    {
+        if (CurrentStep == BackupWizardStep.ConfirmPreflight && Shell.NextButton.Enabled && !IsBusy)
+        {
+            _ = ExecuteBackupAsync();
+        }
+    }
+
+    private void ReloadStep1DevicesAndRender()
+    {
+        CurrentStep = BackupWizardStep.SelectLocation;
+        try
+        {
+            DeviceSnapshot snapshot = _backend.EnumerateDevices();
+            VolumeInfo? winVol = snapshot.Volumes.FirstOrDefault(v =>
+                v.DriveLetter is char dl &&
+                string.Equals($"{char.ToUpperInvariant(dl)}:\\", NormalizeRoot(_backend.ActiveWindowsRootPath), StringComparison.OrdinalIgnoreCase));
+
+            long winUsed = winVol is { SizeBytes: long sz, FreeBytes: long fr } && sz > fr
+                ? sz - fr
+                : 20L * 1024 * 1024 * 1024;
+            long estimatedNeed = winUsed + Math.Max(1024L * 1024 * 1024, winUsed / 10);
+
+            _candidates = BackupLocationRecommender.BuildCandidates(
+                snapshot,
+                _backend.ActiveWindowsRootPath,
+                estimatedNeed);
+
+            BackupTargetCandidate? defaultPick = _candidates.FirstOrDefault(c => c.IsSelectable && c.IsRecommended)
+                ?? _candidates.FirstOrDefault(c => c.IsSelectable);
+
+            if (defaultPick is not null)
+            {
+                ApplySelectedCandidate(defaultPick, defaultPick.DefaultCatalogDirectory, resetRiskAck: true);
+            }
+            else
+            {
+                _selectedCandidate = null;
+                _selectedTargetDirectory = string.Empty;
+                _acknowledgeSameDiskRisk = false;
+            }
+
+            RenderStep1Body();
+        }
+        catch (SysBackException ex)
+        {
+            RenderErrorScreen(ex.Error, wasWriteStarted: false);
+        }
+        catch (Exception ex)
+        {
+            RenderErrorScreen(new SysBackError
+            {
+                Id = SysBackErrorId.DeviceIdentityChanged,
+                Phase = OperationPhase.Verified,
+                Detail = ex.Message
+            }, wasWriteStarted: false);
+        }
+    }
+
+    private void ApplySelectedCandidate(BackupTargetCandidate candidate, string targetDirectory, bool resetRiskAck)
+    {
+        _selectedCandidate = candidate;
+        _selectedTargetDirectory = targetDirectory;
+        if (resetRiskAck)
+        {
+            _acknowledgeSameDiskRisk = false;
+        }
+    }
+
+    private void RenderStep1Body()
+    {
+        CurrentStep = BackupWizardStep.SelectLocation;
+        Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
+        Shell.StepText = "第 1 步（共 3 步）：选择把系统备份保存到哪里";
+        Shell.FooterPanel.Visible = true;
+        Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Text = "取消(&C)";
+        Shell.BackButton.Visible = true;
+        Shell.BackButton.Enabled = true;
+        Shell.BackButton.Text = "返回首页(&B)";
+        Shell.NextButton.Visible = true;
+        Shell.NextButton.Text = "下一步(&N)";
+
+        Shell.BodyPanel.SuspendLayout();
+        Shell.BodyPanel.Controls.Clear();
+
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        body.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = "推荐把系统备份保存到独立的外置移动硬盘（当电脑内置硬盘损坏时，备份依然安全可用）：",
+            Margin = new Padding(0, 0, 0, 8)
+        });
+
+        foreach (BackupTargetCandidate candidate in _candidates)
+        {
+            body.Controls.Add(CreateCandidateCard(candidate));
+        }
+
+        if (_candidates.Count == 0 || !_candidates.Any(c => c.IsSelectable))
+        {
+            body.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font, FontStyle.Bold),
+                Text = "[!] 当前没有检测到可直接写入备份的可用移动硬盘或数据分区。请插上空间充足的移动硬盘后点击下方“重新扫描硬盘”。",
+                Margin = new Padding(0, 4, 0, 8)
+            });
+        }
+
+        var folderBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = new Padding(0, 6, 0, 6)
+        };
+
+        _targetFolderValueLabel = new Label
+        {
+            AutoSize = true,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = string.IsNullOrWhiteSpace(_selectedTargetDirectory)
+                ? "保存总文件夹：（尚未选择可用位置）"
+                : $"保存总文件夹：{_selectedTargetDirectory}（程序会自动在此目录下新建带时间戳的专属子文件夹）",
+            Margin = new Padding(0, 8, 12, 6)
+        };
+
+        var browseBtn = new Button
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(140, 32),
+            Padding = new Padding(8, 3, 8, 3),
+            Text = "浏览其他文件夹(&R)...",
+            UseMnemonic = true,
+            UseVisualStyleBackColor = true
+        };
+        browseBtn.Click += (_, _) => OpenCustomFolderPicker();
+
+        var rescanBtn = new Button
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(120, 32),
+            Padding = new Padding(8, 3, 8, 3),
+            Text = "重新扫描硬盘(&F)",
+            UseMnemonic = true,
+            UseVisualStyleBackColor = true
+        };
+        rescanBtn.Click += (_, _) => ReloadStep1DevicesAndRender();
+
+        folderBar.Controls.Add(_targetFolderValueLabel);
+        folderBar.Controls.Add(browseBtn);
+        folderBar.Controls.Add(rescanBtn);
+        body.Controls.Add(folderBar);
+
+        if (_selectedCandidate is { IsSamePhysicalDiskAsSource: true })
+        {
+            var riskPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = SystemColors.Info,
+                Padding = new Padding(12, 8, 12, 8),
+                Margin = new Padding(0, 4, 0, 8)
+            };
+
+            _sameDiskRiskCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Checked = _acknowledgeSameDiskRisk,
+                Font = new Font(Font, FontStyle.Bold),
+                Text = "我知道该备份与当前系统在同一块物理硬盘上（整盘损坏会同时丢失），建议之后另存一份到移动硬盘(&K)",
+                UseMnemonic = true
+            };
+            _sameDiskRiskCheckBox.CheckedChanged += (_, _) =>
+            {
+                _acknowledgeSameDiskRisk = _sameDiskRiskCheckBox.Checked;
+                UpdateStep1NextButtonState();
+            };
+
+            riskPanel.Controls.Add(_sameDiskRiskCheckBox);
+            body.Controls.Add(riskPanel);
+        }
+        else
+        {
+            _sameDiskRiskCheckBox = null;
+        }
+
+        _step1InlineConflictLabel = new Label
+        {
+            AutoSize = true,
+            Visible = false,
+            Font = new Font(Font, FontStyle.Bold),
+            Margin = new Padding(0, 2, 0, 8)
+        };
+        body.Controls.Add(_step1InlineConflictLabel);
+
+        var noteRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0, 4, 0, 8)
+        };
+        noteRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        noteRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        noteRow.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Text = "备注（可选）：",
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 4, 8, 4)
+        }, 0, 0);
+
+        _noteTextBox = new TextBox
+        {
+            Dock = DockStyle.Top,
+            MaxLength = 200,
+            Text = _userNote,
+            PlaceholderText = "例如：装好常用办公软件后的干净系统"
+        };
+        _noteTextBox.TextChanged += (_, _) => _userNote = _noteTextBox.Text;
+        noteRow.Controls.Add(_noteTextBox, 1, 0);
+        body.Controls.Add(noteRow);
+
+        body.Controls.Add(BuildAdvancedOptionsPanel());
+
+        Shell.BodyPanel.Controls.Add(body);
+        Shell.BodyPanel.ResumeLayout();
+        UpdateStep1NextButtonState();
+    }
+
+    private Control CreateCandidateCard(BackupTargetCandidate candidate)
+    {
+        bool selected = _selectedCandidate is not null &&
+                        string.Equals(_selectedCandidate.RootPath, candidate.RootPath, StringComparison.OrdinalIgnoreCase);
+
+        var card = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = selected ? SystemColors.Info : SystemColors.Window,
+            Padding = new Padding(12, 10, 12, 10),
+            Margin = new Padding(0, 0, 0, 8)
+        };
+
+        var inner = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2
+        };
+        inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        if (candidate.IsSelectable)
+        {
+            var radio = new RadioButton
+            {
+                AutoSize = true,
+                Checked = selected,
+                Font = new Font(Font, FontStyle.Bold),
+                Text = candidate.TitleText
+            };
+            radio.Click += (_, _) =>
+            {
+                if (!selected)
+                {
+                    ApplySelectedCandidate(candidate, candidate.DefaultCatalogDirectory, resetRiskAck: true);
+                    RenderStep1Body();
+                }
+            };
+            inner.Controls.Add(radio, 0, 0);
+        }
+        else
+        {
+            inner.Controls.Add(new Label
+            {
+                AutoSize = true,
+                ForeColor = SystemColors.GrayText,
+                Font = new Font(Font, FontStyle.Bold),
+                Text = candidate.TitleText
+            }, 0, 0);
+        }
+
+        inner.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Text = candidate.ReasonAndNextStepText,
+            Margin = new Padding(22, 4, 4, 2)
+        }, 0, 1);
+
+        card.Controls.Add(inner);
+        return card;
+    }
+
+    private Control BuildAdvancedOptionsPanel()
+    {
+        var container = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0, 4, 0, 0)
+        };
+        container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        var toggleBtn = new Button
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Text = "展开高级选项(&A)（默认已自动包含 Windows 自带的恢复功能）",
+            UseMnemonic = true,
+            UseVisualStyleBackColor = true
+        };
+
+        var detailPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BorderStyle = BorderStyle.FixedSingle,
+            Padding = new Padding(12, 8, 12, 8),
+            Visible = false,
+            Margin = new Padding(0, 6, 0, 0)
+        };
+
+        var inner = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 3
+        };
+        inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        var winReWarnLabel = new Label
+        {
+            AutoSize = true,
+            Visible = !_includeWinRe,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = $"[!] 注意：取消勾选后，若将来更换新空白硬盘恢复，恢复后的电脑将缺少“{UiTerminologyCatalog.PartitionWinReDisplayName}”。",
+            Margin = new Padding(22, 2, 0, 6)
+        };
+
+        var winReChk = new CheckBox
+        {
+            AutoSize = true,
+            Checked = _includeWinRe,
+            Text = $"同时保存“{UiTerminologyCatalog.PartitionWinReDisplayName}”（推荐，换新硬盘恢复时也能保留系统修复菜单）"
+        };
+        winReChk.CheckedChanged += (_, _) =>
+        {
+            _includeWinRe = winReChk.Checked;
+            winReWarnLabel.Visible = !_includeWinRe;
+        };
+
+        var espChk = new CheckBox
+        {
+            AutoSize = true,
+            Checked = _includeEspArchive,
+            Text = $"同时额外留档当前“{UiTerminologyCatalog.PartitionBootDisplayName}”内的原始启动文件（可选，恢复时程序也会自动重建启动文件）",
+            Margin = new Padding(0, 4, 0, 0)
+        };
+        espChk.CheckedChanged += (_, _) => _includeEspArchive = espChk.Checked;
+
+        inner.Controls.Add(winReChk, 0, 0);
+        inner.Controls.Add(winReWarnLabel, 0, 1);
+        inner.Controls.Add(espChk, 0, 2);
+        detailPanel.Controls.Add(inner);
+
+        toggleBtn.Click += (_, _) =>
+        {
+            detailPanel.Visible = !detailPanel.Visible;
+            toggleBtn.Text = detailPanel.Visible
+                ? "收起高级选项(&A)"
+                : "展开高级选项(&A)（默认已自动包含 Windows 自带的恢复功能）";
+        };
+
+        container.Controls.Add(toggleBtn, 0, 0);
+        container.Controls.Add(detailPanel, 0, 1);
+        return container;
+    }
+
+    private void OpenCustomFolderPicker()
+    {
+        IReadOnlyList<BrowserVolumeItem> volumes = _backend.GetBrowsableVolumes(forBackupTarget: true);
+        using var dlg = new DirectoryPickerDialog(
+            "选择保存系统备份的文件夹",
+            volumes,
+            _backend.ListSubdirectoriesSafe,
+            _selectedTargetDirectory,
+            allowAppendSubfolderName: true);
+
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedDirectoryPath))
+        {
+            string picked = dlg.SelectedDirectoryPath;
+            string? pickedRoot = Path.GetPathRoot(picked);
+            BackupTargetCandidate? matching = _candidates.FirstOrDefault(c =>
+                string.Equals(c.RootPath, NormalizeRoot(pickedRoot ?? string.Empty), StringComparison.OrdinalIgnoreCase));
+
+            if (matching is { IsSelectable: false })
+            {
+                ShowStep1Conflict(matching.ReasonAndNextStepText);
+                return;
+            }
+
+            if (matching is not null)
+            {
+                bool rootChanged = _selectedCandidate is null ||
+                                   !string.Equals(_selectedCandidate.RootPath, matching.RootPath, StringComparison.OrdinalIgnoreCase);
+                ApplySelectedCandidate(matching, picked, resetRiskAck: rootChanged);
+            }
+            else
+            {
+                _selectedTargetDirectory = picked;
+            }
+
+            RenderStep1Body();
+        }
+    }
+
+    private void ShowStep1Conflict(string conflictMessage)
+    {
+        if (_step1InlineConflictLabel is not null)
+        {
+            _step1InlineConflictLabel.Text = $"[!] {conflictMessage}";
+            _step1InlineConflictLabel.Visible = true;
+        }
+    }
+
+    private void UpdateStep1NextButtonState()
+    {
+        Shell.NextButton.Enabled = CanProceedFromStep1;
+    }
+
+    private async Task RunPreflightAndShowStep2Async()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedTargetDirectory))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        Shell.NextButton.Enabled = false;
+        Shell.BackButton.Enabled = false;
+        Shell.StepText = "正在检查系统分区、可用空间与单文件加密状态，请稍候…";
+
+        OnlineBackupRequest req = BuildCurrentRequest();
+
+        try
+        {
+            BackupPreflightInspection inspection = await Task.Run(() => _backend.InspectBackupPreflight(req));
+            RunOnUi(() =>
+            {
+                _latestPreflight = inspection;
+                RenderStep2Confirmation(inspection);
+                IsBusy = false;
+            });
+        }
+        catch (SysBackException ex)
+        {
+            RunOnUi(() =>
+            {
+                IsBusy = false;
+                RenderErrorScreen(ex.Error, wasWriteStarted: false, spaceBudgetText: null);
+            });
+        }
+        catch (Exception ex)
+        {
+            RunOnUi(() =>
+            {
+                IsBusy = false;
+                RenderErrorScreen(new SysBackError
+                {
+                    Id = SysBackErrorId.UnsupportedFile,
+                    Phase = OperationPhase.Verified,
+                    Detail = ex.Message
+                }, wasWriteStarted: false);
+            });
+        }
+    }
+
+    private void RenderStep2Confirmation(BackupPreflightInspection inspection)
+    {
+        BackupPreflightReport report = inspection.Report;
+
+        Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
+        Shell.StepText = "第 2 步（共 3 步）：确认备份内容、缺失范围与注意事项";
+        Shell.FooterPanel.Visible = true;
+        Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Text = "取消(&C)";
+        Shell.BackButton.Visible = true;
+        Shell.BackButton.Enabled = true;
+        Shell.BackButton.Text = "上一步(&B)";
+        Shell.NextButton.Visible = true;
+        Shell.NextButton.Text = "开始备份(&S)";
+
+        Shell.BodyPanel.SuspendLayout();
+        Shell.BodyPanel.Controls.Clear();
+
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        bool blockedByEfs = inspection.EncryptedFilePaths.Count > 0;
+        bool blockedByBattery = inspection.IsRunningOnLowBatteryWithoutAc;
+        bool blockedBySpace = !report.SpaceEstimate.IsSufficient;
+
+        if (blockedByBattery)
+        {
+            body.Controls.Add(CreateHighlightBox(
+                "[!] 请先接通笔记本电源适配器",
+                "检测到当前使用电池供电且剩余电量较低。系统备份耗时较长，中途没电关机会中断备份。请接通电源适配器后点击下方“重新检查环境”。"));
+        }
+
+        if (blockedBySpace)
+        {
+            body.Controls.Add(CreateHighlightBox(
+                "[!] 所选保存位置剩余空间不足",
+                $"冲突对象：{_selectedTargetDirectory}。原因：当前可用 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TargetAvailableFreeBytes)}，本次备份预计至少需要 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}（还差 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.DeficitBytes)}）。下一步：请点击“上一步”更换容量更大的移动硬盘，或清理无关大文件后重新检查。"));
+        }
+
+        if (blockedByEfs)
+        {
+            string samplePaths = string.Join(Environment.NewLine, inspection.EncryptedFilePaths.Take(12).Select(p => "  • " + p));
+            if (inspection.EncryptedFilePaths.Count > 12)
+            {
+                samplePaths += $"{Environment.NewLine}  • …等共 {inspection.EncryptedFilePaths.Count} 个单文件加密条目";
+            }
+
+            body.Controls.Add(CreateHighlightBox(
+                $"[!] 发现 {inspection.EncryptedFilePaths.Count} 个开启了“Windows 单文件加密”的文件，已暂停开始备份",
+                "原因：这类单文件加密绑定在原系统账户证书上，重装或换盘恢复后可能无法打开。下一步：请在资源管理器中右键这些文件 → 属性 → 高级 → 取消勾选“加密内容以便保护数据”，或将其移到其他资料分区后点击下方“重新检查环境”：" +
+                Environment.NewLine + samplePaths));
+        }
+
+        string winLetter = report.SourceWindowsVolume.DriveLetter is char dl ? $"{char.ToUpperInvariant(dl)}:" : "当前系统分区";
+        string usedText = BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.SelectedSourceUsedBytes);
+        var includedLines = new List<string>
+        {
+            $"• {UiTerminologyCatalog.PartitionWindowsDisplayName} ({winLetter} · 当前已用约 {usedText})"
+        };
+        if (_includeWinRe && report.SourceWinRePartition is not null)
+        {
+            includedLines.Add($"• {UiTerminologyCatalog.PartitionWinReDisplayName}（独立恢复小分区）");
+        }
+        else if (_includeWinRe)
+        {
+            includedLines.Add($"• 系统内置的“{UiTerminologyCatalog.PartitionWinReDisplayName}”组件");
+        }
+
+        if (_includeEspArchive && report.SourceEspPartition is not null)
+        {
+            includedLines.Add($"• 当前“{UiTerminologyCatalog.PartitionBootDisplayName}”文件留档");
+        }
+
+        body.Controls.Add(CreateSectionCard(
+            "[✓] 将会包含在本次备份中：",
+            string.Join(Environment.NewLine, includedLines)));
+
+        string excludedDataText = inspection.OtherLocalDataVolumeDescriptions.Count > 0
+            ? $"• 其他独立分区（{string.Join("、", inspection.OtherLocalDataVolumeDescriptions)}）中的个人文件不会进入系统备份，请单独保管或备份重要资料。"
+            : "• 系统分区以外的其他独立硬盘或资料分区不会进入系统备份，请单独保管重要个人文件。";
+
+        string excludedBody = string.Join(Environment.NewLine,
+        [
+            excludedDataText,
+            "• 休眠临时文件、虚拟内存交换文件与系统垃圾回收临时缓存会自动跳过以节省空间。",
+            "• 旧版 WSL 1 子系统的特殊扩展属性文件不会保留（新版 WSL 2 虚拟磁盘文件不受影响）。"
+        ]);
+        body.Controls.Add(CreateSectionCard(
+            "[!] 不会包含在本次备份中（重要提示）：",
+            excludedBody));
+
+        var reminderLines = new List<string>();
+        if (report.SourceEncryption == SourceEncryptionState.UnlockedCaptured)
+        {
+            reminderLines.Add(
+                $"• 加密提醒：当前 {winLetter} 开启了 BitLocker 硬盘加密且处于已解锁状态，本次备份文件将以未加密明文形式写入目标硬盘。请妥善保管备份移动硬盘（建议为移动硬盘本身也开启加密），并务必提前把 48 位 BitLocker 恢复密钥抄写或保存到手机与另一台设备（可访问 https://aka.ms/myrecoverykey 查询）。");
+        }
+        else
+        {
+            reminderLines.Add("• 当前系统分区未开启 BitLocker 硬盘加密，备份完成后建议妥善保管存放备份的移动硬盘。");
+        }
+
+        if (report.IsSamePhysicalDiskAsSource)
+        {
+            reminderLines.Add("• 同盘风险提醒：您选择的保存位置与当前 Windows 在同一块物理硬盘上；备份完成后，强烈建议把生成的备份文件夹再复制一份到外置移动硬盘。");
+        }
+
+        reminderLines.Add("• 电源与连接提醒：备份期间程序会自动阻止电脑进入睡眠，请保持接通电源适配器，不要关闭电脑或拔下备份硬盘。");
+
+        body.Controls.Add(CreateSectionCard(
+            "[!] 加密、同盘风险与电源提醒：",
+            string.Join(Environment.NewLine, reminderLines)));
+
+        string summaryLine =
+            $"保存位置：{_selectedTargetDirectory}　｜　预计占用空间上限：约 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}" +
+            (string.IsNullOrWhiteSpace(_userNote) ? string.Empty : $"　｜　备注：{BackupNoteStore.SanitizeNote(_userNote)}");
+        body.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = summaryLine,
+            Margin = new Padding(0, 4, 0, 8)
+        });
+
+        if (blockedByEfs || blockedByBattery || blockedBySpace)
+        {
+            var recheckBtn = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(140, 34),
+                Padding = new Padding(10, 4, 10, 4),
+                Text = "处理后重新检查环境(&R)",
+                UseMnemonic = true,
+                UseVisualStyleBackColor = true
+            };
+            recheckBtn.Click += (_, _) => _ = RunPreflightAndShowStep2Async();
+            body.Controls.Add(recheckBtn);
+        }
+
+        Shell.BodyPanel.Controls.Add(body);
+        Shell.BodyPanel.ResumeLayout();
+
+        Shell.NextButton.Enabled = !(blockedByEfs || blockedByBattery || blockedBySpace);
+        CurrentStep = BackupWizardStep.ConfirmPreflight;
+
+        // PLAN.md §1.5 / T15：确认页清空默认回车按钮，键盘焦点落在“取消”
+        Shell.ApplyConfirmationPageSafety(FindForm());
+    }
+
+    private async Task ExecuteBackupAsync()
+    {
+        CurrentStep = BackupWizardStep.Executing;
+        IsBusy = true;
+        _observedSnapshotLocalTime = null;
+        _executionStartUtc = DateTimeOffset.UtcNow;
+        _backupCts?.Dispose();
+        _backupCts = new CancellationTokenSource();
+
+        Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
+        Shell.StepText = "第 3 步（共 3 步）：正在创建系统备份并核对完整性";
+        Shell.LockNavigationDuringWrite();
+        Shell.NextButton.Visible = false;
+        Shell.NextButton.Enabled = false;
+        Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Enabled = true;
+        Shell.CancelButton.Text = "取消备份(&C)";
+
+        Shell.BodyPanel.SuspendLayout();
+        Shell.BodyPanel.Controls.Clear();
+
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        var progressCtrl = new OperationProgressControl
+        {
+            Dock = DockStyle.Top
+        };
+        progressCtrl.UpdateProgress("第 1 步：检查磁盘空间与系统环境", null, null);
+
+        var stageChecklistLabel = new Label
+        {
+            AutoSize = true,
+            Margin = new Padding(12, 8, 12, 8),
+            Text = BuildStageChecklistText(BackupWorkflowStage.Preflight, null)
+        };
+
+        var pitHintLabel = new Label
+        {
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Margin = new Padding(12, 0, 12, 4),
+            Text = "提示：系统运行中快照建立之后，您在电脑上的后续文件改动不会进入本次备份。"
+        };
+
+        body.Controls.Add(progressCtrl);
+        body.Controls.Add(stageChecklistLabel);
+        body.Controls.Add(pitHintLabel);
+
+        Shell.BodyPanel.Controls.Add(body);
+        Shell.BodyPanel.ResumeLayout();
+        Shell.ApplyConfirmationPageSafety(FindForm());
+
+        var uiProgress = new Progress<OnlineBackupProgress>(p =>
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (p.Stage >= BackupWorkflowStage.CapturingWindows && _observedSnapshotLocalTime is null)
+            {
+                _observedSnapshotLocalTime = DateTimeOffset.Now;
+            }
+
+            stageChecklistLabel.Text = BuildStageChecklistText(p.Stage, _observedSnapshotLocalTime);
+            string stageTitle = FormatStageHeadline(p.Stage);
+            string? eta = EstimateRemainingTime(p.Percent);
+            progressCtrl.UpdateProgress(stageTitle, p.Percent, eta);
+        });
+
+        OnlineBackupRequest req = BuildCurrentRequest();
+
+        try
+        {
+            OnlineBackupResult result = await _backend.ExecuteOnlineBackupAsync(
+                req,
+                _userNote,
+                uiProgress,
+                _backupCts.Token);
+
+            RunOnUi(() =>
+            {
+                _completedResult = result;
+                IsBusy = false;
+                RenderStep4Completed(result);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            RunOnUi(() =>
+            {
+                IsBusy = false;
+                RenderErrorScreen(new SysBackError
+                {
+                    Id = SysBackErrorId.Canceled,
+                    Phase = OperationPhase.Canceled,
+                    Detail = "User canceled online backup."
+                }, wasWriteStarted: false);
+            });
+        }
+        catch (SysBackException ex)
+        {
+            RunOnUi(() =>
+            {
+                IsBusy = false;
+                string? spaceText = _latestPreflight is not null && ex.Error.Id == SysBackErrorId.InsufficientSpace
+                    ? $"需要至少 {BackupLocationRecommender.FormatGigabytes(_latestPreflight.Report.SpaceEstimate.TotalRequiredBytes)}，当前可用 {BackupLocationRecommender.FormatGigabytes(_latestPreflight.Report.SpaceEstimate.TargetAvailableFreeBytes)}"
+                    : null;
+                RenderErrorScreen(ex.Error, wasWriteStarted: false, spaceText);
+            });
+        }
+        catch (Exception ex)
+        {
+            RunOnUi(() =>
+            {
+                IsBusy = false;
+                RenderErrorScreen(new SysBackError
+                {
+                    Id = SysBackErrorId.WimFailed,
+                    Phase = OperationPhase.Failed,
+                    Detail = ex.Message
+                }, wasWriteStarted: false);
+            });
+        }
+    }
+
+    private void RenderStep4Completed(OnlineBackupResult result)
+    {
+        Shell.HeaderTitle = "[✓] 系统备份已完成并通过完整性检查";
+        Shell.StepText = "备份文件已安全保存并完成整文件读回核对";
+        Shell.FooterPanel.Visible = true;
+        Shell.BackButton.Visible = false;
+        Shell.BackButton.Enabled = false;
+        Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Enabled = true;
+        Shell.CancelButton.Text = "返回首页(&H)";
+        Shell.NextButton.Visible = true;
+        Shell.NextButton.Enabled = true;
+        Shell.NextButton.Text = "现在制作救援 U 盘(&M)";
+
+        Shell.BodyPanel.SuspendLayout();
+        Shell.BodyPanel.Controls.Clear();
+
+        var body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        string snapshotLocalTime = result.Manifest.Capture.CapturedUtc
+            .ToLocalTime()
+            .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
+        string sizeText = BackupLocationRecommender.FormatGigabytes(result.Manifest.Wim.FileSizeBytes);
+        string excludedSummary = _latestPreflight is { OtherLocalDataVolumeDescriptions.Count: > 0 }
+            ? $"{string.Join("、", _latestPreflight.OtherLocalDataVolumeDescriptions)} 等独立数据分区未包含在内，请另行备份重要个人文件"
+            : "系统分区以外的其他独立数据分区未包含在内，请另行备份重要个人文件";
+
+        var summaryLines = new List<string>
+        {
+            $"快照时间点：{snapshotLocalTime}（恢复系统时将精确回到这一时刻）",
+            $"保存位置：  {result.BackupDirectoryPath}",
+            $"备份大小：  {sizeText}（文件完整性检查：已通过）",
+            $"未包含内容：{excludedSummary}"
+        };
+
+        if (result.CapturedPlaintextFromUnlockedBitLocker)
+        {
+            summaryLines.Add("加密提醒：  源系统开启了 BitLocker，该备份以明文形式保存，请妥善保管备份硬盘并保存好 48 位恢复密钥。");
+        }
+
+        if (result.IsSamePhysicalDiskAsSource)
+        {
+            summaryLines.Add("同盘提醒：  该备份存放在本机同一块物理硬盘上，强烈建议再复制整个备份文件夹到外置移动硬盘。");
+        }
+
+        body.Controls.Add(CreateSectionCard("本次系统备份摘要：", string.Join(Environment.NewLine, summaryLines)));
+
+        // 独立展示“救援 U 盘尚未验证”卡片（PLAN.md §1.4 第 2 项、TASKS.md T24）
+        body.Controls.Add(CreateHighlightBox(
+            "[!] 救援 U 盘尚未验证",
+            "光有系统备份文件还不够——当电脑系统损坏无法进入 Windows 时，必须依靠救援 U 盘启动电脑才能把系统恢复回来。建议现在插入一个空闲 U 盘制作救援盘，并重启试用一次“先检查，不改动硬盘”。"));
+
+        var toggleDetailsBtn = new Button
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Text = "显示详细信息(&D)",
+            UseMnemonic = true,
+            UseVisualStyleBackColor = true,
+            Margin = new Padding(0, 6, 0, 4)
+        };
+
+        var techBox = new TextBox
+        {
+            Dock = DockStyle.Top,
+            Multiline = true,
+            ReadOnly = true,
+            Height = 78,
+            Visible = false,
+            ScrollBars = ScrollBars.Vertical,
+            AccessibleName = "技术诊断详细信息",
+            Text = string.Join(Environment.NewLine,
+            [
+                $"BackupId={result.BackupId:D}",
+                $"CapturedUtc={result.Manifest.Capture.CapturedUtc:O}",
+                $"ImageCount={result.Manifest.Images.Count}",
+                $"FileSizeBytes={result.Manifest.Wim.FileSizeBytes}",
+                $"Journal={result.JournalLocation ?? "in-memory"}"
+            ])
+        };
+
+        toggleDetailsBtn.Click += (_, _) =>
+        {
+            techBox.Visible = !techBox.Visible;
+            toggleDetailsBtn.Text = techBox.Visible ? "收起详细信息(&D)" : "显示详细信息(&D)";
+        };
+
+        body.Controls.Add(toggleDetailsBtn);
+        body.Controls.Add(techBox);
+
+        Shell.BodyPanel.Controls.Add(body);
+        Shell.BodyPanel.ResumeLayout();
+        CurrentStep = BackupWizardStep.Completed;
+
+        // A4 默认焦点放在“返回首页(&H)”
+        Shell.ApplyConfirmationPageSafety(FindForm());
+    }
+
+    private void RenderErrorScreen(SysBackError error, bool wasWriteStarted, string? spaceBudgetText = null)
+    {
+        Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
+        Shell.StepText = error.Id == SysBackErrorId.Canceled ? "本次备份已安全取消" : "备份未能完成，请查看原因与下一步操作";
+        Shell.FooterPanel.Visible = false;
+
+        UserErrorMessage formatted = ErrorMessageCatalog.Format(
+            error,
+            OperationKind.BackupOnline,
+            wasWriteStarted: wasWriteStarted,
+            targetDeviceDisplayName: _selectedTargetDirectory,
+            spaceBudgetText: spaceBudgetText);
+
+        var errControl = new StructuredErrorControl(formatted)
+        {
+            Dock = DockStyle.Top
+        };
+
+        errControl.CancelOrReturnButton.Click += (_, _) => _onReturnHome();
+        errControl.PrimaryActionButton.Click += (_, _) =>
+        {
+            if (error.Id == SysBackErrorId.VssFailed)
+            {
+                _onNavigateMediaMaker();
+            }
+            else if (error.Id == SysBackErrorId.Canceled)
+            {
+                _onReturnHome();
+            }
+            else
+            {
+                ReloadStep1DevicesAndRender();
+            }
+        };
+
+        Shell.BodyPanel.SuspendLayout();
+        Shell.BodyPanel.Controls.Clear();
+        Shell.BodyPanel.Controls.Add(errControl);
+        Shell.BodyPanel.ResumeLayout();
+        CurrentStep = BackupWizardStep.FailedOrCanceled;
+
+        errControl.FocusSafeDefaultButton(FindForm());
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            BeginInvoke(action);
+            return;
+        }
+
+        action();
+    }
+
+    private void HandleCancelClicked()
+    {
+        if (CurrentStep == BackupWizardStep.Executing)
+        {
+            DialogResult choice = MessageBox.Show(
+                FindForm(),
+                "正在创建系统备份。确定要中止本次备份吗？\n\n中止后，系统盘不会受任何影响，程序会自动清理本次未完成的临时文件夹。",
+                "确认取消备份",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+
+            if (choice == DialogResult.Yes)
+            {
+                Shell.CancelButton.Enabled = false;
+                Shell.CancelButton.Text = "正在安全停止并清理临时文件…";
+                _backupCts?.Cancel();
+            }
+
+            return;
+        }
+
+        _onReturnHome();
+    }
+
+    private void HandleBackClicked()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        if (CurrentStep == BackupWizardStep.SelectLocation)
+        {
+            _onReturnHome();
+        }
+        else if (CurrentStep == BackupWizardStep.ConfirmPreflight)
+        {
+            RenderStep1Body();
+        }
+    }
+
+    private void HandleNextClicked()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        switch (CurrentStep)
+        {
+            case BackupWizardStep.SelectLocation:
+                AdvanceToPreflightConfirmation();
+                break;
+            case BackupWizardStep.ConfirmPreflight:
+                StartBackupExecution();
+                break;
+            case BackupWizardStep.Completed:
+                _onNavigateMediaMaker();
+                break;
+        }
+    }
+
+    private OnlineBackupRequest BuildCurrentRequest() => new()
+    {
+        TargetRootDirectory = _selectedTargetDirectory,
+        IncludeEspImage = _includeEspArchive,
+        IncludeSeparateWinReImage = _includeWinRe,
+        AcknowledgeSamePhysicalDiskRisk = _acknowledgeSameDiskRisk
+    };
+
+    private string? EstimateRemainingTime(int? percent)
+    {
+        if (percent is not int p || p < 8 || p >= 100)
+        {
+            return null;
+        }
+
+        TimeSpan elapsed = DateTimeOffset.UtcNow - _executionStartUtc;
+        if (elapsed.TotalSeconds < 4)
+        {
+            return null;
+        }
+
+        double totalEstimatedSec = elapsed.TotalSeconds * (100.0 / p);
+        double remainSec = Math.Max(1, totalEstimatedSec - elapsed.TotalSeconds);
+        if (remainSec < 60)
+        {
+            return $"约 {(int)Math.Ceiling(remainSec)} 秒";
+        }
+
+        return $"约 {(int)Math.Ceiling(remainSec / 60.0)} 分钟";
+    }
+
+    private static string FormatStageHeadline(BackupWorkflowStage stage) => stage switch
+    {
+        BackupWorkflowStage.Preflight or BackupWorkflowStage.ScanningEfs => "第 1 步：检查磁盘空间与系统环境",
+        BackupWorkflowStage.CreatingSnapshot => "第 2 步：创建系统运行中快照",
+        BackupWorkflowStage.CapturingWindows => "第 3 步：打包并保存 Windows 系统分区文件",
+        BackupWorkflowStage.CompletingSnapshot => "第 3 步：完成系统运行中快照一致性核对",
+        BackupWorkflowStage.CapturingEsp or BackupWorkflowStage.CapturingWinRe =>
+            $"第 4 步：保存{UiTerminologyCatalog.PartitionBootDisplayName}与{UiTerminologyCatalog.PartitionWinReDisplayName}",
+        BackupWorkflowStage.HashingWim or BackupWorkflowStage.WritingManifest or BackupWorkflowStage.VerifyingPublishedBackup =>
+            "第 5 步：完整读取并核对备份文件完整性",
+        BackupWorkflowStage.Completed => "系统备份已完成并通过完整性检查",
+        _ => "正在执行系统备份"
+    };
+
+    private static string BuildStageChecklistText(BackupWorkflowStage currentStage, DateTimeOffset? snapshotLocalTime)
+    {
+        string step1Mark = currentStage > BackupWorkflowStage.ScanningEfs ? "[✓]" : "[●]";
+        string step2Mark = currentStage > BackupWorkflowStage.CreatingSnapshot
+            ? "[✓]"
+            : currentStage == BackupWorkflowStage.CreatingSnapshot
+                ? "[●]"
+                : "[ ]";
+        string snapSuffix = snapshotLocalTime is DateTimeOffset ts
+            ? $"（快照时间点：{ts.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}）"
+            : string.Empty;
+
+        string step3Mark = currentStage > BackupWorkflowStage.CompletingSnapshot
+            ? "[✓]"
+            : currentStage is BackupWorkflowStage.CapturingWindows or BackupWorkflowStage.CompletingSnapshot
+                ? "[●]"
+                : "[ ]";
+
+        string step4Mark = currentStage > BackupWorkflowStage.CapturingWinRe
+            ? "[✓]"
+            : currentStage is BackupWorkflowStage.CapturingEsp or BackupWorkflowStage.CapturingWinRe
+                ? "[●]"
+                : "[ ]";
+
+        string step5Mark = currentStage == BackupWorkflowStage.Completed
+            ? "[✓]"
+            : currentStage is BackupWorkflowStage.HashingWim or BackupWorkflowStage.WritingManifest or BackupWorkflowStage.VerifyingPublishedBackup
+                ? "[●]"
+                : "[ ]";
+
+        return string.Join(Environment.NewLine,
+        [
+            $"{step1Mark} 1. 检查磁盘空间与系统环境",
+            $"{step2Mark} 2. 创建系统运行中快照{snapSuffix}",
+            $"{step3Mark} 3. 保存 Windows 系统分区文件",
+            $"{step4Mark} 4. 保存{UiTerminologyCatalog.PartitionBootDisplayName}与{UiTerminologyCatalog.PartitionWinReDisplayName}",
+            $"{step5Mark} 5. 完整读取并核对备份文件完整性"
+        ]);
+    }
+
+    private static Panel CreateSectionCard(string heading, string bodyText)
+    {
+        var panel = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = SystemColors.Window,
+            Padding = new Padding(12, 10, 12, 10),
+            Margin = new Padding(0, 0, 0, 8)
+        };
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        layout.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Font = new Font(Control.DefaultFont, FontStyle.Bold),
+            Text = heading,
+            Margin = new Padding(0, 0, 0, 4)
+        }, 0, 0);
+        layout.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Text = bodyText
+        }, 0, 1);
+
+        panel.Controls.Add(layout);
+        return panel;
+    }
+
+    private static Panel CreateHighlightBox(string heading, string bodyText)
+    {
+        Panel panel = CreateSectionCard(heading, bodyText);
+        panel.BackColor = SystemColors.Info;
+        return panel;
+    }
+
+    private static string NormalizeRoot(string path)
+    {
+        string trimmed = path.Trim();
+        if (trimmed.Length == 2 && trimmed[1] == ':')
+        {
+            return $"{char.ToUpperInvariant(trimmed[0])}:\\";
+        }
+
+        return trimmed.EndsWith('\\') ? trimmed : trimmed + "\\";
+    }
+}

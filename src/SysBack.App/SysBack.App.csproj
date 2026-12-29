@@ -12,4 +12,10 @@
     <ProjectReference Include="..\SysBack.Windows\SysBack.Windows.csproj" />
     <ProjectReference Include="..\SysBack.UI\SysBack.UI.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\SysBack.Vss.Native\bin\x64\Release\SysBack.Vss.Native.dll"
+          Link="SysBack.Vss.Native.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\SysBack.Vss.Native\bin\x64\Release\SysBack.Vss.Native.dll')" />
+  </ItemGroup>
 </Project>
