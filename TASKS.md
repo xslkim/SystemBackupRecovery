@@ -117,7 +117,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | T10 | [清单格式与读取校验](#t10-清单格式与读取校验) | T00 | agent | 完成 |
 | T11 | [容量与分区布局计算](#t11-容量与分区布局计算) | T00 | agent | 完成 |
 | T12 | [设备枚举与文件身份](#t12-设备枚举与文件身份) | T00 | agent | 完成 |
-| T13 | [保护规则、操作计划与确认](#t13-保护规则操作计划与确认) | T11、T12 | agent | 待办 |
+| T13 | [保护规则、操作计划与确认](#t13-保护规则操作计划与确认) | T11、T12 | agent | 完成 |
 | T14 | [操作记录与诊断](#t14-操作记录与诊断) | T00 | agent | 完成 |
 | T15 | [交互规范、文案与共用控件](#t15-交互规范文案与共用控件) | T00 | agent，维护者审阅 | 进行中 |
 | T20 | [VSS 组件](#t20-vss-组件) | S1 | agent | 待办 |
@@ -420,4 +420,4 @@ dotnet test tests/SysBack.UI.Tests -c Release
 
 后续开发在当前仓库完成。系统级开发测试使用本机 VMware Workstation Pro，最终本机验收按 T51 先备份再换盘。
 
-T13 需确认制作 U 盘时的来源身份绑定方式。T60 发布前仍需确定开源许可证、正式名称和签名证书。
+T13 已经维护者批准引入封闭多态 `ConfirmedSourceIdentity`（覆盖备份文件对、已核验 WinPE `PayloadIdentity` 及离线 Windows 分区身份，详见 `docs/decisions/2026-12-29-confirmation-source-identity.md`）。T60 发布前仍需确定开源许可证、正式名称和签名证书。
