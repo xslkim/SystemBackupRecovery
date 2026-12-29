@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/xslkim/SystemBackupRecovery/schemas/sysback-1.schema.json",
+  "title": "SysBack Backup Manifest (sysback/1)",
+  "description": "Metadata manifest paired with a same-named .wim archive in a SysBack backup directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "minReaderVersion",
+    "backupId",
+    "createdUtc",
+    "producerVersion",
+    "source",
+    "capture",
+    "images",
+    "winre",
+    "wim"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "minReaderVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "backupId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "createdUtc": {
+      "$ref": "#/$defs/utcTimestamp"
+    },
+    "producerVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "windowsVersion",
+        "windowsBuild",
+        "architecture",
+        "edition",
+        "firmwareMode",
+        "sourceDiskSizeBytes",
+        "logicalSectorSize",
+        "physicalSectorSize",
+        "partitions",
+        "windowsDriveLetter"
+      ],
+      "properties": {
+        "windowsVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "windowsBuild": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "architecture": {
+          "type": "string",
+          "enum": ["x64"]
+        },
+        "edition": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "firmwareMode": {
+          "type": "string",
+          "enum": ["uefi"]
+        },
+        "sourceDiskSizeBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "logicalSectorSize": {
+          "type": "integer",
+          "enum": [512, 4096]
+        },
+        "physicalSectorSize": {
+          "type": "integer",
+          "minimum": 512,
+          "maximum": 65536
+        },
+        "partitions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/sourcePartition"
+          }
+        },
+        "windowsDriveLetter": {
+          "type": "string",
+          "pattern": "^[A-Za-z]:$"
+        },
+        "deviceDisplayName": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "capturedUtc",
+        "exclusionPolicyVersion",
+        "imageSources",
+        "sourceEncryption"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["vss", "offline"]
+        },
+        "capturedUtc": {
+          "$ref": "#/$defs/utcTimestamp"
+        },
+        "vssWriters": {
+          "type": ["array", "null"],
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["writerName", "state"],
+            "properties": {
+              "writerName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        },
+        "exclusionPolicyVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "imageSources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["index", "source", "capturedUtc"],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "capturedUtc": {
+                "$ref": "#/$defs/utcTimestamp"
+              }
+            }
+          }
+        },
+        "sourceEncryption": {
+          "type": "string",
+          "enum": ["not-encrypted", "unlocked-captured"]
+        }
+      }
+    },
+    "images": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "$ref": "#/$defs/manifestImage"
+      }
+    },
+    "winre": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "imageIndex", "archivePath", "wimSizeBytes"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["separateImage", "windowsImage", "absent"]
+        },
+        "imageIndex": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 3
+        },
+        "archivePath": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "wimSizeBytes": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        }
+      }
+    },
+    "wim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileSizeBytes", "compression", "sha256"],
+      "properties": {
+        "fileSizeBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "compression": {
+          "type": "string",
+          "enum": ["lzx"]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "utcTimestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?(Z|\\+00:00|-00:00)$"
+    },
+    "sourcePartition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["typeGuid", "uniqueGuid", "offsetBytes", "lengthBytes", "role"],
+      "properties": {
+        "typeGuid": {
+          "$ref": "#/$defs/uuid"
+        },
+        "uniqueGuid": {
+          "$ref": "#/$defs/uuid"
+        },
+        "offsetBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lengthBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": ["windows", "esp", "winre", "recovery", "msr", "data", "other"]
+        }
+      }
+    },
+    "manifestImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "role",
+        "fileCount",
+        "expandedSizeUpperBoundBytes",
+        "sourceUsedBytes",
+        "sourcePartitionGuid"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "role": {
+          "type": "string",
+          "enum": ["windows", "esp", "winre"]
+        },
+        "fileCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expandedSizeUpperBoundBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sourceUsedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sourcePartitionGuid": {
+          "$ref": "#/$defs/uuid"
+        }
+      }
+    }
+  }
+}

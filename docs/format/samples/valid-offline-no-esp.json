@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "minReaderVersion": 1,
+  "backupId": "22222222-3333-4444-8555-666666666666",
+  "createdUtc": "2026-12-29T09:10:00Z",
+  "producerVersion": "0.1.0",
+  "source": {
+    "windowsVersion": "Windows 10 22H2",
+    "windowsBuild": "19045.5247",
+    "architecture": "x64",
+    "edition": "EnterpriseS",
+    "firmwareMode": "uefi",
+    "sourceDiskSizeBytes": 137438953472,
+    "logicalSectorSize": 512,
+    "physicalSectorSize": 512,
+    "partitions": [
+      {
+        "typeGuid": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+        "uniqueGuid": "bbbbbbbb-0001-4000-8000-000000000001",
+        "offsetBytes": 1048576,
+        "lengthBytes": 104857600,
+        "role": "esp"
+      },
+      {
+        "typeGuid": "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+        "uniqueGuid": "bbbbbbbb-0002-4000-8000-000000000002",
+        "offsetBytes": 105906176,
+        "lengthBytes": 16777216,
+        "role": "msr"
+      },
+      {
+        "typeGuid": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+        "uniqueGuid": "bbbbbbbb-0003-4000-8000-000000000003",
+        "offsetBytes": 122683392,
+        "lengthBytes": 96636764160,
+        "role": "windows"
+      },
+      {
+        "typeGuid": "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
+        "uniqueGuid": "bbbbbbbb-0004-4000-8000-000000000004",
+        "offsetBytes": 96759447552,
+        "lengthBytes": 1073741824,
+        "role": "winre"
+      }
+    ],
+    "windowsDriveLetter": "C:"
+  },
+  "capture": {
+    "method": "offline",
+    "capturedUtc": "2026-12-29T09:00:00Z",
+    "vssWriters": null,
+    "exclusionPolicyVersion": 1,
+    "imageSources": [
+      {
+        "index": 1,
+        "source": "offline-windows-volume",
+        "capturedUtc": "2026-12-29T09:00:00Z"
+      },
+      {
+        "index": 2,
+        "source": "offline-winre-volume",
+        "capturedUtc": "2026-12-29T09:05:00Z"
+      }
+    ],
+    "sourceEncryption": "not-encrypted"
+  },
+  "images": [
+    {
+      "index": 1,
+      "role": "windows",
+      "fileCount": 120000,
+      "expandedSizeUpperBoundBytes": 30000000000,
+      "sourceUsedBytes": 28000000000,
+      "sourcePartitionGuid": "bbbbbbbb-0003-4000-8000-000000000003"
+    },
+    {
+      "index": 2,
+      "role": "winre",
+      "fileCount": 10,
+      "expandedSizeUpperBoundBytes": 600000000,
+      "sourceUsedBytes": 580000000,
+      "sourcePartitionGuid": "bbbbbbbb-0004-4000-8000-000000000004"
+    }
+  ],
+  "winre": {
+    "kind": "separateImage",
+    "imageIndex": 2,
+    "archivePath": "Recovery\\WindowsRE\\winre.wim",
+    "wimSizeBytes": 560000000
+  },
+  "wim": {
+    "fileSizeBytes": 12500000000,
+    "compression": "lzx",
+    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+  }
+}

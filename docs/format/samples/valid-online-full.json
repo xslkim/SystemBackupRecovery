@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "minReaderVersion": 1,
+  "backupId": "11111111-2222-4333-8444-555555555555",
+  "createdUtc": "2026-12-29T08:30:00Z",
+  "producerVersion": "0.1.0",
+  "source": {
+    "windowsVersion": "Windows 11 24H2",
+    "windowsBuild": "26100.2605",
+    "architecture": "x64",
+    "edition": "Professional",
+    "firmwareMode": "uefi",
+    "sourceDiskSizeBytes": 137438953472,
+    "logicalSectorSize": 512,
+    "physicalSectorSize": 4096,
+    "partitions": [
+      {
+        "typeGuid": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+        "uniqueGuid": "aaaaaaaa-0001-4000-8000-000000000001",
+        "offsetBytes": 1048576,
+        "lengthBytes": 209715200,
+        "role": "esp"
+      },
+      {
+        "typeGuid": "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+        "uniqueGuid": "aaaaaaaa-0002-4000-8000-000000000002",
+        "offsetBytes": 210763776,
+        "lengthBytes": 16777216,
+        "role": "msr"
+      },
+      {
+        "typeGuid": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+        "uniqueGuid": "aaaaaaaa-0003-4000-8000-000000000003",
+        "offsetBytes": 227540992,
+        "lengthBytes": 107374182400,
+        "role": "windows"
+      },
+      {
+        "typeGuid": "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
+        "uniqueGuid": "aaaaaaaa-0004-4000-8000-000000000004",
+        "offsetBytes": 107601723392,
+        "lengthBytes": 1073741824,
+        "role": "winre"
+      }
+    ],
+    "windowsDriveLetter": "C:",
+    "deviceDisplayName": "Synthetic System Disk"
+  },
+  "capture": {
+    "method": "vss",
+    "capturedUtc": "2026-12-29T08:15:00Z",
+    "vssWriters": [
+      {
+        "writerName": "System Writer",
+        "state": "Stable"
+      }
+    ],
+    "exclusionPolicyVersion": 1,
+    "imageSources": [
+      {
+        "index": 1,
+        "source": "vss-snapshot",
+        "capturedUtc": "2026-12-29T08:15:00Z"
+      },
+      {
+        "index": 2,
+        "source": "live-esp-volume",
+        "capturedUtc": "2026-12-29T08:25:00Z"
+      },
+      {
+        "index": 3,
+        "source": "live-winre-volume",
+        "capturedUtc": "2026-12-29T08:26:00Z"
+      }
+    ],
+    "sourceEncryption": "unlocked-captured"
+  },
+  "images": [
+    {
+      "index": 1,
+      "role": "windows",
+      "fileCount": 142500,
+      "expandedSizeUpperBoundBytes": 34359738368,
+      "sourceUsedBytes": 32212254720,
+      "sourcePartitionGuid": "aaaaaaaa-0003-4000-8000-000000000003"
+    },
+    {
+      "index": 2,
+      "role": "esp",
+      "fileCount": 95,
+      "expandedSizeUpperBoundBytes": 41943040,
+      "sourceUsedBytes": 38797312,
+      "sourcePartitionGuid": "aaaaaaaa-0001-4000-8000-000000000001"
+    },
+    {
+      "index": 3,
+      "role": "winre",
+      "fileCount": 12,
+      "expandedSizeUpperBoundBytes": 629145600,
+      "sourceUsedBytes": 618659840,
+      "sourcePartitionGuid": "aaaaaaaa-0004-4000-8000-000000000004"
+    }
+  ],
+  "winre": {
+    "kind": "separateImage",
+    "imageIndex": 3,
+    "archivePath": "Recovery\\WindowsRE\\winre.wim",
+    "wimSizeBytes": 587202560
+  },
+  "wim": {
+    "fileSizeBytes": 15032385536,
+    "compression": "lzx",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
