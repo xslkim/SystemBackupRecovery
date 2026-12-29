@@ -122,7 +122,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | T15 | [交互规范、文案与共用控件](#t15-交互规范文案与共用控件) | T00 | agent，维护者审阅 | 完成 |
 | T20 | [VSS 组件](#t20-vss-组件) | S1 | agent | 完成 |
 | T21 | [WIM 引擎](#t21-wim-引擎) | S1 | agent | 完成 |
-| T22 | [备份读取与完整校验](#t22-备份读取与完整校验) | T10、T12、T21 | agent | 待办 |
+| T22 | [备份读取与完整校验](#t22-备份读取与完整校验) | T10、T12、T21 | agent | 完成 |
 | T23 | [在线备份流程](#t23-在线备份流程) | T13、T14、T20、T22 | agent | 待办 |
 | T24 | [Windows 端备份界面](#t24-windows-端备份界面) | T15、T23 | agent | 待办 |
 | T30 | [PE 介质构建脚本](#t30-pe-介质构建脚本) | S2 | agent | 待办 |
