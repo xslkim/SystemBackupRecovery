@@ -111,7 +111,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | --- | --- | --- | --- | --- |
 | E01 | [建立 VMware 隔离环境并验收回退](#e01-建立-vmware-隔离环境并验收回退维护者) | 无 | 维护者 | 完成 |
 | T00 | [解决方案骨架与共享契约](#t00-解决方案骨架与共享契约) | 无 | agent | 完成 |
-| S1 | [验证 VSS 与 WIMGAPI](#s1-验证-vss-与-wimgapi) | T00、E01 | agent，需管理员虚拟机 | 进行中 |
+| S1 | [验证 VSS 与 WIMGAPI](#s1-验证-vss-与-wimgapi) | T00、E01 | agent，需管理员虚拟机 | 待验证 |
 | S2 | [验证 PE 运行环境](#s2-验证-pe-运行环境) | T00、E01 | agent，需 ADK 与虚拟机 | 待办 |
 | S3 | [验证磁盘与引导行为](#s3-验证磁盘与引导行为) | S2 | agent，需虚拟机 | 待办 |
 | T10 | [清单格式与读取校验](#t10-清单格式与读取校验) | T00 | agent | 完成 |
