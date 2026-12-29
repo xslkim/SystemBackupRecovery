@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using SysBack.RE.Services;
 using SysBack.RE.Shell;
 
 namespace SysBack.RE;
@@ -24,7 +25,8 @@ internal static class Program
 
         // using 确保退出时释放 WindowsReShellWorkspace，严格只移除本次会话创建的临时盘符挂载
         using var workspace = new WindowsReShellWorkspace();
-        using var mainForm = new ReMainForm(workspace);
+        var backend = new WindowsReBackend(workspace);
+        using var mainForm = new ReCenterForm(workspace, backend, backend, backend);
         Application.Run(mainForm);
         return 0;
     }
