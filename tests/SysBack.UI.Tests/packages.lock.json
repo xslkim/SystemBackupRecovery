@@ -173,6 +173,14 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "sysback.app": {
+        "type": "Project",
+        "dependencies": {
+          "SysBack.Core": "[1.0.0, )",
+          "SysBack.UI": "[1.0.0, )",
+          "SysBack.Windows": "[1.0.0, )"
+        }
+      },
       "sysback.core": {
         "type": "Project"
       },

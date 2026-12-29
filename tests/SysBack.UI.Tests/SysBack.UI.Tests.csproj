@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SysBack.Core\SysBack.Core.csproj" />
     <ProjectReference Include="..\..\src\SysBack.UI\SysBack.UI.csproj" />
+    <ProjectReference Include="..\..\src\SysBack.App\SysBack.App.csproj" />
     <ProjectReference Include="..\..\src\SysBack.RE\SysBack.RE.csproj" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
+using SysBack.App.Media;
 using SysBack.App.Services;
 using SysBack.App.Views;
 using SysBack.Core.Text;
@@ -25,6 +26,7 @@ public sealed class MainForm : Form
 {
     private readonly IAppWorkspaceBackend _backend;
     private readonly IElevationService _elevation;
+    private readonly IMediaMakerBackend _mediaBackend;
     private readonly AppLaunchTask _initialLaunchTask;
     private readonly Func<AppLaunchTask, bool>? _confirmElevationPrompt;
     private readonly Panel _contentHost;
@@ -35,7 +37,8 @@ public sealed class MainForm : Form
         IAppWorkspaceBackend backend,
         IElevationService elevation,
         AppLaunchTask initialLaunchTask = AppLaunchTask.Home,
-        Func<AppLaunchTask, bool>? confirmElevationPrompt = null)
+        Func<AppLaunchTask, bool>? confirmElevationPrompt = null,
+        IMediaMakerBackend? mediaBackend = null)
     {
         ArgumentNullException.ThrowIfNull(backend);
         ArgumentNullException.ThrowIfNull(elevation);
@@ -47,6 +50,7 @@ public sealed class MainForm : Form
 
         _backend = backend;
         _elevation = elevation;
+        _mediaBackend = mediaBackend ?? new WindowsMediaMakerBackend();
         _initialLaunchTask = initialLaunchTask;
         _confirmElevationPrompt = confirmElevationPrompt;
 
@@ -77,6 +81,9 @@ public sealed class MainForm : Form
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public BackupManagerView? ActiveBackupManager { get; private set; }
 
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public MediaMakerWizardView? ActiveMediaMaker { get; private set; }
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
@@ -94,6 +101,7 @@ public sealed class MainForm : Form
         AcceptButton = null;
         ActiveBackupWizard = null;
         ActiveBackupManager = null;
+        ActiveMediaMaker = null;
         CurrentScreen = AppScreenKind.Home;
 
         var home = new HomeView();
@@ -112,6 +120,7 @@ public sealed class MainForm : Form
     {
         AcceptButton = null;
         ActiveBackupWizard = null;
+        ActiveMediaMaker = null;
         CurrentScreen = AppScreenKind.ManageBackups;
 
         var manager = new BackupManagerView(
@@ -134,6 +143,7 @@ public sealed class MainForm : Form
 
         AcceptButton = null;
         ActiveBackupManager = null;
+        ActiveMediaMaker = null;
         CurrentScreen = AppScreenKind.BackupWizard;
 
         var wizard = new BackupWizardView(
@@ -158,27 +168,12 @@ public sealed class MainForm : Form
         ActiveBackupManager = null;
         CurrentScreen = AppScreenKind.MediaMaker;
 
-        // T33 在 src/SysBack.App/Media/ 实现完整救援 U 盘向导并挂载到此入口
-        var shell = new WizardShellControl
-        {
-            Dock = DockStyle.Fill,
-            HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia,
-            StepText = "准备救援 U 盘制作工具"
-        };
-        shell.BackButton.Visible = false;
-        shell.NextButton.Visible = false;
-        shell.CancelButton.Text = "返回首页(&H)";
-        shell.CancelButton.Click += (_, _) => NavigateToHome();
+        var mediaWizard = new MediaMakerWizardView(
+            _mediaBackend,
+            onReturnHome: () => NavigateToHome());
 
-        shell.BodyPanel.Controls.Add(new Label
-        {
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            Text = "救援 U 盘制作向导将在介质模块就绪后在此页面打开。您可以先返回首页完成系统备份或查看现有备份。"
-        });
-
-        SwapContent(shell);
-        shell.ApplyConfirmationPageSafety(this);
+        ActiveMediaMaker = mediaWizard;
+        SwapContent(mediaWizard);
     }
 
     private void ApplyLaunchRoute(AppLaunchTask task)

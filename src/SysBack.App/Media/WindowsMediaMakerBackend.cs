@@ -1,0 +1,569 @@
+using System.Diagnostics;
+using System.Globalization;
+using SysBack.Core.Devices;
+using SysBack.Core.Diagnostics;
+using SysBack.Core.Planning;
+using SysBack.Core.Planning.Layout;
+using SysBack.UI.Controls;
+using SysBack.Windows.Devices;
+using SysBack.Windows.Diagnostics;
+using SysBack.Windows.Media;
+using SysBack.Windows.Storage;
+
+namespace SysBack.App.Media;
+
+/// <summary>
+/// Windows 端救援 U 盘制作真实后端（连接 <see cref="AdkProvisioningService"/>、T30 介质构建脚本、T32 <see cref="PayloadVerifier"/> /
+/// <see cref="UsbCandidateInspector"/> / <see cref="UsbMediaWriter"/> 及 T40 <see cref="WindowsStorageExecutor"/>）。
+/// </summary>
+public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
+{
+    private readonly AdkProvisioningService _adkService;
+    private readonly WindowsDeviceEnumerator _deviceEnumerator = new();
+    private readonly PayloadVerifier _payloadVerifier = new();
+    private readonly UsbCandidateInspector _candidateInspector = new();
+
+    public WindowsMediaMakerBackend(AdkProvisioningService? adkService = null)
+    {
+        _adkService = adkService ?? new AdkProvisioningService();
+    }
+
+    public AdkDetectionResult DetectAdk() => _adkService.DetectInstalledAdk();
+
+    public Task<AdkDetectionResult> ProvisionAdkAsync(
+        bool userAcceptedLicenseTerms,
+        IProgress<MediaPreparationProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(
+            () => _adkService.DownloadVerifyAndInstallAdkAsync(userAcceptedLicenseTerms, progress, cancellationToken),
+            cancellationToken);
+
+    public async Task<VerifiedMediaPayload> BuildLocalPayloadAsync(
+        string? optionalDriversDirectory,
+        bool use2023BootSignature,
+        IProgress<MediaPreparationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        AdkDetectionResult adk = _adkService.DetectInstalledAdk();
+        if (!adk.IsReady)
+        {
+            throw new SysBackException(new SysBackError
+            {
+                Id = SysBackErrorId.VersionUnsupported,
+                Phase = OperationPhase.Verified,
+                Advice = "本机尚未安装配套版本的微软启动工具，请先返回第 1 步准备启动工具或导入已生成的启动文件目录。",
+                Detail = adk.SummaryText
+            });
+        }
+
+        string buildScriptPath = LocatePeBuildScriptPath();
+        string rePublishDir = LocateRePublishDirectory();
+        string? postRestoreDir = TryLocatePostRestorePublishDirectory();
+
+        string outputRoot = Path.Combine(
+            Path.GetTempPath(),
+            "SysBackLocalMedia_" + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..6]);
+        string payloadDir = Path.Combine(outputRoot, "payload");
+        string isoPath = Path.Combine(outputRoot, "SysBack-Rescue.iso");
+        string digestPath = Path.Combine(outputRoot, "payload.sha256");
+
+        Directory.CreateDirectory(outputRoot);
+        progress?.Report(new MediaPreparationProgress("正在调用本机微软启动工具生成救援启动文件（首次生成约需 1～3 分钟）…", 20));
+
+        string psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var psi = new ProcessStartInfo
+        {
+            FileName = psExe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(buildScriptPath);
+        psi.ArgumentList.Add("-ReAppPublishDir");
+        psi.ArgumentList.Add(rePublishDir);
+        psi.ArgumentList.Add("-OutputPayloadDir");
+        psi.ArgumentList.Add(payloadDir);
+        psi.ArgumentList.Add("-OutputIsoPath");
+        psi.ArgumentList.Add(isoPath);
+        psi.ArgumentList.Add("-OutputManifestDigestPath");
+        psi.ArgumentList.Add(digestPath);
+        psi.ArgumentList.Add("-Clean");
+
+        if (!string.IsNullOrWhiteSpace(postRestoreDir) && Directory.Exists(postRestoreDir))
+        {
+            psi.ArgumentList.Add("-PostRestorePublishDir");
+            psi.ArgumentList.Add(postRestoreDir);
+        }
+
+        if (!string.IsNullOrWhiteSpace(optionalDriversDirectory))
+        {
+            psi.ArgumentList.Add("-DriversDir");
+            psi.ArgumentList.Add(optionalDriversDirectory);
+        }
+
+        if (use2023BootSignature)
+        {
+            psi.ArgumentList.Add("-UseBootEx");
+        }
+
+        using Process proc = Process.Start(psi)
+            ?? throw new SysBackException(new SysBackError
+            {
+                Id = SysBackErrorId.BackupInvalid,
+                Phase = OperationPhase.Verified,
+                Detail = "未能启动救援介质构建进程。"
+            });
+
+        Task<string> stdOutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+        Task<string> stdErrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+        await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        string stdErr = await stdErrTask.ConfigureAwait(false);
+        _ = await stdOutTask.ConfigureAwait(false);
+
+        if (proc.ExitCode != 0)
+        {
+            throw new SysBackException(new SysBackError
+            {
+                Id = SysBackErrorId.BackupInvalid,
+                NativeErrorCode = proc.ExitCode,
+                Phase = OperationPhase.Verified,
+                Advice = "生成救援启动文件失败。若添加了额外驱动，请确认驱动已包含有效的硬件厂商数字签名且适配 64 位系统。",
+                Detail = string.IsNullOrWhiteSpace(stdErr) ? $"Media build script exited with {proc.ExitCode}." : stdErr.Trim()
+            });
+        }
+
+        progress?.Report(new MediaPreparationProgress("正在完整核验新生成的救援启动文件与独立校验码…", 88));
+        string independentDigest = (await File.ReadAllTextAsync(digestPath, cancellationToken).ConfigureAwait(false)).Trim();
+        if (independentDigest.Length > 64)
+        {
+            independentDigest = independentDigest.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0];
+        }
+
+        VerifiedMediaPayload verified = await Task.Run(
+            () => _payloadVerifier.VerifyPayloadDirectory(payloadDir, independentDigest),
+            cancellationToken).ConfigureAwait(false);
+
+        progress?.Report(new MediaPreparationProgress("救援启动文件已就绪。", 100));
+        return verified;
+    }
+
+    public Task<VerifiedMediaPayload> ImportAndVerifyPayloadAsync(
+        string payloadDirectoryPath,
+        string independentManifestSha256,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(independentManifestSha256) || independentManifestSha256.Trim().Length != 64)
+        {
+            throw new SysBackException(new SysBackError
+            {
+                Id = SysBackErrorId.BackupInvalid,
+                Phase = OperationPhase.Verified,
+                Advice = "导入另一台电脑生成的救援启动目录时，必须粘贴构建时生成的完整 64 位独立校验码。",
+                Detail = "Independent 64-character manifest digest is required when importing an external payload directory."
+            });
+        }
+
+        return Task.Run(
+            () => _payloadVerifier.VerifyPayloadDirectory(payloadDirectoryPath, independentManifestSha256.Trim()),
+            cancellationToken);
+    }
+
+    public MediaUsbScanSnapshot ScanUsbCandidates(string? activePayloadDirectory)
+    {
+        DeviceSnapshot snapshot = _deviceEnumerator.Enumerate();
+
+        IReadOnlyList<int> runningDisks = ResolveDiskNumbersForPath(snapshot, AppContext.BaseDirectory);
+        IReadOnlyList<int> tempDisks = ResolveDiskNumbersForPath(snapshot, Path.GetTempPath());
+        IReadOnlyList<int> payloadDisks = !string.IsNullOrWhiteSpace(activePayloadDirectory)
+            ? ResolveDiskNumbersForPath(snapshot, activePayloadDirectory)
+            : [];
+
+        var candidates = new List<MediaUsbCandidateViewModel>();
+        var allDetectedBackups = new List<DetectedBackupLocation>();
+
+        foreach (DiskInfo disk in snapshot.Disks.Where(d => d.BusType == StorageBusType.Usb).OrderBy(d => d.DiskNumber))
+        {
+            UsbCandidateInspectionResult inspection = _candidateInspector.InspectCandidateDisk(
+                snapshot,
+                disk.DiskNumber,
+                runningDisks,
+                tempDisks,
+                payloadDisks);
+
+            foreach (DetectedBackupLocation b in inspection.DetectedBackups)
+            {
+                allDetectedBackups.Add(b);
+            }
+
+            string model = string.IsNullOrWhiteSpace(disk.Model) ? $"USB 存储设备 #{disk.DiskNumber}" : disk.Model.Trim();
+            string title = $"{model} · {FormatBytes(disk.SizeBytes)}";
+            string serial = FormatMaskedSerialSummary(disk.UniqueId);
+
+            (string partSummary, IReadOnlyList<DiskBarSegmentViewModel> segments) = BuildUsbExistingPartitionPresentation(
+                snapshot,
+                disk,
+                inspection.IsEligible);
+
+            candidates.Add(new MediaUsbCandidateViewModel(
+                DiskNumber: disk.DiskNumber,
+                DisplayTitle: title,
+                SerialSummary: serial,
+                ExistingPartitionsSummary: partSummary,
+                IsEligible: inspection.IsEligible,
+                RejectionReason: inspection.RejectionError?.Detail,
+                ExistingSegments: segments));
+        }
+
+        return new MediaUsbScanSnapshot(
+            Snapshot: snapshot,
+            Candidates: candidates,
+            AllDetectedBackups: allDetectedBackups,
+            RunningProgramDiskNumbers: runningDisks,
+            TemporaryWorkingDiskNumbers: tempDisks,
+            PayloadSourceDiskNumbers: payloadDisks);
+    }
+
+    public async Task<UsbMediaWriteResult> ExecuteUsbWriteAsync(
+        DeviceSnapshot confirmedSnapshot,
+        VerifiedMediaPayload verifiedPayload,
+        string? independentExpectedManifestSha256,
+        OperationPlan usbPlan,
+        Confirmation confirmation,
+        IProgress<UsbWriteProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(confirmedSnapshot);
+        ArgumentNullException.ThrowIfNull(verifiedPayload);
+        ArgumentNullException.ThrowIfNull(usbPlan);
+        ArgumentNullException.ThrowIfNull(confirmation);
+
+        int usbDiskNumber = usbPlan.Steps[0].Target.DiskNumber;
+        string tempLogDir = Path.Combine(Path.GetTempPath(), "SysBackLogs");
+        string logPath = Path.Combine(tempLogDir, $"usb-media-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.jsonl");
+
+        VolumeInfo? logVol = TryFindVolumeByPath(confirmedSnapshot, tempLogDir);
+        using FileBackedOperationJournal journal = FileBackedOperationJournal.CreateWithMemoryFallback(
+            journalFilePath: logPath,
+            plan: usbPlan,
+            logVolumeExtents: logVol?.DiskExtents,
+            isLogVolumeReadOnly: logVol?.IsReadOnly ?? false);
+
+        var contextProvider = new FixedConfirmationContextProvider(
+            confirmedSnapshot,
+            new ConfirmedSourceIdentity.MediaPayload(verifiedPayload.Identity));
+
+        var storageBackend = new WmiWin32StorageExecutionBackend(_deviceEnumerator);
+        var storageExecutor = new WindowsStorageExecutor(storageBackend, contextProvider, journal);
+        var volumeAccess = new Win32UsbVolumeAccessBackend();
+        var bcdChecker = new Win32BcdPortabilityChecker();
+
+        var writer = new UsbMediaWriter(
+            storageExecutor,
+            _payloadVerifier,
+            volumeAccess,
+            bcdChecker,
+            journal);
+
+        _ = usbDiskNumber;
+        return await Task.Run(
+            () => writer.WriteAndVerifyAsync(
+                verifiedPayload,
+                independentExpectedManifestSha256,
+                usbPlan,
+                confirmation,
+                progress,
+                cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public IReadOnlyList<BrowserVolumeItem> GetBrowsableLocalVolumes()
+    {
+        DeviceSnapshot snapshot = _deviceEnumerator.Enumerate();
+        var items = new List<BrowserVolumeItem>();
+
+        foreach (VolumeInfo vol in snapshot.Volumes.Where(v => v.DriveLetter is not null).OrderBy(v => v.DriveLetter))
+        {
+            char dl = char.ToUpperInvariant(vol.DriveLetter!.Value);
+            string root = $"{dl}:\\";
+            string label = string.IsNullOrWhiteSpace(vol.Label) ? "本地分区" : vol.Label.Trim();
+            bool selectable = !vol.IsOffline && vol.BitLockerState != BitLockerState.Locked && !string.IsNullOrWhiteSpace(vol.FileSystem);
+            string display = $"{dl}: ({label} · {FormatBytes(vol.SizeBytes ?? 0)})";
+            items.Add(new BrowserVolumeItem(root, display, selectable));
+        }
+
+        return items;
+    }
+
+    public IReadOnlyList<string> ListSubdirectoriesSafe(string parentPath)
+    {
+        if (string.IsNullOrWhiteSpace(parentPath) || !Directory.Exists(parentPath))
+        {
+            return [];
+        }
+
+        var names = new List<string>();
+        try
+        {
+            var dirInfo = new DirectoryInfo(parentPath);
+            foreach (DirectoryInfo sub in dirInfo.EnumerateDirectories("*", new EnumerationOptions
+                     {
+                         RecurseSubdirectories = false,
+                         IgnoreInaccessible = true,
+                         AttributesToSkip = FileAttributes.System
+                     }))
+            {
+                if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                names.Add(sub.Name);
+            }
+        }
+        catch
+        {
+            return [];
+        }
+
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return names;
+    }
+
+    public void RestartToAdvancedBootMenu()
+    {
+        string shutdownExe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+        var psi = new ProcessStartInfo
+        {
+            FileName = shutdownExe,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("/r");
+        psi.ArgumentList.Add("/o");
+        psi.ArgumentList.Add("/t");
+        psi.ArgumentList.Add("0");
+
+        using Process? proc = Process.Start(psi);
+        if (proc is null)
+        {
+            throw new SysBackException(new SysBackError
+            {
+                Id = SysBackErrorId.BootRepairRequired,
+                Phase = OperationPhase.Verified,
+                Advice = "您可以手动按住键盘 Shift 键并点击 Windows 开始菜单中的“重启”，进入蓝色高级启动菜单后选择“使用设备”。",
+                Detail = "Failed to start shutdown.exe /r /o /t 0."
+            });
+        }
+    }
+
+    private static (string Summary, IReadOnlyList<DiskBarSegmentViewModel> Segments) BuildUsbExistingPartitionPresentation(
+        DeviceSnapshot snapshot,
+        DiskInfo disk,
+        bool isEligible)
+    {
+        if (disk.Partitions.Count == 0)
+        {
+            var emptySeg = new DiskBarSegmentViewModel(
+                "尚未分区的空白空间",
+                FormatBytes(disk.SizeBytes),
+                Math.Max(1, disk.SizeBytes),
+                isEligible ? DiskSegmentImpactKind.Cleared : DiskSegmentImpactKind.Preserved);
+            return ("空白设备（无现有分区）", [emptySeg]);
+        }
+
+        var parts = new List<string>();
+        var segments = new List<DiskBarSegmentViewModel>();
+        DiskSegmentImpactKind impact = isEligible ? DiskSegmentImpactKind.Cleared : DiskSegmentImpactKind.Preserved;
+
+        foreach (PartitionInfo p in disk.Partitions.OrderBy(x => x.OffsetBytes))
+        {
+            VolumeInfo? vol = snapshot.Volumes.FirstOrDefault(v =>
+                v.DiskExtents.Any(e => e.DiskNumber == disk.DiskNumber && e.OffsetBytes == p.OffsetBytes));
+
+            string name = vol?.DriveLetter is char dl
+                ? $"{char.ToUpperInvariant(dl)}: {(string.IsNullOrWhiteSpace(vol.Label) ? "分区" : vol.Label.Trim())}"
+                : $"分区 #{p.PartitionNumber}";
+
+            string sizeText = FormatBytes(p.LengthBytes);
+            parts.Add($"{name} ({sizeText})");
+            segments.Add(new DiskBarSegmentViewModel(name, sizeText, Math.Max(1, p.LengthBytes), impact));
+        }
+
+        string summary = string.Join("、", parts);
+        if (isEligible)
+        {
+            summary += " · 未发现系统备份";
+        }
+
+        return (summary, segments);
+    }
+
+    private static IReadOnlyList<int> ResolveDiskNumbersForPath(DeviceSnapshot snapshot, string path)
+    {
+        VolumeInfo? vol = TryFindVolumeByPath(snapshot, path);
+        if (vol is null)
+        {
+            return [];
+        }
+
+        return vol.DiskExtents.Select(e => e.DiskNumber).Distinct().OrderBy(n => n).ToArray();
+    }
+
+    private static VolumeInfo? TryFindVolumeByPath(DeviceSnapshot snapshot, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch
+        {
+            return null;
+        }
+
+        // Prefer longest matching mount point or drive root
+        return snapshot.Volumes
+            .SelectMany(v =>
+            {
+                var roots = new List<string>();
+                if (v.DriveLetter is char dl)
+                {
+                    roots.Add($"{char.ToUpperInvariant(dl)}:\\");
+                }
+
+                roots.AddRange(v.MountPoints);
+                return roots.Select(r => (Volume: v, Root: r.EndsWith('\\') ? r : r + "\\"));
+            })
+            .Where(x => full.StartsWith(x.Root, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.Root.Length)
+            .Select(x => x.Volume)
+            .FirstOrDefault();
+    }
+
+    private static string LocatePeBuildScriptPath()
+    {
+        string[] candidates =
+        [
+            Path.Combine(AppContext.BaseDirectory, @"pe\Build-SysBackPeMedia.ps1"),
+            Path.Combine(AppContext.BaseDirectory, @"build\pe\Build-SysBackPeMedia.ps1")
+        ];
+
+        foreach (string c in candidates)
+        {
+            if (File.Exists(c))
+            {
+                return Path.GetFullPath(c);
+            }
+        }
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            string repoCandidate = Path.Combine(dir.FullName, @"build\pe\Build-SysBackPeMedia.ps1");
+            if (File.Exists(repoCandidate))
+            {
+                return repoCandidate;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new SysBackException(new SysBackError
+        {
+            Id = SysBackErrorId.BackupInvalid,
+            Phase = OperationPhase.Verified,
+            Detail = "未找到救援介质构建脚本 Build-SysBackPeMedia.ps1。"
+        });
+    }
+
+    private static string LocateRePublishDirectory()
+    {
+        string bundled = Path.Combine(AppContext.BaseDirectory, "RE");
+        if (File.Exists(Path.Combine(bundled, "SysBack.RE.exe")))
+        {
+            return bundled;
+        }
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            string pub = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64\publish");
+            if (File.Exists(Path.Combine(pub, "SysBack.RE.exe")))
+            {
+                return pub;
+            }
+
+            string bin = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64");
+            if (File.Exists(Path.Combine(bin, "SysBack.RE.exe")))
+            {
+                return bin;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new SysBackException(new SysBackError
+        {
+            Id = SysBackErrorId.BackupInvalid,
+            Phase = OperationPhase.Verified,
+            Advice = "未找到救援环境程序目录（SysBack.RE.exe），请确认程序发布包完整，或导入已生成的救援启动目录。",
+            Detail = "SysBack.RE publish directory not found."
+        });
+    }
+
+    private static string? TryLocatePostRestorePublishDirectory()
+    {
+        string bundled = Path.Combine(AppContext.BaseDirectory, "PostRestore");
+        if (Directory.Exists(bundled))
+        {
+            return bundled;
+        }
+
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "SysBack.App.exe")))
+        {
+            return AppContext.BaseDirectory;
+        }
+
+        return null;
+    }
+
+    private static string FormatMaskedSerialSummary(string? uniqueId)
+    {
+        if (string.IsNullOrWhiteSpace(uniqueId))
+        {
+            return "未报告序列号";
+        }
+
+        string trimmed = uniqueId.Trim();
+        return trimmed.Length <= 4
+            ? "****"
+            : $"****{trimmed[^4..]}";
+    }
+
+    internal static string FormatBytes(long bytes)
+    {
+        const double gib = 1024.0 * 1024.0 * 1024.0;
+        const double mib = 1024.0 * 1024.0;
+        return bytes >= 1024L * 1024L * 1024L
+            ? $"{bytes / gib:F1} GB"
+            : $"{Math.Max(1.0, bytes / mib):F0} MB";
+    }
+
+    private sealed class FixedConfirmationContextProvider(
+        DeviceSnapshot snapshot,
+        ConfirmedSourceIdentity sourceIdentity) : IStorageConfirmationContextProvider
+    {
+        public (DeviceSnapshot BaselineSnapshot, ConfirmedSourceIdentity CurrentSourceIdentity) GetActiveContext() =>
+            (snapshot, sourceIdentity);
+    }
+}
