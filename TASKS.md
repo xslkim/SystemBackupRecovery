@@ -130,7 +130,7 @@ dotnet test tests/SysBack.UI.Tests -c Release
 | T40 | [存储执行器](#t40-存储执行器) | S3、T13、T14 | agent | 完成 |
 | T32 | [U 盘写入器](#t32-u-盘写入器) | T30、T40 | agent | 待办 |
 | T33 | [介质制作界面](#t33-介质制作界面) | T24、T32 | agent | 待办 |
-| T41 | [盘符映射、引导与 WinRE](#t41-盘符映射引导与-winre) | S3、T12、T14 | agent | 进行中 |
+| T41 | [盘符映射、引导与 WinRE](#t41-盘符映射引导与-winre) | S3、T12、T14 | agent | 完成 |
 | T45 | [恢复后检查](#t45-恢复后检查) | T24、T41 | agent | 待办 |
 | T42 | [恢复流程 A/B](#t42-恢复流程-ab) | T22、T31、T40、T41、T45 | agent | 待办 |
 | T43 | [离线备份](#t43-离线备份) | T23、T31、T42 | agent | 待办 |
