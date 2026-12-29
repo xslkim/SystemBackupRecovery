@@ -88,13 +88,31 @@ public sealed class Win32OfflineRegistryHiveBackend : IOfflineRegistryHiveBacken
         if (!writable)
         {
             // RegLoadKeyW always opens hive files read-write, mutates the regf header sequence number,
-            // and writes .LOG1/.LOG2/.BLF side-files in the same directory. Copy read-only hives to an
-            // isolated temporary scratch folder so the source hive file and directory remain byte-identical!
+            // and writes .LOG1/.LOG2/.BLF side-files in the same directory. Copy read-only hives AND any
+            // companion .LOG/.LOG1/.LOG2 transaction logs (keeping the exact base filename so Windows
+            // Configuration Manager replays dirty VSS-captured SYSTEM logs without ERROR_BADDB 1009!)
+            // into an isolated temporary scratch folder so the source directory remains byte-identical!
             scratchDirectory = Path.Combine(Path.GetTempPath(), $"SysBackRoHive_{Guid.NewGuid():N}");
             Directory.CreateDirectory(scratchDirectory);
-            effectiveHivePath = Path.Combine(scratchDirectory, "hive.bin");
+            string baseFileName = Path.GetFileName(hiveFilePath);
+            effectiveHivePath = Path.Combine(scratchDirectory, baseFileName);
             File.Copy(hiveFilePath, effectiveHivePath, overwrite: true);
             File.SetAttributes(effectiveHivePath, FileAttributes.Normal);
+
+            string? srcDir = Path.GetDirectoryName(Path.GetFullPath(hiveFilePath));
+            if (!string.IsNullOrWhiteSpace(srcDir) && Directory.Exists(srcDir))
+            {
+                foreach (string suffix in new[] { ".LOG", ".LOG1", ".LOG2" })
+                {
+                    string companionSrc = Path.Combine(srcDir, baseFileName + suffix);
+                    if (File.Exists(companionSrc))
+                    {
+                        string companionDst = Path.Combine(scratchDirectory, baseFileName + suffix);
+                        File.Copy(companionSrc, companionDst, overwrite: true);
+                        File.SetAttributes(companionDst, FileAttributes.Normal);
+                    }
+                }
+            }
         }
 
         string mountKeyName = $"SysBackHive_{Guid.NewGuid():N}";
