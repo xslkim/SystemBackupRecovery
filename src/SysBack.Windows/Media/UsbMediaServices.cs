@@ -715,7 +715,7 @@ public sealed class UsbMediaWriter
         bool storageInvoked = false;
         try
         {
-            var storageProg = new Progress<StorageExecutionProgress>(sp =>
+            var storageProg = new SynchronousProgress<StorageExecutionProgress>(sp =>
             {
                 if (sp.State == StorageStepState.Completed)
                 {
@@ -761,7 +761,7 @@ public sealed class UsbMediaWriter
             await _journal.FlushAsync(cancellationToken).ConfigureAwait(false);
 
             progress?.Report(new UsbWriteProgress(OperationPhase.PartitionsReady, "正在复制救援系统文件并刷写缓存…", 0.45));
-            var copyProg = new Progress<double>(f =>
+            var copyProg = new SynchronousProgress<double>(f =>
                 progress?.Report(new UsbWriteProgress(OperationPhase.PartitionsReady, "正在复制救援系统文件…", 0.45 + (0.30 * f))));
 
             await _volumeAccessBackend.CopyPayloadToBootVolumeAsync(
@@ -930,4 +930,9 @@ public sealed class UsbMediaWriter
             "format-usb-data-ntfs" or "format-usb-data-exfat" => "已格式化剩余空间数据分区",
             _ => $"已执行存储步骤 {stepKey}"
         };
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
 }

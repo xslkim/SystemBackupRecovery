@@ -268,6 +268,59 @@ public sealed class UsbMediaWriterTests : IDisposable
         Assert.Equal(1, usbAccess.RefreshAndReopenCount);
     }
 
+    [Theory]
+    [InlineData(0u, 0u, true)]  // ADK copype default ramdisk=[locate]\sources\boot.wim
+    [InlineData(5u, 1u, true)]  // Build-SysBackPeMedia ramdisk=[boot]\sources\boot.wim
+    [InlineData(6u, 1u, false)] // Fixed QualifiedPartitionDevice
+    [InlineData(5u, 6u, false)] // Ramdisk backed by fixed build-machine partition GUID
+    public void Win32BcdPortabilityChecker_AcceptsLocateAndBootRamdisk_AndRejectsFixedBuildMachinePartition(
+        uint outerDevType,
+        uint parentDevType,
+        bool expectPortable)
+    {
+        string bcdPath = Path.Combine(_tempRoot, $"bcd_{outerDevType}_{parentDevType}");
+        File.WriteAllBytes(bcdPath, System.Text.Encoding.Unicode.GetBytes(@"regf..\sources\boot.wim..\boot\boot.sdi.."));
+
+        byte[] devBlob = new byte[72];
+        BitConverter.GetBytes(outerDevType).CopyTo(devBlob, 16);
+        BitConverter.GetBytes(parentDevType).CopyTo(devBlob, 56);
+
+        var fakeHive = new StubBcdHiveBackend("{7619dcc9-fafe-11d9-b411-000476eba25f}", devBlob);
+        var checker = new Win32BcdPortabilityChecker(fakeHive);
+
+        if (expectPortable)
+        {
+            checker.EnsurePayloadBcdPortable(bcdPath);
+        }
+        else
+        {
+            SysBackException ex = Assert.Throws<SysBackException>(() => checker.EnsurePayloadBcdPortable(bcdPath));
+            Assert.Equal(SysBackErrorId.BackupInvalid, ex.Error.Id);
+        }
+    }
+
+    private sealed class StubBcdHiveBackend(string loaderGuid, byte[] devBlob) : SysBack.Windows.Boot.IOfflineRegistryHiveBackend
+    {
+        public SysBack.Windows.Boot.IOfflineRegistryHiveSession LoadHive(string hiveFilePath, bool writable) =>
+            new Session(loaderGuid, devBlob);
+
+        private sealed class Session(string loaderGuid, byte[] devBlob) : SysBack.Windows.Boot.IOfflineRegistryHiveSession
+        {
+            public IReadOnlyList<string> GetValueNames(string relativeSubKeyPath) => ["Element"];
+            public string? GetStringValue(string relativeSubKeyPath, string valueName) =>
+                relativeSubKeyPath.EndsWith("23000003", StringComparison.Ordinal) ? loaderGuid : null;
+            public byte[]? GetBinaryValue(string relativeSubKeyPath, string valueName) =>
+                relativeSubKeyPath.EndsWith("11000001", StringComparison.Ordinal) || relativeSubKeyPath.EndsWith("21000001", StringComparison.Ordinal)
+                    ? devBlob
+                    : null;
+            public void SetBinaryValue(string relativeSubKeyPath, string valueName, byte[] data) => throw new NotSupportedException();
+            public void DeleteValue(string relativeSubKeyPath, string valueName) => throw new NotSupportedException();
+            public void Flush() { }
+            public void Unload() { }
+            public void Dispose() { }
+        }
+    }
+
     private (string Dir, string ManifestSha256) CreateSyntheticPayloadTree(string folderName)
     {
         string root = Path.Combine(_tempRoot, folderName);

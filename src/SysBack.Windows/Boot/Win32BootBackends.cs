@@ -82,17 +82,53 @@ public sealed class Win32OfflineRegistryHiveBackend : IOfflineRegistryHiveBacken
 
         new Win32PrivilegeEnabler().EnablePrivileges(["SeBackupPrivilege", "SeRestorePrivilege"]);
 
+        string? scratchDirectory = null;
+        string effectiveHivePath = hiveFilePath;
+
+        if (!writable)
+        {
+            // RegLoadKeyW always opens hive files read-write, mutates the regf header sequence number,
+            // and writes .LOG1/.LOG2/.BLF side-files in the same directory. Copy read-only hives to an
+            // isolated temporary scratch folder so the source hive file and directory remain byte-identical!
+            scratchDirectory = Path.Combine(Path.GetTempPath(), $"SysBackRoHive_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(scratchDirectory);
+            effectiveHivePath = Path.Combine(scratchDirectory, "hive.bin");
+            File.Copy(hiveFilePath, effectiveHivePath, overwrite: true);
+            File.SetAttributes(effectiveHivePath, FileAttributes.Normal);
+        }
+
         string mountKeyName = $"SysBackHive_{Guid.NewGuid():N}";
-        int rc = RegLoadKeyW(HkeyLocalMachine, mountKeyName, hiveFilePath);
+        int rc = RegLoadKeyW(HkeyLocalMachine, mountKeyName, effectiveHivePath);
         if (rc != 0)
         {
+            TryDeleteScratchDirectory(scratchDirectory);
             throw new Win32Exception(rc, $"RegLoadKeyW failed with error {rc} for '{hiveFilePath}'.");
         }
 
-        return new Win32HiveSession(mountKeyName, writable);
+        return new Win32HiveSession(mountKeyName, writable, scratchDirectory);
     }
 
-    private sealed class Win32HiveSession(string mountKeyName, bool writable) : IOfflineRegistryHiveSession
+    private static void TryDeleteScratchDirectory(string? scratchDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(scratchDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(scratchDirectory))
+            {
+                Directory.Delete(scratchDirectory, recursive: true);
+            }
+        }
+        catch
+        {
+            // ignore temp cleanup failure
+        }
+    }
+
+    private sealed class Win32HiveSession(string mountKeyName, bool writable, string? scratchDirectory) : IOfflineRegistryHiveSession
     {
         private bool _unloaded;
 
@@ -163,6 +199,7 @@ public sealed class Win32OfflineRegistryHiveBackend : IOfflineRegistryHiveBacken
             }
 
             _unloaded = true;
+            TryDeleteScratchDirectory(scratchDirectory);
         }
 
         public void Dispose()

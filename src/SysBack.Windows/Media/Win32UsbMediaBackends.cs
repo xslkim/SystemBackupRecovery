@@ -59,18 +59,20 @@ public sealed class Win32BcdPortabilityChecker : IBcdPortabilityChecker
                 throw CreateBcdError("Payload BCD OS loader is missing ApplicationDevice or OSDevice.");
             }
 
-            // In BCD_DEVICE_DATA: DeviceType == 5 is RamdiskDevice (ramdisk=[boot]\sources\boot.wim).
-            // DeviceType == 6 (QualifiedPartitionDevice) or 2 (PartitionDevice) would bind to a specific build-machine disk/drive!
+            // In BCD_DEVICE_DATA:
+            // - DeviceType == 5 is RamdiskDevice (ramdisk=[boot]\sources\boot.wim)
+            // - DeviceType == 0 is LocateDevice (ADK copype default ramdisk=[locate]\sources\boot.wim)
+            // - DeviceType == 6 (QualifiedPartitionDevice) or 2 (PartitionDevice) binds to a specific build-machine disk/drive!
             uint appDevType = BitConverter.ToUInt32(appDev, 16);
             uint osDevType = BitConverter.ToUInt32(osDev, 16);
-            if (appDevType != 5u || osDevType != 5u)
+            if ((appDevType is not (0u or 5u)) || (osDevType is not (0u or 5u)))
             {
-                throw CreateBcdError($"Payload BCD OS loader depends on fixed partition device (type={appDevType}/{osDevType}) instead of portable Ramdisk ([boot]).");
+                throw CreateBcdError($"Payload BCD OS loader depends on fixed partition device (type={appDevType}/{osDevType}) instead of portable Ramdisk ([boot] or [locate]).");
             }
 
-            // Inside a RamdiskDevice BCD blob, verify the parent backing device is BootDevice (1), NOT QualifiedPartitionDevice (6) / PartitionDevice (2)!
-            // Offset 56 in RAMDISK_DEVICE holds the inner parent BCD_DEVICE_DATA.DeviceType.
-            if (appDev.Length >= 60)
+            // Inside a RamdiskDevice (5) BCD blob, verify the parent backing device is BootDevice (1) or LocateDevice (0),
+            // NOT QualifiedPartitionDevice (6) / PartitionDevice (2)!
+            if (appDevType == 5u && appDev.Length >= 60)
             {
                 uint parentType = BitConverter.ToUInt32(appDev, 56);
                 if (parentType is 2u or 6u)
