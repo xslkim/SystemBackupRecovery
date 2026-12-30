@@ -417,13 +417,21 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
         }
 
+        // Create the MBR partition initially with Hidden MBR type (0x1C for FAT32 LBA, 0x17 for NTFS/exFAT)
+        // and IsHidden = true so Windows mountmgr.sys NEVER assigns a drive letter while the partition is RAW!
+        // When no drive letter exists on a RAW volume, ShellHWDetection / explorer.exe NEVER pops up
+        // "You need to format the disk in drive X: before you can use it". FormatPartitionVolume unhides the
+        // partition back to standard 0x0C / 0x07 ONLY AFTER a valid filesystem has been formatted on disk.
+        ushort initialHiddenMbrType = ToHiddenMbrType(mbrType);
+
         using var inParams = new CimMethodParametersCollection
         {
             CimMethodParameter.Create("Offset", (ulong)offsetBytes, CimType.UInt64, CimFlags.In),
             CimMethodParameter.Create("Size", (ulong)sizeBytes, CimType.UInt64, CimFlags.In),
             CimMethodParameter.Create("Alignment", alignmentBytes, CimType.UInt32, CimFlags.In),
-            CimMethodParameter.Create("MbrType", mbrType, CimType.UInt16, CimFlags.In),
+            CimMethodParameter.Create("MbrType", initialHiddenMbrType, CimType.UInt16, CimFlags.In),
             CimMethodParameter.Create("IsActive", isActive, CimType.Boolean, CimFlags.In),
+            CimMethodParameter.Create("IsHidden", initialHiddenMbrType != mbrType, CimType.Boolean, CimFlags.In),
             CimMethodParameter.Create("AssignDriveLetter", false, CimType.Boolean, CimFlags.In)
         };
 
@@ -432,9 +440,6 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         {
             using (created)
             {
-                // Removable USB sticks (RMB=1) can auto-reattach a cached drive letter in mountmgr.sys while the new
-                // partition is still RAW, causing Explorer to pop up "You need to format the disk before you can use it".
-                // Strip any drive letter immediately while RAW; SYSBACK_DATA gets its clean letter only AFTER Format completes.
                 TryStripDriveLetterFromPartitionInstanceSafe(session, created);
             }
         }
@@ -442,6 +447,16 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         RefreshDiskSafe(session, diskNumber);
         return ToCallResult(res);
     }
+
+    public static ushort ToHiddenMbrType(ushort mbrType) =>
+        mbrType is 0x07 or 0x0C or 0x0B or 0x06 or 0x0E or 0x01 or 0x04
+            ? (ushort)(mbrType | 0x10)
+            : mbrType;
+
+    public static ushort ToVisibleMbrType(ushort mbrType) =>
+        mbrType is 0x17 or 0x1C or 0x1B or 0x16 or 0x1E or 0x11 or 0x14
+            ? (ushort)(mbrType & ~0x10)
+            : mbrType;
 
     public StorageProviderCallResult FormatPartitionVolume(
         int diskNumber,
@@ -452,43 +467,96 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         string label)
     {
         using CimSession session = CimSession.Create(null);
-        using CimInstance? volume = WaitAndFindAssociatedVolume(
-            session,
-            diskNumber,
-            partitionOffsetBytes,
-            partitionLengthBytes,
-            expectedPartitionGuid);
+        bool isUsbBootMbr = expectedPartitionGuid is null && string.Equals(label, "SYSBACK_PE", StringComparison.OrdinalIgnoreCase);
+        bool isUsbDataMbr = expectedPartitionGuid is null && string.Equals(label, "SYSBACK_DATA", StringComparison.OrdinalIgnoreCase);
+        bool isUsbMbr = isUsbBootMbr || isUsbDataMbr;
+        ushort targetVisibleMbrType = isUsbBootMbr ? (ushort)0x0C : (ushort)0x07;
 
-        if (volume is null)
+        StorageProviderCallResult? callRes = null;
+
+        // 1. Format while partition is STILL hidden (0x1C / 0x17) so zero drive letter exists during the RAW state!
+        using (CimInstance? hiddenVol = WaitAndFindAssociatedVolume(
+                   session,
+                   diskNumber,
+                   partitionOffsetBytes,
+                   partitionLengthBytes,
+                   expectedPartitionGuid,
+                   maxAttempts: isUsbMbr ? 10 : 25))
+        {
+            if (hiddenVol is not null)
+            {
+                using var inParams = new CimMethodParametersCollection
+                {
+                    CimMethodParameter.Create("FileSystem", fileSystem, CimType.String, CimFlags.In),
+                    CimMethodParameter.Create("FileSystemLabel", label, CimType.String, CimFlags.In),
+                    CimMethodParameter.Create("Full", false, CimType.Boolean, CimFlags.In),
+                    CimMethodParameter.Create("Force", false, CimType.Boolean, CimFlags.In)
+                };
+
+                CimMethodResult res = session.InvokeMethod(hiddenVol, "Format", inParams);
+                if (TryGetOutParam(res, "FormattedVolume") is CimInstance fmtVol)
+                {
+                    fmtVol.Dispose();
+                }
+
+                callRes = ToCallResult(res);
+            }
+        }
+
+        // 2. Fallback safety net: if an exotic storage bridge did not expose MSFT_Volume while hidden, unhide and format
+        if (isUsbMbr && (callRes is null || !callRes.IsSuccess))
+        {
+            TryRestoreVisibleMbrTypeSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, targetVisibleMbrType, isActive: isUsbBootMbr);
+            TryStripDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
+
+            using CimInstance? fallbackVol = WaitAndFindAssociatedVolume(
+                session,
+                diskNumber,
+                partitionOffsetBytes,
+                partitionLengthBytes,
+                expectedPartitionGuid,
+                maxAttempts: 20);
+
+            if (fallbackVol is null)
+            {
+                return new StorageProviderCallResult(2, $"Associated MSFT_Volume did not appear for partition at offset {partitionOffsetBytes}.");
+            }
+
+            using var inParams = new CimMethodParametersCollection
+            {
+                CimMethodParameter.Create("FileSystem", fileSystem, CimType.String, CimFlags.In),
+                CimMethodParameter.Create("FileSystemLabel", label, CimType.String, CimFlags.In),
+                CimMethodParameter.Create("Full", false, CimType.Boolean, CimFlags.In),
+                CimMethodParameter.Create("Force", false, CimType.Boolean, CimFlags.In)
+            };
+
+            CimMethodResult res = session.InvokeMethod(fallbackVol, "Format", inParams);
+            if (TryGetOutParam(res, "FormattedVolume") is CimInstance fmtVol)
+            {
+                fmtVol.Dispose();
+            }
+
+            callRes = ToCallResult(res);
+        }
+
+        if (callRes is null)
         {
             return new StorageProviderCallResult(2, $"Associated MSFT_Volume did not appear for partition at offset {partitionOffsetBytes}.");
         }
 
-        using var inParams = new CimMethodParametersCollection
-        {
-            CimMethodParameter.Create("FileSystem", fileSystem, CimType.String, CimFlags.In),
-            CimMethodParameter.Create("FileSystemLabel", label, CimType.String, CimFlags.In),
-            CimMethodParameter.Create("Full", false, CimType.Boolean, CimFlags.In),
-            CimMethodParameter.Create("Force", false, CimType.Boolean, CimFlags.In)
-        };
-
-        CimMethodResult res = session.InvokeMethod(volume, "Format", inParams);
-        if (TryGetOutParam(res, "FormattedVolume") is CimInstance fmtVol)
-        {
-            fmtVol.Dispose();
-        }
-
-        StorageProviderCallResult callRes = ToCallResult(res);
         if (callRes.IsSuccess)
         {
-            if (string.Equals(label, "SYSBACK_PE", StringComparison.OrdinalIgnoreCase))
+            if (isUsbBootMbr)
             {
+                // Restore standard UEFI-bootable 0x0C FAT32 LBA type AFTER valid FAT32 filesystem is already on disk,
+                // while keeping SYSBACK_PE drive-letter-less so users cannot accidentally delete boot files.
+                TryRestoreVisibleMbrTypeSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, visibleMbrType: 0x0C, isActive: true);
                 TryStripDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
             }
-            else if (string.Equals(label, "SYSBACK_DATA", StringComparison.OrdinalIgnoreCase))
+            else if (isUsbDataMbr)
             {
-                // Assign a drive letter to the USB daily data partition AFTER formatting completes so it is immediately
-                // visible in File Explorer without triggering an unformatted-volume prompt during CreatePartition.
+                // Restore standard 0x07 NTFS/exFAT type AFTER valid filesystem is already on disk, then mount clean drive letter!
+                TryRestoreVisibleMbrTypeSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, visibleMbrType: 0x07, isActive: false);
                 TryAssignDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
                 TryWriteDailyDataPartitionReadmeSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
             }
@@ -496,6 +564,113 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
 
         RefreshDiskSafe(session, diskNumber);
         return callRes;
+    }
+
+    private void TryRestoreVisibleMbrTypeSafe(
+        CimSession session,
+        int diskNumber,
+        long offsetBytes,
+        long lengthBytes,
+        ushort visibleMbrType,
+        bool isActive)
+    {
+        try
+        {
+            using CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedGuid: null);
+            if (part is not null)
+            {
+                using var setParams = new CimMethodParametersCollection
+                {
+                    CimMethodParameter.Create("IsHidden", false, CimType.Boolean, CimFlags.In),
+                    CimMethodParameter.Create("MbrType", visibleMbrType, CimType.UInt16, CimFlags.In),
+                    CimMethodParameter.Create("IsActive", isActive, CimType.Boolean, CimFlags.In)
+                };
+                _ = session.InvokeMethod(part, "SetAttributes", setParams);
+            }
+        }
+        catch
+        {
+            // Fall through to authoritative Win32 IOCTL check/update below
+        }
+
+        // Authoritative Win32 IOCTL verification & update so MBR partition table on disk ALWAYS has exact 0x0C / 0x07!
+        try
+        {
+            Win32DiskLayoutObservation check = QueryWin32DiskLayout(diskNumber);
+            Win32PartitionObservation? obs = check.Partitions.FirstOrDefault(p => p.OffsetBytes == offsetBytes && p.LengthBytes == lengthBytes);
+            if (obs is not null && obs.MbrType == (byte)visibleMbrType && obs.MbrBootIndicator == isActive)
+            {
+                return;
+            }
+
+            using SafeFileHandle hDisk = CreateFileW(
+                $@"\\.\PhysicalDrive{diskNumber}",
+                GenericRead | GenericWrite,
+                FileShareRead | FileShareWrite,
+                IntPtr.Zero,
+                OpenExisting,
+                0,
+                IntPtr.Zero);
+            if (hDisk.IsInvalid)
+            {
+                return;
+            }
+
+            byte[] buf = new byte[48 + (16 * 144)];
+            if (!DeviceIoControl(hDisk, IoctlDiskGetDriveLayoutEx, null, 0, buf, (uint)buf.Length, out uint ret, IntPtr.Zero) || ret < 48)
+            {
+                return;
+            }
+
+            int style = BitConverter.ToInt32(buf, 0);
+            int count = BitConverter.ToInt32(buf, 4);
+            if (style != 0)
+            {
+                return;
+            }
+
+            bool matched = false;
+            for (int i = 0; i < count; i++)
+            {
+                int entryOff = 48 + (i * 144);
+                if (entryOff + 144 > ret)
+                {
+                    break;
+                }
+
+                long start = BitConverter.ToInt64(buf, entryOff + 8);
+                long len = BitConverter.ToInt64(buf, entryOff + 16);
+                if (len <= 0)
+                {
+                    continue;
+                }
+
+                if (start == offsetBytes && len == lengthBytes)
+                {
+                    buf[entryOff + 28] = 1; // RewritePartition = TRUE
+                    buf[entryOff + 32] = (byte)visibleMbrType;
+                    buf[entryOff + 33] = isActive ? (byte)1 : (byte)0;
+                    matched = true;
+                }
+                else
+                {
+                    buf[entryOff + 28] = 0;
+                }
+            }
+
+            if (matched)
+            {
+                int inSize = 48 + (count * 144);
+                byte[] setIn = buf[..inSize];
+                byte[] dummyOut = new byte[16];
+                _ = DeviceIoControl(hDisk, IoctlDiskSetDriveLayoutEx, setIn, (uint)setIn.Length, dummyOut, 0, out _, IntPtr.Zero);
+                _ = DeviceIoControl(hDisk, IoctlDiskUpdateProperties, null, 0, dummyOut, 0, out _, IntPtr.Zero);
+            }
+        }
+        catch
+        {
+            // Best-effort; post-step verification will catch any genuine layout anomaly
+        }
     }
 
     private static void TryStripDriveLetterAfterFormatSafe(
@@ -788,9 +963,10 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         int diskNumber,
         long offsetBytes,
         long lengthBytes,
-        Guid? expectedGuid)
+        Guid? expectedGuid,
+        int maxAttempts = 25)
     {
-        for (int attempt = 0; attempt < 25; attempt++)
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
         {
             using (CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedGuid))
             {

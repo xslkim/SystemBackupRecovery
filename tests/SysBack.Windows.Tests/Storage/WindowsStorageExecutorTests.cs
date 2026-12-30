@@ -18,6 +18,18 @@ public sealed class WindowsStorageExecutorTests
     private static readonly string ValidShaB = new('b', 64);
 
     [Fact]
+    public void HiddenMbrTypeConversion_MapsFat32AndNtfsToHiddenDuringRawCreation_AndRestoresStandardTypesAfterFormat()
+    {
+        // FAT32 LBA (0x0C) <-> Hidden FAT32 LBA (0x1C); NTFS/exFAT (0x07) <-> Hidden IFS (0x17)
+        Assert.Equal((ushort)0x1C, WmiWin32StorageExecutionBackend.ToHiddenMbrType(0x0C));
+        Assert.Equal((ushort)0x17, WmiWin32StorageExecutionBackend.ToHiddenMbrType(0x07));
+        Assert.Equal((ushort)0x0C, WmiWin32StorageExecutionBackend.ToVisibleMbrType(0x1C));
+        Assert.Equal((ushort)0x07, WmiWin32StorageExecutionBackend.ToVisibleMbrType(0x17));
+        Assert.Equal((ushort)0x0C, WmiWin32StorageExecutionBackend.ToVisibleMbrType(0x0C));
+        Assert.Equal((ushort)0xEF, WmiWin32StorageExecutionBackend.ToHiddenMbrType(0xEF));
+    }
+
+    [Fact]
     public async Task ModeA_ReuseEsp_FormatsOnlyWindowsPartition_PreservesDataPartition_AndLogsIntentBeforeWrite()
     {
         var sim = new SimulatedStorageBackend();
