@@ -46,7 +46,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc9", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc10", MainForm.GetDisplayVersionTag());
 
         RunOnSta(() =>
         {
@@ -510,6 +510,11 @@ public sealed class MediaMakerWizardTests
             Assert.Contains("先检查，不改动硬盘", guide, StringComparison.Ordinal);
             Assert.Contains("BitLocker", guide, StringComparison.Ordinal);
             Assert.Empty(UiTerminologyCatalog.FindForbiddenMainUiTerms(guide));
+
+            // Completed screen explicitly reassures user why visible USB partition only shows daily data partition (boot partition is hidden)
+            string completedAllText = CollectVisibleTexts(wizard);
+            Assert.Contains("隐藏保护", completedAllText, StringComparison.Ordinal);
+            Assert.Contains("日常资料区", completedAllText, StringComparison.Ordinal);
         });
     }
 
@@ -608,6 +613,33 @@ public sealed class MediaMakerWizardTests
                 stack.Push(child);
             }
         }
+    }
+
+    private static string CollectVisibleTexts(Control root)
+    {
+        var sb = new StringBuilder();
+        var stack = new Stack<Control>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            Control current = stack.Pop();
+            if (!current.Visible)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(current.Text))
+            {
+                sb.AppendLine(current.Text);
+            }
+
+            foreach (Control child in current.Controls)
+            {
+                stack.Push(child);
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static Control? GetLeafActiveControl(ContainerControl container)

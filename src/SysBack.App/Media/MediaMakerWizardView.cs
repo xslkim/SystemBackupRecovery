@@ -1007,6 +1007,27 @@ public sealed class MediaMakerWizardView : UserControl
         });
         body.Controls.Add(okBanner);
 
+        var layoutNoteCard = new ModernCardPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.BrandSoftBack,
+            BorderColor = UiTheme.CardBorder,
+            LeftAccentColor = UiTheme.BrandAccent,
+            Padding = new Padding(16, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        layoutNoteCard.Controls.Add(new Label
+        {
+            AutoSize = true,
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Text = "💡 为什么在“此电脑”打开 U 盘看不见启动文件？1.0 GB 救援启动区已做隐藏保护（防误删、防病毒），您看到的盘符是留给平时存普通文件的“日常资料区”（内附使用说明文本）。若制盘中途系统曾弹出“需要格式化”旧提示框，直接点“取消”关闭即可。"
+        });
+        body.Controls.Add(layoutNoteCard);
+
         var tipBanner = new ModernCardPanel
         {
             Dock = DockStyle.Top,

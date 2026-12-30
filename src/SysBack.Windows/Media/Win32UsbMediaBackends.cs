@@ -149,8 +149,8 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
                 Detail = "Formatted USB FAT32 boot volume could not be located for payload copy."
             });
 
-        using var mountMgr = new TemporaryVolumeMountManager();
-        string targetRoot = mountMgr.EnsureMounted(bootVol);
+        using IDisposableMountLease targetLease = OpenBootVolumeAccessRoot(bootVol);
+        string targetRoot = targetLease.RootDirectoryPath;
 
         long totalBytes = Math.Max(1L, payload.Identity.TotalFileBytes + payload.Identity.PayloadManifestSizeBytes);
         long copiedBytes = 0L;
@@ -206,9 +206,26 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
                 Detail = "USB FAT32 boot volume was missing after refresh and reopen."
             });
 
+        return (layout, OpenBootVolumeAccessRoot(bootVol));
+    }
+
+    private static IDisposableMountLease OpenBootVolumeAccessRoot(VolumeInfo bootVol)
+    {
+        // Access hidden FAT32 SYSBACK_PE directly via \\?\Volume{GUID}\ without assigning any temporary DOS drive
+        // letter so Windows Explorer never flashes a transient drive or pops up AutoPlay/format dialogs.
+        if (!string.IsNullOrWhiteSpace(bootVol.VolumePath)
+            && bootVol.VolumePath.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+        {
+            string directRoot = bootVol.VolumePath.EndsWith('\\') ? bootVol.VolumePath : bootVol.VolumePath + "\\";
+            if (Directory.Exists(directRoot))
+            {
+                return new DirectVolumePathLease(directRoot);
+            }
+        }
+
         var mgr = new TemporaryVolumeMountManager();
         string reopenedRoot = mgr.EnsureMounted(bootVol);
-        return (layout, new TempMountLease(mgr, reopenedRoot));
+        return new TempMountLease(mgr, reopenedRoot);
     }
 
     private static async Task<long> CopySingleFileFlushedAsync(
@@ -288,6 +305,15 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
             && v.DiskExtents[0].DiskNumber == diskNumber
             && v.DiskExtents[0].OffsetBytes == range.StartByte
             && v.DiskExtents[0].LengthBytes == range.LengthBytes);
+
+    private sealed class DirectVolumePathLease(string root) : IDisposableMountLease
+    {
+        public string RootDirectoryPath => root;
+
+        public void Dispose()
+        {
+        }
+    }
 
     private sealed class TempMountLease(TemporaryVolumeMountManager mgr, string root) : IDisposableMountLease
     {

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using SysBack.App.Media;
 using SysBack.App.Services;
@@ -25,6 +26,8 @@ public enum AppScreenKind
 /// </summary>
 public sealed class MainForm : Form
 {
+    private static readonly uint QueryCancelAutoPlayMessageId = RegisterWindowMessageW("QueryCancelAutoPlay");
+
     private readonly IAppWorkspaceBackend _backend;
     private readonly IElevationService _elevation;
     private readonly IMediaMakerBackend _mediaBackend;
@@ -88,6 +91,20 @@ public sealed class MainForm : Form
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public MediaMakerWizardView? ActiveMediaMaker { get; private set; }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (QueryCancelAutoPlayMessageId != 0
+            && (uint)m.Msg == QueryCancelAutoPlayMessageId
+            && (ActiveMediaMaker is { IsBusy: true } || ActiveBackupWizard is { IsBusy: true }))
+        {
+            // Suppress Windows Explorer AutoPlay / transient RAW-partition format popups during USB partitioning
+            m.Result = new IntPtr(1);
+            return;
+        }
+
+        base.WndProc(ref m);
+    }
 
     protected override void OnShown(EventArgs e)
     {
@@ -304,4 +321,7 @@ public sealed class MainForm : Form
             old.Dispose();
         }
     }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageW(string lpString);
 }

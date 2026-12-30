@@ -384,7 +384,13 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         CimMethodResult res = session.InvokeMethod(disk, "CreatePartition", inParams);
         if (TryGetOutParam(res, "CreatedPartition") is CimInstance created)
         {
-            created.Dispose();
+            using (created)
+            {
+                // Removable USB sticks (RMB=1) can auto-reattach a cached drive letter in mountmgr.sys while the new
+                // partition is still RAW, causing Explorer to pop up "You need to format the disk before you can use it".
+                // Strip any drive letter immediately while RAW; SYSBACK_DATA gets its clean letter only AFTER Format completes.
+                TryStripDriveLetterFromPartitionInstanceSafe(session, created);
+            }
         }
 
         RefreshDiskSafe(session, diskNumber);
@@ -420,7 +426,13 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         CimMethodResult res = session.InvokeMethod(disk, "CreatePartition", inParams);
         if (TryGetOutParam(res, "CreatedPartition") is CimInstance created)
         {
-            created.Dispose();
+            using (created)
+            {
+                // Removable USB sticks (RMB=1) can auto-reattach a cached drive letter in mountmgr.sys while the new
+                // partition is still RAW, causing Explorer to pop up "You need to format the disk before you can use it".
+                // Strip any drive letter immediately while RAW; SYSBACK_DATA gets its clean letter only AFTER Format completes.
+                TryStripDriveLetterFromPartitionInstanceSafe(session, created);
+            }
         }
 
         RefreshDiskSafe(session, diskNumber);
@@ -463,15 +475,116 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         }
 
         StorageProviderCallResult callRes = ToCallResult(res);
-        if (callRes.IsSuccess && string.Equals(label, "SYSBACK_DATA", StringComparison.OrdinalIgnoreCase))
+        if (callRes.IsSuccess)
         {
-            // Assign a drive letter to the USB daily data partition AFTER formatting completes so it is immediately
-            // visible in File Explorer without triggering an unformatted-volume prompt during CreatePartition.
-            TryAssignDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
+            if (string.Equals(label, "SYSBACK_PE", StringComparison.OrdinalIgnoreCase))
+            {
+                TryStripDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
+            }
+            else if (string.Equals(label, "SYSBACK_DATA", StringComparison.OrdinalIgnoreCase))
+            {
+                // Assign a drive letter to the USB daily data partition AFTER formatting completes so it is immediately
+                // visible in File Explorer without triggering an unformatted-volume prompt during CreatePartition.
+                TryAssignDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
+                TryWriteDailyDataPartitionReadmeSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
+            }
         }
 
         RefreshDiskSafe(session, diskNumber);
         return callRes;
+    }
+
+    private static void TryStripDriveLetterAfterFormatSafe(
+        CimSession session,
+        int diskNumber,
+        long offsetBytes,
+        long lengthBytes,
+        Guid? expectedGuid)
+    {
+        try
+        {
+            using CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedGuid);
+            if (part is not null)
+            {
+                TryStripDriveLetterFromPartitionInstanceSafe(session, part);
+            }
+        }
+        catch
+        {
+            // Non-fatal best-effort
+        }
+    }
+
+    private static void TryStripDriveLetterFromPartitionInstanceSafe(CimSession session, CimInstance partitionInstance)
+    {
+        try
+        {
+            object? rawDl = partitionInstance.CimInstanceProperties["DriveLetter"]?.Value;
+            char letter = '\0';
+            if (rawDl is char c && char.IsAsciiLetter(c))
+            {
+                letter = char.ToUpperInvariant(c);
+            }
+            else if (rawDl?.ToString() is string s && s.Length >= 1 && char.IsAsciiLetter(s[0]))
+            {
+                letter = char.ToUpperInvariant(s[0]);
+            }
+
+            if (letter == '\0')
+            {
+                return;
+            }
+
+            using var rmParams = new CimMethodParametersCollection
+            {
+                CimMethodParameter.Create("AccessPath", $"{letter}:\\", CimType.String, CimFlags.In)
+            };
+            _ = session.InvokeMethod(partitionInstance, "RemoveAccessPath", rmParams);
+        }
+        catch
+        {
+            // Non-fatal best-effort
+        }
+    }
+
+    private static void TryWriteDailyDataPartitionReadmeSafe(
+        CimSession session,
+        int diskNumber,
+        long offsetBytes,
+        long lengthBytes,
+        Guid? expectedGuid)
+    {
+        try
+        {
+            using CimInstance? vol = WaitAndFindAssociatedVolume(session, diskNumber, offsetBytes, lengthBytes, expectedGuid);
+            string? volPath = vol?.CimInstanceProperties["Path"]?.Value?.ToString();
+            if (string.IsNullOrWhiteSpace(volPath))
+            {
+                return;
+            }
+
+            string root = volPath.EndsWith('\\') ? volPath : volPath + "\\";
+            string readmePath = Path.Combine(root, "救援U盘使用说明（启动系统已隐藏保护）.txt");
+            const string content =
+                "============================================================\r\n" +
+                "        SysBack 救援 U 盘已制作成功！（启动区已隐藏保护）\r\n" +
+                "============================================================\r\n\r\n" +
+                "1. 为什么在“此电脑”打开这个 U 盘看不到启动系统文件？\r\n" +
+                "   • 这是正常的安全保护设计！1.0 GB 的“救援启动区”已被独立隐藏（不分配盘符），\r\n" +
+                "     防止平时传文件时误删、格式化或被病毒破坏启动文件。\r\n" +
+                "   • 您当前打开的这个分区是留给您平时正常存放普通文档、驱动等文件的“日常资料区”。\r\n" +
+                "     （注意：请勿把几十 GB 的电脑系统备份存到同一只救援 U 盘里，系统备份请另存到移动硬盘。）\r\n\r\n" +
+                "2. 如何用这只救援 U 盘开机（极速离线备份 / 恢复电脑系统）：\r\n" +
+                "   • 方式一：在 Windows 里打开 SysBack 软件，点击“现在重启试启动”或“重启进 U 盘极速备份”。\r\n" +
+                "   • 方式二：电脑彻底关机后插上本 U 盘，按开机键同时连续轻按启动菜单键\r\n" +
+                "     （联想/戴尔 F12、华硕 F8 或 Esc、惠普 F9 或 Esc、微星 F11），选择带 UEFI 字样的本 U 盘回车即可。\r\n";
+
+            File.WriteAllText(readmePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        }
+        catch
+        {
+            // Non-fatal: daily data partition remains completely usable even if readme write is skipped
+        }
     }
 
     private static void TryAssignDriveLetterAfterFormatSafe(
