@@ -420,6 +420,7 @@ public sealed class BackupWizardView : UserControl
         body.Controls.Add(noteRow);
 
         body.Controls.Add(BuildAdvancedOptionsPanel());
+        body.Controls.Add(BuildOfflineFastBackupTipCard());
 
         Shell.BodyPanel.Controls.Add(body);
         Shell.BodyPanel.ResumeLayout();
@@ -720,7 +721,7 @@ public sealed class BackupWizardView : UserControl
         Shell.BodyPanel.ResumeLayout();
         Shell.ApplyConfirmationPageSafety(FindForm());
 
-        var uiProgress = new Progress<BackupPreflightProgress>(p =>
+        var uiProgress = new Progress<BackupPreflightProgress>(p => RunOnUi(() =>
         {
             if (IsDisposed || progressCtrl.IsDisposed || cts.IsCancellationRequested)
             {
@@ -733,7 +734,7 @@ public sealed class BackupWizardView : UserControl
                 transferMetricsText: p.DetailText,
                 stages: p.Stages,
                 bannerMode: ProgressBannerMode.ReadOnlySystemCheck);
-        });
+        }));
 
         OnlineBackupRequest req = BuildCurrentRequest();
 
@@ -1013,7 +1014,38 @@ public sealed class BackupWizardView : UserControl
         Shell.BodyPanel.ResumeLayout();
         Shell.ApplyConfirmationPageSafety(FindForm());
 
-        var uiProgress = new Progress<OnlineBackupProgress>(p =>
+        string lastStageTitle = "第 1 步：检查磁盘空间与系统环境";
+        int? lastPercent = null;
+        string? lastDetailItem = null;
+
+        void RefreshExecutionProgressUi()
+        {
+            if (IsDisposed || progressCtrl.IsDisposed)
+            {
+                return;
+            }
+
+            string elapsedText = FormatElapsedDuration(DateTimeOffset.UtcNow - _executionStartUtc);
+            string? eta = EstimateRemainingTime(lastPercent);
+            string timeSummary = !string.IsNullOrWhiteSpace(eta)
+                ? $"{elapsedText} · 预计还需：{eta}"
+                : lastPercent == 15
+                    ? $"{elapsedText} · 正在建立文件去重索引，索引完成后百分比将持续递增"
+                    : elapsedText;
+
+            progressCtrl.UpdateDetailedProgress(
+                lastStageTitle,
+                lastPercent,
+                transferMetricsText: SanitizeProgressItem(lastDetailItem),
+                timeEstimateOrElapsed: timeSummary,
+                bannerMode: ProgressBannerMode.DiskWriteDoNotPowerOff);
+        }
+
+        using var elapsedTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        elapsedTimer.Tick += (_, _) => RefreshExecutionProgressUi();
+        elapsedTimer.Start();
+
+        var uiProgress = new Progress<OnlineBackupProgress>(p => RunOnUi(() =>
         {
             if (IsDisposed)
             {
@@ -1026,10 +1058,11 @@ public sealed class BackupWizardView : UserControl
             }
 
             stageChecklistLabel.Text = BuildStageChecklistText(p.Stage, _observedSnapshotLocalTime);
-            string stageTitle = FormatStageHeadline(p.Stage);
-            string? eta = EstimateRemainingTime(p.Percent);
-            progressCtrl.UpdateProgress(stageTitle, p.Percent, eta);
-        });
+            lastStageTitle = FormatStageHeadline(p.Stage);
+            lastPercent = p.Percent;
+            lastDetailItem = p.CurrentItem;
+            RefreshExecutionProgressUi();
+        }));
 
         OnlineBackupRequest req = BuildCurrentRequest();
 
@@ -1042,6 +1075,8 @@ public sealed class BackupWizardView : UserControl
                     uiProgress,
                     _backupCts.Token),
                 _backupCts.Token);
+
+            elapsedTimer.Stop();
 
             RunOnUi(() =>
             {
@@ -1337,13 +1372,13 @@ public sealed class BackupWizardView : UserControl
 
     private string? EstimateRemainingTime(int? percent)
     {
-        if (percent is not int p || p < 8 || p >= 100)
+        if (percent is not int p || p <= 15 || p >= 100)
         {
             return null;
         }
 
         TimeSpan elapsed = DateTimeOffset.UtcNow - _executionStartUtc;
-        if (elapsed.TotalSeconds < 4)
+        if (elapsed.TotalSeconds < 6)
         {
             return null;
         }
@@ -1356,6 +1391,129 @@ public sealed class BackupWizardView : UserControl
         }
 
         return $"约 {(int)Math.Ceiling(remainSec / 60.0)} 分钟";
+    }
+
+    private static string FormatElapsedDuration(TimeSpan elapsed)
+    {
+        if (elapsed.TotalSeconds < 1)
+        {
+            return "已耗时 0 秒";
+        }
+
+        if (elapsed.TotalHours >= 1)
+        {
+            return $"已耗时 {(int)elapsed.TotalHours} 小时 {elapsed.Minutes:D2} 分 {elapsed.Seconds:D2} 秒";
+        }
+
+        if (elapsed.TotalMinutes >= 1)
+        {
+            return $"已耗时 {(int)elapsed.TotalMinutes:D2} 分 {elapsed.Seconds:D2} 秒";
+        }
+
+        return $"已耗时 {Math.Max(1, (int)elapsed.TotalSeconds)} 秒";
+    }
+
+    private static string? SanitizeProgressItem(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string text = raw;
+        foreach (string term in UiTerminologyCatalog.ForbiddenMainUiTerms)
+        {
+            text = text.Replace(term, "备份数据", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return text;
+    }
+
+    private Control BuildOfflineFastBackupTipCard()
+    {
+        var card = new ModernCardTable
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 8,
+            CardFillColor = UiTheme.BrandSoftBack,
+            BorderColor = UiTheme.CardBorder,
+            LeftAccentColor = UiTheme.BrandAccent,
+            Padding = new Padding(14, 10, 14, 10),
+            Margin = new Padding(0, 8, 0, 0),
+            ColumnCount = 2,
+            RowCount = 1
+        };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var tipLbl = new Label
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 2, 12, 2),
+            Text = "💡 追求更快速度？做好救援 U 盘后，可插上 U 盘重启进入纯净环境做“离线极速备份”（完全避开系统后台与杀毒实时拦截，速度更快、系统更干净）。"
+        };
+
+        var rebootToUsbBtn = new ModernButton(ModernButtonKind.Secondary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(176, 32),
+            Padding = new Padding(10, 3, 10, 3),
+            Anchor = AnchorStyles.Right,
+            Text = "重启进 U 盘极速备份(&U)"
+        };
+        rebootToUsbBtn.Click += (_, _) => PromptCleanRebootForOfflineBackup();
+
+        card.Controls.Add(tipLbl, 0, 0);
+        card.Controls.Add(rebootToUsbBtn, 1, 0);
+        return card;
+    }
+
+    private void PromptCleanRebootForOfflineBackup()
+    {
+        const string prompt =
+            "即将以“完全彻底关闭系统（非混合休眠）”的方式重启并进入蓝色高级启动菜单，方便您从救援 U 盘启动执行极速离线备份。\n\n" +
+            "操作步骤：\n" +
+            "1. 请先插好已经制作完成的【救援 U 盘】与【外置备份移动硬盘】，并保存所有正在编辑的文档；\n" +
+            "2. 电脑重启进入蓝色菜单后，选择“使用设备”并点选您的救援 U 盘；\n" +
+            "3. 进入救援中心后，点击“更多工具 → 备份这台电脑上的现有系统”即可全速打包。\n\n" +
+            "是否确认已保存工作并立即重启？";
+
+        if (MessageBox.Show(
+                FindForm(),
+                prompt,
+                "重启进入救援 U 盘执行极速离线备份",
+                MessageBoxButtons.OKCancel,
+                MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button2) != DialogResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            _backend.RestartToAdvancedBootMenu();
+        }
+        catch (SysBackException sbEx)
+        {
+            RenderErrorScreen(sbEx.Error, wasWriteStarted: false);
+        }
+        catch (Exception ex)
+        {
+            RenderErrorScreen(new SysBackError
+            {
+                Id = SysBackErrorId.BootRepairRequired,
+                Phase = OperationPhase.Verified,
+                Detail = ex.Message
+            }, wasWriteStarted: false);
+        }
     }
 
     private static string FormatStageHeadline(BackupWorkflowStage stage) => stage switch

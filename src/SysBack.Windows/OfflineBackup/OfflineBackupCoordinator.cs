@@ -331,10 +331,30 @@ public sealed class OfflineBackupCoordinator
             ReportStage(progress, BackupWorkflowStage.CapturingWindows, 15, "正在打包离线 Windows 系统分区…");
             DateTimeOffset winCapUtc = _timeProvider.GetUtcNow();
 
+            long lastOfflineSizeTick = 0;
+            long cachedOfflineWimBytes = 0;
             var winProg = new SynchronousProgress<WimProgress>(p =>
             {
+                long now = Environment.TickCount64;
+                if (now - lastOfflineSizeTick >= 600)
+                {
+                    lastOfflineSizeTick = now;
+                    try
+                    {
+                        cachedOfflineWimBytes = File.Exists(wimPathInPartial) ? new FileInfo(wimPathInPartial).Length : 0;
+                    }
+                    catch
+                    {
+                        // Ignore transient stat error
+                    }
+                }
+
+                string? detail = cachedOfflineWimBytes > 1024 * 1024
+                    ? $"{p.CurrentPath} · 已写入 {(cachedOfflineWimBytes / (1024.0 * 1024.0 * 1024.0)):F2} GB"
+                    : p.CurrentPath;
+
                 int scaled = p.Percent is int pct ? 15 + (pct * 58 / 100) : 45;
-                ReportStage(progress, BackupWorkflowStage.CapturingWindows, scaled, p.CurrentPath);
+                ReportStage(progress, BackupWorkflowStage.CapturingWindows, scaled, detail);
             });
 
             WimImageInfo winImg = await _wimEngine.CaptureImageAsync(new WimCaptureRequest

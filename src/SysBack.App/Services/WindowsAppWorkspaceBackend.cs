@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using SysBack.App.Media;
 using SysBack.Core.Devices;
 using SysBack.Core.Diagnostics;
 using SysBack.Core.Planning;
@@ -10,6 +11,7 @@ using SysBack.Windows.Devices;
 using SysBack.Windows.Diagnostics;
 using SysBack.Windows.Files;
 using SysBack.Windows.Imaging;
+using SysBack.Windows.Media;
 
 namespace SysBack.App.Services;
 
@@ -247,6 +249,9 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
             return _lastInvalidEntries.ToArray();
         }
     }
+
+    public void RestartToAdvancedBootMenu() =>
+        new WindowsMediaMakerBackend().RestartToAdvancedBootMenu();
 
     public async Task VerifyBackupFullAsync(
         string backupDirectoryPath,

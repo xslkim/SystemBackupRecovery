@@ -23,59 +23,69 @@ public static class WimExclusionPolicy
         "$Recycle.Bin"
     ];
 
-    public static bool ShouldExcludeRelativePath(string relativePath)
+    public static bool ShouldExcludeRelativePath(string relativePath) =>
+        !string.IsNullOrWhiteSpace(relativePath) && ShouldExcludeRelativePathSpan(relativePath.AsSpan());
+
+    public static bool ShouldExcludeRelativePathSpan(ReadOnlySpan<char> relativePath)
     {
-        if (string.IsNullOrWhiteSpace(relativePath))
+        ReadOnlySpan<char> trimmed = relativePath.Trim().Trim('\\').Trim('/');
+        if (trimmed.IsEmpty)
         {
             return false;
         }
 
-        string normalized = relativePath.Replace('/', '\\').Trim('\\');
-        if (normalized.Length == 0)
+        // Fast zero-allocation check for root-level files (no directory separator inside trimmed)
+        int slashIdx = trimmed.IndexOfAny('\\', '/');
+        if (slashIdx < 0)
         {
-            return false;
+            return trimmed.Equals("pagefile.sys", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("hiberfil.sys", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("swapfile.sys", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("DumpStack.log", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("DumpStack.log.tmp", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase);
         }
 
-        if (RootExcludedFiles.Contains(normalized))
-        {
-            return true;
-        }
-
-        foreach (string dir in RootExcludedDirectoryPrefixes)
-        {
-            if (normalized.Equals(dir, StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith(dir + @"\", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        ReadOnlySpan<char> firstSegment = trimmed[..slashIdx];
+        return firstSegment.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)
+            || firstSegment.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static string ExtractRelativePath(string fullCallbackPath, string normalizedSourceRootNoTrailingSlash)
+    public static string ExtractRelativePath(string fullCallbackPath, string normalizedSourceRootNoTrailingSlash) =>
+        ExtractRelativePathSpan(fullCallbackPath.AsSpan(), normalizedSourceRootNoTrailingSlash.AsSpan()).ToString();
+
+    public static ReadOnlySpan<char> ExtractRelativePathSpan(
+        ReadOnlySpan<char> fullCallbackPath,
+        ReadOnlySpan<char> normalizedSourceRootNoTrailingSlash)
     {
-        if (string.IsNullOrEmpty(fullCallbackPath))
+        if (fullCallbackPath.IsEmpty)
         {
-            return string.Empty;
+            return ReadOnlySpan<char>.Empty;
         }
 
-        if (fullCallbackPath.StartsWith(normalizedSourceRootNoTrailingSlash, StringComparison.OrdinalIgnoreCase))
+        if (!normalizedSourceRootNoTrailingSlash.IsEmpty &&
+            fullCallbackPath.StartsWith(normalizedSourceRootNoTrailingSlash, StringComparison.OrdinalIgnoreCase))
         {
             return fullCallbackPath[normalizedSourceRootNoTrailingSlash.Length..].TrimStart('\\');
         }
 
-        string extendedPrefixed = @"\\?\" + normalizedSourceRootNoTrailingSlash;
-        if (fullCallbackPath.StartsWith(extendedPrefixed, StringComparison.OrdinalIgnoreCase))
+        const string dosExtendedPrefix = @"\\?\";
+        if (!normalizedSourceRootNoTrailingSlash.IsEmpty &&
+            fullCallbackPath.StartsWith(dosExtendedPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            return fullCallbackPath[extendedPrefixed.Length..].TrimStart('\\');
+            ReadOnlySpan<char> withoutPrefix = fullCallbackPath[dosExtendedPrefix.Length..];
+            if (withoutPrefix.StartsWith(normalizedSourceRootNoTrailingSlash, StringComparison.OrdinalIgnoreCase))
+            {
+                return withoutPrefix[normalizedSourceRootNoTrailingSlash.Length..].TrimStart('\\');
+            }
         }
 
         const string globalRootPrefix = @"\\?\GLOBALROOT";
         if (normalizedSourceRootNoTrailingSlash.StartsWith(globalRootPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            string ntDevicePrefix = normalizedSourceRootNoTrailingSlash[globalRootPrefix.Length..];
-            if (fullCallbackPath.StartsWith(ntDevicePrefix, StringComparison.OrdinalIgnoreCase))
+            ReadOnlySpan<char> ntDevicePrefix = normalizedSourceRootNoTrailingSlash[globalRootPrefix.Length..];
+            if (!ntDevicePrefix.IsEmpty && fullCallbackPath.StartsWith(ntDevicePrefix, StringComparison.OrdinalIgnoreCase))
             {
                 return fullCallbackPath[ntDevicePrefix.Length..].TrimStart('\\');
             }

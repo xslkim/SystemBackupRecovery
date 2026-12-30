@@ -90,8 +90,17 @@ public sealed class ToolsHubView : UserControl
             Margin = new Padding(0, 0, 0, 8)
         };
 
-        OfflineBackupButton = CreateToolButton("备份这台电脑上的现有系统(&O)...", tabIndex: 0);
-        OfflineBackupButton.Enabled = _workspace.StartupReport.CanExecuteRecoveryWrites;
+        OfflineBackupButton = new ModernButton(_workspace.StartupReport.CanExecuteRecoveryWrites ? ModernButtonKind.Primary : ModernButtonKind.Secondary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(260, 38),
+            Padding = new Padding(14, 5, 14, 5),
+            Margin = new Padding(0, 0, 8, 6),
+            Text = "极速备份这台电脑上的现有系统(&O)...",
+            TabIndex = 0,
+            Enabled = _workspace.StartupReport.CanExecuteRecoveryWrites
+        };
         OfflineBackupButton.Click += (_, _) => _onOpenOfflineBackup();
 
         BootRepairButton = CreateToolButton("修复无法启动的 Windows(&F)...", tabIndex: 1);

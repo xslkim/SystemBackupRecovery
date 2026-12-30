@@ -73,6 +73,30 @@ public sealed class BackupWizardTests
             Assert.True(wizard.Shell.NextButton.Visible);
             Assert.True(wizard.Shell.NextButton.Enabled);
             Assert.Contains("开始备份", wizard.Shell.NextButton.Text, StringComparison.Ordinal);
+
+            // 4. Click "开始备份" -> at 15% WIM indexing phase, progress card must display live CurrentItem & elapsed time
+            wizard.Shell.NextButton.PerformClick();
+            SpinWaitUntil(() => backend.ActiveExecutionProgress is not null, TimeSpan.FromSeconds(5));
+
+            backend.ActiveExecutionProgress!.Report(new OnlineBackupProgress
+            {
+                Stage = BackupWorkflowStage.CapturingWindows,
+                Percent = 15,
+                CurrentItem = "正在建立全盘文件与去重索引（已扫描 128,000 个文件）"
+            });
+            SpinWaitUntil(() =>
+            {
+                OperationProgressControl? p = FindDescendant<OperationProgressControl>(wizard.Shell.BodyPanel);
+                return p is not null && p.StatusDetailText.Contains("128,000", StringComparison.Ordinal);
+            }, TimeSpan.FromSeconds(3));
+
+            OperationProgressControl? execProg = FindDescendant<OperationProgressControl>(wizard.Shell.BodyPanel);
+            Assert.NotNull(execProg);
+            Assert.Contains("已扫描 128,000 个文件", execProg.StatusDetailText, StringComparison.Ordinal);
+            Assert.Contains("已耗时", execProg.StatusDetailText, StringComparison.Ordinal);
+
+            backend.ReleaseExecutionGate.Set();
+            SpinWaitUntil(() => !wizard.IsBusy, TimeSpan.FromSeconds(5));
         });
     }
 
@@ -141,6 +165,10 @@ public sealed class BackupWizardTests
         ManualResetEventSlim allowFinishGate) : IAppWorkspaceBackend
     {
         private const long GiB = 1024L * 1024 * 1024;
+
+        public IProgress<OnlineBackupProgress>? ActiveExecutionProgress { get; private set; }
+
+        public ManualResetEventSlim ReleaseExecutionGate { get; } = new(false);
 
         public string ActiveWindowsRootPath => @"C:\";
 
@@ -281,8 +309,12 @@ public sealed class BackupWizardTests
                 OtherLocalDataVolumeDescriptions: []);
         }
 
-        public Task<OnlineBackupResult> ExecuteOnlineBackupAsync(OnlineBackupRequest request, string? userNote, IProgress<OnlineBackupProgress>? progress = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<OnlineBackupResult> ExecuteOnlineBackupAsync(OnlineBackupRequest request, string? userNote, IProgress<OnlineBackupProgress>? progress = null, CancellationToken cancellationToken = default)
+        {
+            ActiveExecutionProgress = progress;
+            ReleaseExecutionGate.Wait(cancellationToken);
+            throw new OperationCanceledException(cancellationToken);
+        }
 
         public IReadOnlyList<DiscoveredBackupItem> DiscoverBackups(string? explicitCatalogDirectory = null) => [];
 

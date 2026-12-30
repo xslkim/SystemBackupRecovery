@@ -247,7 +247,9 @@ public sealed class OnlineBackupCoordinator
                     snapshot.DevicePath,
                     preflight.SourceWinReVolume?.VolumePath);
 
-                ReportStage(progress, BackupWorkflowStage.CapturingWindows, 15, "正在从快照打包 Windows 系统分区…");
+                ReportStage(progress, BackupWorkflowStage.CapturingWindows, 15, "正在建立全盘文件与去重索引…");
+                long lastSizeSampleTick = 0;
+                long cachedWimBytes = 0;
                 var winProgress = new ProgressAdapter(p =>
                 {
                     if (!_systemInspector.IsSnapshotPathReadable(snapshot.DevicePath))
@@ -261,8 +263,26 @@ public sealed class OnlineBackupCoordinator
                         });
                     }
 
+                    long now = Environment.TickCount64;
+                    if (now - lastSizeSampleTick >= 600)
+                    {
+                        lastSizeSampleTick = now;
+                        try
+                        {
+                            cachedWimBytes = File.Exists(wimPathInPartial) ? new FileInfo(wimPathInPartial).Length : 0;
+                        }
+                        catch
+                        {
+                            // Ignore transient stat error
+                        }
+                    }
+
+                    string? itemDetail = cachedWimBytes > 1024 * 1024
+                        ? $"{p.CurrentPath} · 已写入 {FormatGiB(cachedWimBytes)}"
+                        : p.CurrentPath;
+
                     int scaled = p.Percent is int pct ? 15 + (pct * 55 / 100) : 40;
-                    ReportStage(progress, BackupWorkflowStage.CapturingWindows, scaled, p.CurrentPath);
+                    ReportStage(progress, BackupWorkflowStage.CapturingWindows, scaled, itemDetail);
                 });
 
                 WimImageInfo winImg = await _wimEngine.CaptureImageAsync(

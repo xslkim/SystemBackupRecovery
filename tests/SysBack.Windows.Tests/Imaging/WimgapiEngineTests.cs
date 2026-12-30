@@ -157,6 +157,44 @@ public sealed class WimgapiEngineTests
     }
 
     [Fact]
+    public async Task CaptureImageAsync_DuringInitialProcessScanBeforeFirstProgress_ReportsLiveScannedFileCounter()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempTestDir();
+        string wimPath = Path.Combine(temp.Root, "scan-progress.wim");
+        var excluded = new List<string>();
+        var included = new List<string>();
+
+        var fakeBackend = new FakeWimgapiBackend
+        {
+            OnCapture = (sourcePath, _, cb) =>
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    SimulateProcessCallback(cb, sourcePath + $@"Windows\System32\file{i}.dll", excluded, included);
+                }
+            }
+        };
+
+        var progresses = new List<WimProgress>();
+        var engine = new WimgapiEngine(fakeBackend, new RecordingPrivilegeEnabler());
+
+        await engine.CaptureImageAsync(
+            new WimCaptureRequest
+            {
+                SourceRootPath = @"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy9",
+                WimPath = wimPath,
+                TemporaryPath = temp.CreateSubDir("tmp"),
+                BackupId = Guid.NewGuid(),
+                Role = ImageRole.Windows
+            },
+            new SynchronousProgress<WimProgress>(p => progresses.Add(p)),
+            ct);
+
+        Assert.Contains(progresses, p => p.Percent == 0 && (p.CurrentPath?.Contains("已扫描", StringComparison.Ordinal) ?? false));
+    }
+
+    [Fact]
     public async Task CaptureImageAsync_UnreadableFileErrorInCallback_AbortsAndReportsPathWithoutSilentSkip()
     {
         var ct = TestContext.Current.CancellationToken;

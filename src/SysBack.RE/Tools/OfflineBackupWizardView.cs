@@ -307,11 +307,12 @@ public sealed class OfflineBackupWizardView : UserControl
                     JournalFilePath = _workspace.Journal.Location
                 },
                 new Progress<OnlineBackupProgress>(p =>
-                    prog.UpdateProgress(
-                        RePlanningHelper.SanitizePlainUiText(p.CurrentItem ?? p.Stage.ToString()),
+                    prog.UpdateDetailedProgress(
+                        RePlanningHelper.SanitizePlainUiText(FormatOfflineBackupStageTitle(p.Stage)),
                         p.Percent,
-                        null,
-                        _workspace.Journal.Location is null)),
+                        transferMetricsText: string.IsNullOrWhiteSpace(p.CurrentItem) ? null : RePlanningHelper.SanitizePlainUiText(p.CurrentItem),
+                        bannerMode: ProgressBannerMode.DiskWriteDoNotPowerOff,
+                        isDegradedJournal: _workspace.Journal.Location is null)),
                 _activeCts.Token);
 
             RenderCompleted();
@@ -369,6 +370,16 @@ public sealed class OfflineBackupWizardView : UserControl
 
         SwapBody(root);
     }
+
+    private static string FormatOfflineBackupStageTitle(BackupWorkflowStage stage) => stage switch
+    {
+        BackupWorkflowStage.Preflight or BackupWorkflowStage.ScanningEfs => "第 1 步：检查离线系统状态与可用空间",
+        BackupWorkflowStage.CapturingWindows => "第 2 步：纯净环境极速高压缩打包系统分区",
+        BackupWorkflowStage.CapturingEsp or BackupWorkflowStage.CapturingWinRe => "第 3 步：保存启动分区与恢复功能分区",
+        BackupWorkflowStage.HashingWim or BackupWorkflowStage.WritingManifest or BackupWorkflowStage.VerifyingPublishedBackup => "第 4 步：完整读取并核对备份文件完整性",
+        BackupWorkflowStage.Completed => "离线系统备份已完成",
+        _ => "正在执行离线系统备份"
+    };
 
     private void ShowError(SysBackError error)
     {

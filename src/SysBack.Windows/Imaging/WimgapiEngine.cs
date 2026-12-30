@@ -644,7 +644,11 @@ public sealed class WimgapiEngine : IWimEngine
         private readonly string _sourceRootNoSlash;
         private readonly bool _enableCaptureExclusions;
         private readonly IProgress<WimProgress>? _progress;
+        private readonly char[] _pathScratch = new char[4096];
         private string? _currentRelativePath;
+        private long _processedEntryCount;
+        private int _lastPercent;
+        private long _lastProgressReportTick;
 
         public CallbackState(
             WimOperation operation,
@@ -683,15 +687,62 @@ public sealed class WimgapiEngine : IWimEngine
                     {
                         if (wParam != IntPtr.Zero)
                         {
-                            string fullPath = Marshal.PtrToStringUni(wParam) ?? string.Empty;
-                            string relPath = WimExclusionPolicy.ExtractRelativePath(fullPath, _sourceRootNoSlash);
-                            _currentRelativePath = relPath;
+                            ReadOnlySpan<char> fullSpan = ReadUtf16Span(wParam, out string? fallbackFullString);
+                            ReadOnlySpan<char> relSpan = WimExclusionPolicy.ExtractRelativePathSpan(fullSpan, _sourceRootNoSlash.AsSpan());
 
                             if (_enableCaptureExclusions &&
                                 lParam != IntPtr.Zero &&
-                                WimExclusionPolicy.ShouldExcludeRelativePath(relPath))
+                                WimExclusionPolicy.ShouldExcludeRelativePathSpan(relSpan))
                             {
                                 Marshal.WriteInt32(lParam, 0);
+                                return WimgapiConstants.WimMsgSuccess;
+                            }
+
+                            long count = ++_processedEntryCount;
+                            if (_progress is not null)
+                            {
+                                long now = Environment.TickCount64;
+                                if (count == 1 || now - _lastProgressReportTick >= 250)
+                                {
+                                    _lastProgressReportTick = now;
+                                    _currentRelativePath = fallbackFullString is not null
+                                        ? WimExclusionPolicy.ExtractRelativePath(fallbackFullString, _sourceRootNoSlash)
+                                        : relSpan.ToString();
+
+                                    string status = _lastPercent == 0
+                                        ? $"正在建立全盘文件与去重索引（已扫描 {count:N0} 个文件）"
+                                        : $"正在高压缩打包（已处理 {count:N0} 个文件）";
+
+                                    _progress.Report(new WimProgress
+                                    {
+                                        Operation = _operation,
+                                        Percent = _lastPercent,
+                                        CurrentPath = status
+                                    });
+                                }
+                            }
+                        }
+
+                        return WimgapiConstants.WimMsgSuccess;
+                    }
+
+                    case WimgapiConstants.WimMsgScanning:
+                    {
+                        if (_progress is not null)
+                        {
+                            long now = Environment.TickCount64;
+                            if (now - _lastProgressReportTick >= 250)
+                            {
+                                _lastProgressReportTick = now;
+                                long count = Math.Max(_processedEntryCount, lParam.ToInt64());
+                                _progress.Report(new WimProgress
+                                {
+                                    Operation = _operation,
+                                    Percent = _lastPercent,
+                                    CurrentPath = count > 0
+                                        ? $"正在建立全盘文件与去重索引（已扫描 {count:N0} 个文件）"
+                                        : "正在扫描系统目录索引…"
+                                });
                             }
                         }
 
@@ -703,11 +754,16 @@ public sealed class WimgapiEngine : IWimEngine
                         if (_progress is not null)
                         {
                             int pct = (int)Math.Clamp(wParam.ToInt64(), 0, 100);
+                            _lastPercent = pct;
+                            _lastProgressReportTick = Environment.TickCount64;
+                            string? summary = _processedEntryCount > 0
+                                ? $"正在高压缩打包（已处理 {_processedEntryCount:N0} 个文件）"
+                                : _currentRelativePath;
                             _progress.Report(new WimProgress
                             {
                                 Operation = _operation,
                                 Percent = pct,
-                                CurrentPath = _currentRelativePath
+                                CurrentPath = summary
                             });
                         }
 
@@ -741,6 +797,26 @@ public sealed class WimgapiEngine : IWimEngine
                 CallbackManagedException = ex;
                 return WimgapiConstants.WimMsgAbortImage;
             }
+        }
+
+        private ReadOnlySpan<char> ReadUtf16Span(IntPtr ptr, out string? fallbackAllocated)
+        {
+            int len = 0;
+            int max = _pathScratch.Length;
+            while (len < max)
+            {
+                short ch = Marshal.ReadInt16(ptr, len * 2);
+                if (ch == 0)
+                {
+                    fallbackAllocated = null;
+                    return _pathScratch.AsSpan(0, len);
+                }
+
+                _pathScratch[len++] = (char)ch;
+            }
+
+            fallbackAllocated = Marshal.PtrToStringUni(ptr) ?? string.Empty;
+            return fallbackAllocated.AsSpan();
         }
 
         private void RecordUnreadableFileError(IntPtr wParamPath, IntPtr lParamWin32Err)

@@ -23,7 +23,7 @@ public sealed class BackupSharedPipeline
     public static readonly Guid WinRePartitionTypeGuid = Guid.Parse("de94bba4-06d1-4d40-a16a-bfd50179d6ac");
 
     private const long MinimumReserveBytes = 512L * 1024 * 1024;
-    private const int HashBufferBytes = 1024 * 1024;
+    private const int HashBufferBytes = 4 * 1024 * 1024;
 
     private readonly WindowsFileIdentityResolver _fileIdentityResolver;
     private readonly BackupRepository _backupRepository;
@@ -235,7 +235,7 @@ public sealed class BackupSharedPipeline
     {
         return await Task.Run(() =>
         {
-            using var fs = new FileStream(wimPath, FileMode.Open, FileAccess.Read, FileShare.Read, HashBufferBytes);
+            using var fs = new FileStream(wimPath, FileMode.Open, FileAccess.Read, FileShare.Read, HashBufferBytes, FileOptions.SequentialScan);
             long total = fs.Length;
             if (total <= 0)
             {

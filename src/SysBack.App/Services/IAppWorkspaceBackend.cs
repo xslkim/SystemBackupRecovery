@@ -62,4 +62,8 @@ public interface IAppWorkspaceBackend
     IReadOnlyList<BrowserVolumeItem> GetBrowsableVolumes(bool forBackupTarget);
 
     IReadOnlyList<string> ListSubdirectoriesSafe(string parentPath);
+
+    void RestartToAdvancedBootMenu()
+    {
+    }
 }
