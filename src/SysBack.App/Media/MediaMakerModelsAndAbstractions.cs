@@ -21,7 +21,9 @@ public sealed record AdkDetectionResult(
     string? WinPeRootPath,
     string? AdkVersion,
     string? WinPeVersion,
-    string SummaryText);
+    string SummaryText,
+    bool IsDeploymentToolsInstalled = false,
+    bool IsWinPeAddonInstalled = false);
 
 public sealed record AuthenticodeVerificationResult(
     bool IsTrustedMicrosoftSignature,

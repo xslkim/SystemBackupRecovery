@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using SysBack.Core.Devices;
 using SysBack.Core.Diagnostics;
 using SysBack.Core.Planning;
@@ -60,13 +62,49 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         string rePublishDir = LocateRePublishDirectory();
         string? postRestoreDir = TryLocatePostRestorePublishDirectory();
 
-        string outputRoot = Path.Combine(
-            Path.GetTempPath(),
-            "SysBackLocalMedia_" + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N")[..6]);
+        string mediaCacheBase = Path.Combine(AdkProvisioningService.GetUnifiedTempCacheRoot(), "MediaBuild");
+        string cacheKey = ComputeLocalMediaBuildCacheKey(adk, rePublishDir, postRestoreDir, optionalDriversDirectory, use2023BootSignature);
+        string outputRoot = Path.Combine(mediaCacheBase, cacheKey);
         string payloadDir = Path.Combine(outputRoot, "payload");
         string isoPath = Path.Combine(outputRoot, "SysBack-Rescue.iso");
         string digestPath = Path.Combine(outputRoot, "payload.sha256");
 
+        // Reuse already-built and verified payload from unified temp cache if unchanged!
+        if (Directory.Exists(payloadDir) && File.Exists(digestPath))
+        {
+            try
+            {
+                progress?.Report(new MediaPreparationProgress(
+                    "正在核对本机临时缓存中的救援启动文件（50%）…",
+                    50,
+                    TransferMetricsText: "检测到本机缓存，正在校验文件完整性"));
+                string cachedDigest = (await File.ReadAllTextAsync(digestPath, cancellationToken).ConfigureAwait(false)).Trim();
+                if (cachedDigest.Length > 64)
+                {
+                    cachedDigest = cachedDigest.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0];
+                }
+
+                VerifiedMediaPayload cachedVerified = await Task.Run(
+                    () => _payloadVerifier.VerifyPayloadDirectory(payloadDir, cachedDigest),
+                    cancellationToken).ConfigureAwait(false);
+
+                progress?.Report(new MediaPreparationProgress(
+                    "已直接复用本机临时缓存的救援启动文件（100%）。",
+                    100,
+                    TransferMetricsText: "[✓] 缓存校验通过，无需重复生成"));
+                return cachedVerified;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Stale or incomplete cache entry -> rebuild cleanly below
+            }
+        }
+
+        TryPruneOldMediaBuildCaches(mediaCacheBase, keepCacheKey: cacheKey);
         Directory.CreateDirectory(outputRoot);
         DateTimeOffset buildStartUtc = DateTimeOffset.UtcNow;
         progress?.Report(new MediaPreparationProgress(
@@ -590,6 +628,96 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         return bytes >= 1024L * 1024L * 1024L
             ? $"{bytes / gib:F1} GB"
             : $"{Math.Max(1.0, bytes / mib):F0} MB";
+    }
+
+    private static string ComputeLocalMediaBuildCacheKey(
+        AdkDetectionResult adk,
+        string rePublishDir,
+        string? postRestoreDir,
+        string? optionalDriversDirectory,
+        bool use2023BootSignature)
+    {
+        var sb = new StringBuilder();
+        sb.Append("adk=").Append(adk.AdkVersion).Append('|');
+        sb.Append("pe=").Append(adk.WinPeVersion).Append('|');
+        sb.Append("boot2023=").Append(use2023BootSignature).Append('|');
+        sb.Append("re=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.RE.dll"))).Append('|');
+        sb.Append("reCore=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.Core.dll"))).Append('|');
+        sb.Append("reWin=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.Windows.dll"))).Append('|');
+        if (!string.IsNullOrWhiteSpace(postRestoreDir))
+        {
+            sb.Append("post=").Append(HashFileOrZero(Path.Combine(postRestoreDir, "SysBack.App.dll"))).Append('|');
+        }
+
+        if (!string.IsNullOrWhiteSpace(optionalDriversDirectory) && Directory.Exists(optionalDriversDirectory))
+        {
+            foreach (string inf in Directory.EnumerateFiles(optionalDriversDirectory, "*.inf", SearchOption.AllDirectories)
+                         .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                sb.Append("drv=").Append(Path.GetFileName(inf)).Append(':').Append(HashFileOrZero(inf)).Append('|');
+            }
+        }
+
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(digest).ToLowerInvariant()[..16];
+    }
+
+    private static string HashFileOrZero(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return "missing";
+            }
+
+            using FileStream fs = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+        }
+        catch
+        {
+            return "unreadable";
+        }
+    }
+
+    private static void TryPruneOldMediaBuildCaches(string mediaCacheBase, string keepCacheKey)
+    {
+        try
+        {
+            if (Directory.Exists(mediaCacheBase))
+            {
+                foreach (string dir in Directory.EnumerateDirectories(mediaCacheBase))
+                {
+                    if (!string.Equals(Path.GetFileName(dir), keepCacheKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            Directory.Delete(dir, recursive: true);
+                        }
+                        catch
+                        {
+                            // ignore locked cache dir
+                        }
+                    }
+                }
+            }
+
+            foreach (string legacyDir in Directory.EnumerateDirectories(Path.GetTempPath(), "SysBackLocalMedia_*"))
+            {
+                try
+                {
+                    Directory.Delete(legacyDir, recursive: true);
+                }
+                catch
+                {
+                    // ignore locked legacy dir
+                }
+            }
+        }
+        catch
+        {
+            // ignore cleanup errors
+        }
     }
 
     private sealed class FixedConfirmationContextProvider(

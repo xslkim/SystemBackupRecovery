@@ -46,7 +46,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc2", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc3", MainForm.GetDisplayVersionTag());
     }
 
     [Fact]
@@ -222,6 +222,97 @@ public sealed class MediaMakerWizardTests
             if (Directory.Exists(tempDir))
             {
                 Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AdkProvisioning_PersistsVerifiedDownloadsInUnifiedTempCache_AndReusesAcrossVersionsWithoutRedownloading()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string sharedMachineCacheRoot = Path.Combine(Path.GetTempPath(), "SysBackT33UnifiedCache_" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(sharedMachineCacheRoot);
+
+        try
+        {
+            // Version N downloads adksetup.exe & adkwinpesetup.exe into the unified cache directory and does NOT delete them afterwards
+            var downloaderV1 = new FakeMediaDownloader(simulateInterrupt: false);
+            var serviceV1 = new AdkProvisioningService(
+                downloaderV1,
+                new FakeSignatureVerifier(alwaysValidMicrosoft: true),
+                (_, _) => Task.FromResult(0),
+                () => new AdkDetectionResult(true, @"C:\FakeAdk", @"C:\FakePe", "10.1.26100.9457", "10.1.26100.9457", "已就绪"),
+                workingRootDirectory: sharedMachineCacheRoot);
+
+            await serviceV1.DownloadVerifyAndInstallAdkAsync(userAcceptedLicenseTerms: true, cancellationToken: ct);
+            Assert.Equal(2, downloaderV1.DownloadCallCount);
+
+            string expectedDownloadsDir = Path.Combine(sharedMachineCacheRoot, "Downloads");
+            Assert.True(File.Exists(Path.Combine(expectedDownloadsDir, "adksetup.exe")));
+            Assert.True(File.Exists(Path.Combine(expectedDownloadsDir, "adkwinpesetup.exe")));
+
+            // Version N+1 (new app version unzipped elsewhere, sharing the machine's unified cache directory):
+            // Cached installers pass Microsoft Authenticode verification -> ZERO network re-downloads!
+            var downloaderV2 = new FakeMediaDownloader(simulateInterrupt: false);
+            var serviceV2 = new AdkProvisioningService(
+                downloaderV2,
+                new FakeSignatureVerifier(alwaysValidMicrosoft: true),
+                (_, _) => Task.FromResult(0),
+                () => new AdkDetectionResult(true, @"C:\FakeAdk", @"C:\FakePe", "10.1.26100.9457", "10.1.26100.9457", "已就绪"),
+                workingRootDirectory: sharedMachineCacheRoot);
+
+            await serviceV2.DownloadVerifyAndInstallAdkAsync(userAcceptedLicenseTerms: true, cancellationToken: ct);
+            Assert.Equal(0, downloaderV2.DownloadCallCount);
+
+            // Verify unified default cache root points deterministically to %TEMP%\SysBackCache
+            Assert.Equal(Path.Combine(Path.GetTempPath(), "SysBackCache"), AdkProvisioningService.GetUnifiedTempCacheRoot());
+
+            // Verify granular skip: if DeploymentTools is already installed on the machine, only WinPE Add-on installer runs!
+            var partialInstallArgs = new List<IReadOnlyList<string>>();
+            int detectCalls = 0;
+            var servicePartial = new AdkProvisioningService(
+                downloaderV2,
+                new FakeSignatureVerifier(alwaysValidMicrosoft: true),
+                (_, args) =>
+                {
+                    partialInstallArgs.Add(args);
+                    return Task.FromResult(0);
+                },
+                () =>
+                {
+                    detectCalls++;
+                    return detectCalls == 1
+                        ? new AdkDetectionResult(
+                            IsReady: false,
+                            AdkRootPath: @"C:\FakeAdk",
+                            WinPeRootPath: null,
+                            AdkVersion: "10.1.26100.9457",
+                            WinPeVersion: null,
+                            SummaryText: "缺启动环境组件",
+                            IsDeploymentToolsInstalled: true,
+                            IsWinPeAddonInstalled: false)
+                        : new AdkDetectionResult(
+                            IsReady: true,
+                            AdkRootPath: @"C:\FakeAdk",
+                            WinPeRootPath: @"C:\FakePe",
+                            AdkVersion: "10.1.26100.9457",
+                            WinPeVersion: "10.1.26100.9457",
+                            SummaryText: "已就绪",
+                            IsDeploymentToolsInstalled: true,
+                            IsWinPeAddonInstalled: true);
+                },
+                workingRootDirectory: sharedMachineCacheRoot);
+
+            await servicePartial.DownloadVerifyAndInstallAdkAsync(userAcceptedLicenseTerms: true, cancellationToken: ct);
+            Assert.Equal(0, downloaderV2.DownloadCallCount);
+            Assert.Single(partialInstallArgs);
+            Assert.Contains("OptionId.WindowsPreinstallationEnvironment", partialInstallArgs[0]);
+        }
+        finally
+        {
+            if (Directory.Exists(sharedMachineCacheRoot))
+            {
+                Directory.Delete(sharedMachineCacheRoot, recursive: true);
             }
         }
     }

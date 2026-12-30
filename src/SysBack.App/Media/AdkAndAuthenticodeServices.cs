@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -349,73 +351,108 @@ public sealed class HttpsMediaFileDownloader : IMediaFileDownloader
         Directory.CreateDirectory(Path.GetDirectoryName(fullDest)!);
         string partPath = fullDest + ".part";
 
-        if (File.Exists(partPath))
+        long existingBytes = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, httpsUri);
+        if (existingBytes > 0)
         {
-            File.Delete(partPath);
+            request.Headers.Range = new RangeHeaderValue(existingBytes, null);
         }
 
-        try
+        using HttpResponseMessage response = await SharedHttpClient
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
         {
-            using HttpResponseMessage response = await SharedHttpClient
-                .GetAsync(httpsUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            SafeDeletePartFile(partPath);
+            existingBytes = 0;
+            using var retryReq = new HttpRequestMessage(HttpMethod.Get, httpsUri);
+            using HttpResponseMessage retryResp = await SharedHttpClient
+                .SendAsync(retryReq, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
+            await WriteResponseStreamToPartAndCommitAsync(retryResp, partPath, fullDest, existingBytes: 0, progress, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
 
-            response.EnsureSuccessStatusCode();
-            long? expectedLen = response.Content.Headers.ContentLength;
+        await WriteResponseStreamToPartAndCommitAsync(response, partPath, fullDest, existingBytes, progress, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-            long totalRead = 0;
-            byte[] buffer = new byte[131072];
+    private static async Task WriteResponseStreamToPartAndCommitAsync(
+        HttpResponseMessage response,
+        string partPath,
+        string fullDest,
+        long existingBytes,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        response.EnsureSuccessStatusCode();
 
-            await using (Stream netStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-            await using (var fs = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, FileOptions.Asynchronous | FileOptions.WriteThrough))
+        bool isPartialResume = response.StatusCode == HttpStatusCode.PartialContent && existingBytes > 0;
+        long? contentLen = response.Content.Headers.ContentLength;
+        long? totalExpectedBytes = isPartialResume
+            ? (contentLen is long cl ? existingBytes + cl : null)
+            : contentLen;
+
+        long totalRead = isPartialResume ? existingBytes : 0;
+        FileMode fileMode = isPartialResume ? FileMode.Append : FileMode.Create;
+        byte[] buffer = new byte[131072];
+
+        await using (Stream netStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+        await using (var fs = new FileStream(partPath, fileMode, FileAccess.Write, FileShare.None, 131072, FileOptions.Asynchronous | FileOptions.WriteThrough))
+        {
+            while (true)
             {
-                while (true)
+                int read = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (read <= 0)
                 {
-                    int read = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-                    if (read <= 0)
-                    {
-                        break;
-                    }
-
-                    await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    totalRead += read;
-
-                    if (expectedLen is long len && len > 0)
-                    {
-                        progress?.Report(Math.Clamp((double)totalRead / len, 0.0, 1.0));
-                    }
+                    break;
                 }
 
-                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+                await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                totalRead += read;
+
+                if (totalExpectedBytes is long len && len > 0)
+                {
+                    progress?.Report(Math.Clamp((double)totalRead / len, 0.0, 1.0));
+                }
             }
 
-            if (totalRead <= 0 || (expectedLen is long exp && totalRead != exp))
+            await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (totalRead <= 0 || (totalExpectedBytes is long exp && totalRead != exp))
+        {
+            if (totalExpectedBytes is long expected && totalRead > expected)
             {
-                throw new IOException($"下载文件长度不完整（已接收 {totalRead} 字节，预期 {expectedLen?.ToString() ?? "未知"} 字节）。");
+                SafeDeletePartFile(partPath);
             }
 
-            if (File.Exists(fullDest))
+            throw new IOException($"下载文件长度不完整（已接收 {totalRead} 字节，预期 {totalExpectedBytes?.ToString() ?? "未知"} 字节）。");
+        }
+
+        if (File.Exists(fullDest))
+        {
+            File.Delete(fullDest);
+        }
+
+        File.Move(partPath, fullDest);
+    }
+
+    private static void SafeDeletePartFile(string partPath)
+    {
+        try
+        {
+            if (File.Exists(partPath))
             {
-                File.Delete(fullDest);
+                File.Delete(partPath);
             }
-
-            File.Move(partPath, fullDest);
         }
         catch
         {
-            try
-            {
-                if (File.Exists(partPath))
-                {
-                    File.Delete(partPath);
-                }
-            }
-            catch
-            {
-                // ignore temp cleanup failure
-            }
-
-            throw;
+            // ignore cleanup failure
         }
     }
 }
@@ -465,6 +502,14 @@ public sealed class AdkProvisioningService
         _workingRootDirectory = workingRootDirectory;
     }
 
+    public static string GetUnifiedTempCacheRoot() =>
+        Path.Combine(Path.GetTempPath(), "SysBackCache");
+
+    public string ResolveDownloadsCacheDirectory() =>
+        !string.IsNullOrWhiteSpace(_workingRootDirectory)
+            ? Path.Combine(Path.GetFullPath(_workingRootDirectory), "Downloads")
+            : Path.Combine(GetUnifiedTempCacheRoot(), "Downloads");
+
     public AdkDetectionResult DetectInstalledAdk() => _adkDetector();
 
     public async Task<AdkDetectionResult> DownloadVerifyAndInstallAdkAsync(
@@ -483,13 +528,15 @@ public sealed class AdkProvisioningService
             });
         }
 
-        string tempWorkDir = !string.IsNullOrWhiteSpace(_workingRootDirectory)
-            ? Path.Combine(Path.GetFullPath(_workingRootDirectory), "AdkSetup_" + Guid.NewGuid().ToString("N")[..8])
-            : Path.Combine(Path.GetTempPath(), "SysBackAdkSetup_" + Guid.NewGuid().ToString("N")[..10]);
+        string downloadsCacheDir = ResolveDownloadsCacheDirectory();
+        Directory.CreateDirectory(downloadsCacheDir);
+        if (string.IsNullOrWhiteSpace(_workingRootDirectory))
+        {
+            TryCleanupLegacyRandomAdkTempFolders();
+        }
 
-        Directory.CreateDirectory(tempWorkDir);
-        string adkExePath = Path.Combine(tempWorkDir, "adksetup.exe");
-        string winPeExePath = Path.Combine(tempWorkDir, "adkwinpesetup.exe");
+        string adkExePath = Path.Combine(downloadsCacheDir, "adksetup.exe");
+        string winPeExePath = Path.Combine(downloadsCacheDir, "adkwinpesetup.exe");
         DateTimeOffset overallStartUtc = DateTimeOffset.UtcNow;
 
         static IReadOnlyList<ProgressStageBadge> BuildStages(int activeStep) =>
@@ -499,9 +546,22 @@ public sealed class AdkProvisioningService
             new("3. 核对工具完整性", activeStep > 3, activeStep == 3),
         ];
 
-        try
+        // 1 & 2. Reuse cached adksetup.exe if already present and passes Microsoft Authenticode verification; otherwise download & verify
+        bool reusedCachedAdkExe = File.Exists(adkExePath) &&
+                                  _signatureVerifier.VerifyMicrosoftInstallerSignature(adkExePath).IsTrustedMicrosoftSignature;
+        if (reusedCachedAdkExe)
         {
-            // 1. Download adksetup.exe (0% -> 8%)
+            progress?.Report(new MediaPreparationProgress(
+                "已复用本机临时缓存的部署工具引导程序（10%）…",
+                10,
+                TransferMetricsText: "[✓] 已命中本机临时缓存并通过微软官方数字签名核对",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(1),
+                IsNetworkDownload: false));
+        }
+        else
+        {
+            SafeDeleteFile(adkExePath);
             progress?.Report(new MediaPreparationProgress(
                 "正在连接微软官方地址下载启动工具引导程序（2%）…",
                 2,
@@ -518,7 +578,7 @@ public sealed class AdkProvisioningService
                     progress?.Report(new MediaPreparationProgress(
                         $"正在下载部署工具引导程序（{subPct}%）…",
                         totalPct,
-                        TransferMetricsText: $"引导程序下载进度 {subPct}%",
+                        TransferMetricsText: $"引导程序下载进度 {subPct}%（缓存在本机临时目录）",
                         ElapsedOrEtaText: FormatElapsed(overallStartUtc),
                         Stages: BuildStages(1),
                         IsNetworkDownload: true));
@@ -527,20 +587,21 @@ public sealed class AdkProvisioningService
             }
             catch (OperationCanceledException)
             {
+                SafeDeleteFile(adkExePath);
                 throw;
             }
             catch (Exception ex)
             {
+                SafeDeleteFile(adkExePath);
                 throw new SysBackException(new SysBackError
                 {
                     Id = SysBackErrorId.BackupInvalid,
                     Phase = OperationPhase.Verified,
-                    Advice = "网络下载未完成，未运行任何安装程序。请检查网络连接后重试。",
+                    Advice = "网络下载未完成，未运行任何安装程序（已下载片段保留在本机临时缓存中，重试时可续传）。",
                     Detail = $"Failed to download adksetup.exe: {ex.Message}"
                 }, ex);
             }
 
-            // 2. Verify Microsoft Authenticode signature on adksetup.exe BEFORE running it!
             progress?.Report(new MediaPreparationProgress(
                 "正在核对部署工具引导程序的微软官方数字签名（10%）…",
                 10,
@@ -557,12 +618,28 @@ public sealed class AdkProvisioningService
                     Id = SysBackErrorId.BackupInvalid,
                     NativeErrorCode = adkSig.WinVerifyTrustHr,
                     Phase = OperationPhase.Verified,
-                    Advice = "下载的安装程序未能通过微软官方数字签名核对，程序已拒绝执行安装。请检查网络环境后重试。",
+                    Advice = "下载的安装程序未能通过微软官方数字签名核对，程序已清理异常文件并拒绝安装。",
                     Detail = adkSig.FailureReason
                 });
             }
+        }
 
-            // 3. Download adkwinpesetup.exe (11% -> 18%)
+        // 3 & 4. Reuse cached adkwinpesetup.exe if already present and passes Microsoft Authenticode verification; otherwise download & verify
+        bool reusedCachedPeExe = File.Exists(winPeExePath) &&
+                                 _signatureVerifier.VerifyMicrosoftInstallerSignature(winPeExePath).IsTrustedMicrosoftSignature;
+        if (reusedCachedPeExe)
+        {
+            progress?.Report(new MediaPreparationProgress(
+                "已复用本机临时缓存的救援环境引导程序（19%）…",
+                19,
+                TransferMetricsText: "[✓] 已命中本机临时缓存并通过微软官方数字签名核对",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(1),
+                IsNetworkDownload: false));
+        }
+        else
+        {
+            SafeDeleteFile(winPeExePath);
             progress?.Report(new MediaPreparationProgress(
                 "正在下载救援环境附加组件引导程序（11%）…",
                 11,
@@ -579,7 +656,7 @@ public sealed class AdkProvisioningService
                     progress?.Report(new MediaPreparationProgress(
                         $"正在下载救援环境引导程序（{subPct}%）…",
                         totalPct,
-                        TransferMetricsText: $"附加引导程序下载进度 {subPct}%",
+                        TransferMetricsText: $"附加引导程序下载进度 {subPct}%（缓存在本机临时目录）",
                         ElapsedOrEtaText: FormatElapsed(overallStartUtc),
                         Stages: BuildStages(1),
                         IsNetworkDownload: true));
@@ -588,20 +665,21 @@ public sealed class AdkProvisioningService
             }
             catch (OperationCanceledException)
             {
+                SafeDeleteFile(winPeExePath);
                 throw;
             }
             catch (Exception ex)
             {
+                SafeDeleteFile(winPeExePath);
                 throw new SysBackException(new SysBackError
                 {
                     Id = SysBackErrorId.BackupInvalid,
                     Phase = OperationPhase.Verified,
-                    Advice = "附加组件引导程序下载中断，未运行任何安装程序。请检查网络连接后重试。",
+                    Advice = "附加组件引导程序下载中断，未运行任何安装程序（已下载片段保留在本机临时缓存中，重试时可续传）。",
                     Detail = $"Failed to download adkwinpesetup.exe: {ex.Message}"
                 }, ex);
             }
 
-            // 4. Verify Microsoft Authenticode signature on adkwinpesetup.exe BEFORE running it!
             progress?.Report(new MediaPreparationProgress(
                 "正在核对救援环境引导程序的微软官方数字签名（19%）…",
                 19,
@@ -612,19 +690,23 @@ public sealed class AdkProvisioningService
             AuthenticodeVerificationResult peSig = _signatureVerifier.VerifyMicrosoftInstallerSignature(winPeExePath);
             if (!peSig.IsTrustedMicrosoftSignature)
             {
-                SafeDeleteFile(adkExePath);
                 SafeDeleteFile(winPeExePath);
                 throw new SysBackException(new SysBackError
                 {
                     Id = SysBackErrorId.BackupInvalid,
                     NativeErrorCode = peSig.WinVerifyTrustHr,
                     Phase = OperationPhase.Verified,
-                    Advice = "下载的附加组件安装程序未能通过微软官方数字签名核对，程序已拒绝执行安装。",
+                    Advice = "下载的附加组件安装程序未能通过微软官方数字签名核对，程序已清理异常文件并拒绝安装。",
                     Detail = peSig.FailureReason
                 });
             }
+        }
 
-            // 5. Download & install ONLY OptionId.DeploymentTools (~260 MB download + expanded files, mapped to 20% -> 35%)
+        AdkDetectionResult preInstallCheck = _adkDetector();
+
+        // 5. Download & install ONLY OptionId.DeploymentTools (~260 MB, mapped to 20% -> 35%), skipping if already installed on this PC
+        if (!preInstallCheck.IsDeploymentToolsInstalled)
+        {
             int adkExit = await RunInstallerWithLiveByteProgressAsync(
                 installerTaskFactory: () => _installerRunner(
                     adkExePath,
@@ -649,8 +731,21 @@ public sealed class AdkProvisioningService
                     Detail = $"adksetup.exe exited with code {adkExit}."
                 });
             }
+        }
+        else
+        {
+            progress?.Report(new MediaPreparationProgress(
+                "本机部署工具组件已安装，跳过重复下载（35%）…",
+                35,
+                TransferMetricsText: "[✓] 已直接复用本机已安装的部署工具组件",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(2),
+                IsNetworkDownload: false));
+        }
 
-            // 6. Download & install ONLY OptionId.WindowsPreinstallationEnvironment (~3,100 MB download + expanded files, mapped to 36% -> 95%)
+        // 6. Download & install ONLY OptionId.WindowsPreinstallationEnvironment (~3,100 MB, mapped to 36% -> 95%), skipping if already installed
+        if (!preInstallCheck.IsWinPeAddonInstalled)
+        {
             int peExit = await RunInstallerWithLiveByteProgressAsync(
                 installerTaskFactory: () => _installerRunner(
                     winPeExePath,
@@ -675,48 +770,56 @@ public sealed class AdkProvisioningService
                     Detail = $"adkwinpesetup.exe exited with code {peExit}."
                 });
             }
-
-            progress?.Report(new MediaPreparationProgress(
-                "正在核对已安装的微软启动工具完整性（97%）…",
-                97,
-                TransferMetricsText: "[✓] 组件安装完成，正在核对文件",
-                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
-                Stages: BuildStages(3),
-                IsNetworkDownload: false));
-            AdkDetectionResult postCheck = _adkDetector();
-            if (!postCheck.IsReady)
-            {
-                throw new SysBackException(new SysBackError
-                {
-                    Id = SysBackErrorId.VersionUnsupported,
-                    Phase = OperationPhase.Verified,
-                    Advice = "启动工具安装已完成，但未检测到完整配套的组件文件，请检查系统盘空间后重新准备。",
-                    Detail = postCheck.SummaryText
-                });
-            }
-
-            progress?.Report(new MediaPreparationProgress(
-                "微软启动工具准备完成（100%）。",
-                100,
-                TransferMetricsText: "[✓] 全部启动组件已就绪",
-                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
-                Stages: BuildStages(4),
-                IsNetworkDownload: false));
-            return postCheck;
         }
-        finally
+
+        progress?.Report(new MediaPreparationProgress(
+            "正在核对已安装的微软启动工具完整性（97%）…",
+            97,
+            TransferMetricsText: "[✓] 组件准备完成，正在核对文件",
+            ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+            Stages: BuildStages(3),
+            IsNetworkDownload: false));
+        AdkDetectionResult postCheck = _adkDetector();
+        if (!postCheck.IsReady)
         {
-            try
+            throw new SysBackException(new SysBackError
             {
-                if (Directory.Exists(tempWorkDir))
+                Id = SysBackErrorId.VersionUnsupported,
+                Phase = OperationPhase.Verified,
+                Advice = "启动工具安装已完成，但未检测到完整配套的组件文件，请检查系统盘空间后重新准备。",
+                Detail = postCheck.SummaryText
+            });
+        }
+
+        progress?.Report(new MediaPreparationProgress(
+            "微软启动工具准备完成（100%）。",
+            100,
+            TransferMetricsText: "[✓] 全部启动组件已就绪（安装包已保留在本机临时缓存目录）",
+            ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+            Stages: BuildStages(4),
+            IsNetworkDownload: false));
+        return postCheck;
+    }
+
+    private static void TryCleanupLegacyRandomAdkTempFolders()
+    {
+        try
+        {
+            foreach (string legacyDir in Directory.EnumerateDirectories(Path.GetTempPath(), "SysBackAdkSetup_*"))
+            {
+                try
                 {
-                    Directory.Delete(tempWorkDir, recursive: true);
+                    Directory.Delete(legacyDir, recursive: true);
+                }
+                catch
+                {
+                    // ignore locked legacy temp dir
                 }
             }
-            catch
-            {
-                // ignore temp dir cleanup failure
-            }
+        }
+        catch
+        {
+            // ignore
         }
     }
 
@@ -758,7 +861,9 @@ public sealed class AdkProvisioningService
                 null,
                 TryGetProductBuildVersion(dismExe),
                 null,
-                "已找到部署组件，但尚未安装配套的救援启动环境组件。");
+                "已找到部署组件，但尚未安装配套的救援启动环境组件。",
+                IsDeploymentToolsInstalled: true,
+                IsWinPeAddonInstalled: false);
         }
 
         foreach (string cab in RequiredOcCabs)
@@ -771,7 +876,9 @@ public sealed class AdkProvisioningService
                     winPeRoot,
                     null,
                     null,
-                    "本机微软启动工具缺少必需的存储或加密组件包。");
+                    "本机微软启动工具缺少必需的存储或加密组件包。",
+                    IsDeploymentToolsInstalled: true,
+                    IsWinPeAddonInstalled: false);
             }
         }
 
@@ -783,7 +890,9 @@ public sealed class AdkProvisioningService
                 winPeRoot,
                 null,
                 null,
-                "本机微软启动工具缺少简体中文语言包。");
+                "本机微软启动工具缺少简体中文语言包。",
+                IsDeploymentToolsInstalled: true,
+                IsWinPeAddonInstalled: false);
         }
 
         string? dismVer = TryGetFileBuildNumber(dismExe, out int dismBuild);
@@ -807,7 +916,9 @@ public sealed class AdkProvisioningService
                 winPeRoot,
                 dismVer,
                 peVerText,
-                $"本机部署工具（版本 {dismBuild}）与启动环境附加组件（版本 {peBuild}）版本不一致，请安装配套版本。");
+                $"本机部署工具（版本 {dismBuild}）与启动环境附加组件（版本 {peBuild}）版本不一致，请安装配套版本。",
+                IsDeploymentToolsInstalled: false,
+                IsWinPeAddonInstalled: false);
         }
 
         return new AdkDetectionResult(
@@ -816,7 +927,9 @@ public sealed class AdkProvisioningService
             winPeRoot,
             dismVer ?? "10.1.26100",
             peVerText,
-            "本机微软启动工具已就绪，可直接生成救援启动文件。");
+            "本机微软启动工具已就绪，可直接生成救援启动文件。",
+            IsDeploymentToolsInstalled: true,
+            IsWinPeAddonInstalled: true);
     }
 
     private static int? TryDetectWinPeWimBuildNumber(string winPeWimPath)

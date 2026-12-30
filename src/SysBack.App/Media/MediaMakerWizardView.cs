@@ -430,7 +430,7 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 ForeColor = UiTheme.SafeBannerFore,
-                Text = "[✓] 启动工具已就绪，无需联网下载，点“下一步”选 U 盘即可。",
+                Text = "[✓] 本机启动工具已就绪（升级软件新版本也无需重新下载），点“下一步”选 U 盘即可。",
                 Margin = new Padding(22, 0, 0, 2)
             });
         }
@@ -440,7 +440,7 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 ForeColor = UiTheme.TextSecondary,
-                Text = "• 约需下载 1.8 GB（占用系统盘约 4.5 GB），自动核对微软官方签名，不会重启电脑。",
+                Text = "• 约需下载 1.8 GB，统一保存在本机临时缓存目录（升级软件版本无需重复下载，不会重启电脑）。",
                 Margin = new Padding(22, 0, 0, 8)
             });
 
