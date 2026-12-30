@@ -185,6 +185,37 @@ public sealed class OperationProgressControl : UserControl
         ProgressBannerMode bannerMode = ProgressBannerMode.DiskWriteDoNotPowerOff,
         bool isDegradedJournal = false)
     {
+        if (IsDisposed || Disposing || _progressBar.IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            if (IsHandleCreated && !IsDisposed && !Disposing)
+            {
+                try
+                {
+                    BeginInvoke(() => UpdateDetailedProgress(
+                        currentStepTitle,
+                        percent,
+                        transferMetricsText,
+                        timeEstimateOrElapsed,
+                        stages,
+                        bannerMode,
+                        isDegradedJournal));
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+
+            return;
+        }
+
         _stepTitleLabel.Text = currentStepTitle ?? string.Empty;
         _degradedJournalBannerLabel.Visible = isDegradedJournal;
         ApplyBannerStyle(bannerMode);

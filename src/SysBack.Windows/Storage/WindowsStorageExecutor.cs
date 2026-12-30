@@ -290,16 +290,19 @@ public sealed class WindowsStorageExecutor : IStorageExecutor
                 EnsureProviderSuccess(res, step.StepKey, SysBackErrorId.VolumeInUse);
 
                 Win32DiskLayoutObservation win32 = _backend.QueryWin32DiskLayout(diskNumber);
-                if (win32.PartitionStyle != PartitionStyle.Unknown || win32.Partitions.Count != 0)
+                bool validClearedStyle = win32.PartitionStyle == PartitionStyle.Unknown
+                    || (step.StepKey == "clear-usb-disk" && win32.PartitionStyle == PartitionStyle.Mbr);
+
+                if (!validClearedStyle || win32.Partitions.Count != 0)
                 {
                     throw CreateStorageException(
                         SysBackErrorId.DeviceIdentityChanged,
                         OperationPhase.WriteStarted,
-                        $"Disk {diskNumber} did not transition to empty RAW state after '{step.StepKey}' (style={win32.PartitionStyle}, partitions={win32.Partitions.Count}).");
+                        $"Disk {diskNumber} did not transition to empty cleared state after '{step.StepKey}' (style={win32.PartitionStyle}, partitions={win32.Partitions.Count}).");
                 }
 
                 boundPartitions.Clear();
-                return (PartitionStyle.Unknown, null, null);
+                return (win32.PartitionStyle, null, win32.MbrSignature);
             }
 
             case "initialize-gpt":
@@ -480,8 +483,24 @@ public sealed class WindowsStorageExecutor : IStorageExecutor
                     label);
                 EnsureProviderSuccess(res, step.StepKey, SysBackErrorId.VolumeInUse);
 
-                DeviceSnapshot afterSnap = await _backend.EnumerateLiveDevicesAsync(cancellationToken).ConfigureAwait(false);
-                VolumeInfo? formattedVol = FindVolumeByDiskExtent(afterSnap, diskNumber, step.WriteRange);
+                // Removable USB controllers may take a few hundred milliseconds after Format returns before
+                // GetVolumeInformationW reports the newly mounted filesystem instead of null/empty.
+                VolumeInfo? formattedVol = null;
+                for (int poll = 0; poll < 16; poll++)
+                {
+                    DeviceSnapshot afterSnap = await _backend.EnumerateLiveDevicesAsync(cancellationToken).ConfigureAwait(false);
+                    formattedVol = FindVolumeByDiskExtent(afterSnap, diskNumber, step.WriteRange);
+                    if (formattedVol is not null && !string.IsNullOrWhiteSpace(formattedVol.FileSystem))
+                    {
+                        break;
+                    }
+
+                    if (poll < 15)
+                    {
+                        await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
                 if (formattedVol is null || !string.Equals(formattedVol.FileSystem, fs, StringComparison.OrdinalIgnoreCase))
                 {
                     throw CreateStorageException(
@@ -548,7 +567,15 @@ public sealed class WindowsStorageExecutor : IStorageExecutor
                 "Target disk hardware identity or capacity changed during execution.");
         }
 
-        if (liveDisk.PartitionStyle != expectedCurrentStyle || win32Before.PartitionStyle != expectedCurrentStyle)
+        bool isEmptyClearedUsbBeforeMbrInit = step.StepKey == "initialize-usb-mbr"
+            && liveDisk.Partitions.Count == 0
+            && win32Before.Partitions.Count == 0
+            && expectedCurrentStyle is PartitionStyle.Unknown or PartitionStyle.Mbr
+            && liveDisk.PartitionStyle is PartitionStyle.Unknown or PartitionStyle.Mbr
+            && win32Before.PartitionStyle is PartitionStyle.Unknown or PartitionStyle.Mbr;
+
+        if (!isEmptyClearedUsbBeforeMbrInit
+            && (liveDisk.PartitionStyle != expectedCurrentStyle || win32Before.PartitionStyle != expectedCurrentStyle))
         {
             throw CreateStorageException(
                 SysBackErrorId.DeviceIdentityChanged,

@@ -412,6 +412,82 @@ public sealed class WindowsStorageExecutorTests
     }
 
     [Fact]
+    public async Task UsbMedia_OnRemovableStickStayingEmptyMbrAfterClear_WithPostFormatMountLatency_Succeeds()
+    {
+        var sim = new SimulatedStorageBackend
+        {
+            RemovableUsbStaysEmptyMbrAfterClear = true,
+            PostFormatPendingEnumerationPolls = 2
+        };
+        sim.SetGptDisk(
+            diskNumber: 0,
+            uniqueId: "eui.SYSDISK",
+            sizeBytes: 128 * GiB,
+            diskGuid: Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            partitions:
+            [
+                new SimPartition(1, 1 * MiB, 100 * GiB, LayoutConstants.GptBasicDataTypeGuid, Guid.Parse("12121212-1212-1212-1212-121212121212"), 0UL, "NTFS", "OS")
+            ],
+            isSystem: true,
+            isBoot: true);
+        sim.SetUsbMbrDisk(
+            diskNumber: 1,
+            uniqueId: "SYNTH_USB_SN_32GB_001",
+            sizeBytes: 31457280000L,
+            mbrSignature: 0x11223344u,
+            partitions:
+            [
+                new SimPartition(1, 1 * MiB, 31456231424L, null, null, 0UL, "FAT32", "SYNTH-USB")
+            ]);
+
+        DeviceSnapshot baseline = await sim.EnumerateLiveDevicesAsync(TestContext.Current.CancellationToken);
+        PlanningEvaluationResult<OperationPlan> planRes = OperationPlanBuilder.BuildUsbMediaPlan(new UsbMediaPlanRequest
+        {
+            Snapshot = baseline,
+            CandidateUsbDiskNumber = 1,
+            RunningProgramDiskNumbers = [0],
+            TemporaryWorkingDiskNumbers = [0],
+            PayloadSourceDiskNumbers = [0],
+            AllDetectedBackups = [],
+            LayoutRequest = new UsbMediaLayoutRequest
+            {
+                DiskSizeBytes = 31457280000L,
+                LogicalSectorSize = 512,
+                PhysicalSectorSize = 512,
+                Fat32ClusterSizeBytes = 4096,
+                PayloadFileSizes = [630 * MiB, 4 * MiB],
+                DataPartitionFileSystem = UsbDataFileSystem.Ntfs
+            }
+        });
+        Assert.True(planRes.IsSuccess);
+
+        var payloadId = new ConfirmedSourceIdentity.MediaPayload(new PayloadIdentity
+        {
+            PayloadManifestSizeBytes = 2048,
+            PayloadManifestSha256 = ValidShaA,
+            FileCount = 2,
+            TotalFileBytes = 634 * MiB,
+            FileTreeDigest = ValidShaB
+        });
+        Confirmation confirmation = ConfirmationManager.CreateConfirmation(planRes.Value!, baseline, payloadId);
+
+        var executor = new WindowsStorageExecutor(
+            sim,
+            new DelegateStorageConfirmationContextProvider(() => (baseline, payloadId)),
+            new RecordingJournal(sim.EventTimeline));
+
+        await executor.ExecuteAsync(planRes.Value!, confirmation, cancellationToken: TestContext.Current.CancellationToken);
+
+        Win32DiskLayoutObservation usbLayout = sim.QueryWin32DiskLayout(1);
+        Assert.Equal(PartitionStyle.Mbr, usbLayout.PartitionStyle);
+        Assert.Equal(2, usbLayout.Partitions.Count);
+        Assert.True(usbLayout.Partitions[0].MbrBootIndicator);
+        Assert.Equal(2, sim.FormattedRanges.Count);
+        Assert.Equal("FAT32", sim.FormattedRanges[0].FileSystem);
+        Assert.Equal("NTFS", sim.FormattedRanges[1].FileSystem);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WhenSingleInstanceMutexUnavailable_ThrowsVolumeInUseWithZeroMutations()
     {
         var sim = new SimulatedStorageBackend();
@@ -649,6 +725,10 @@ public sealed class WindowsStorageExecutorTests
         public bool AutoCreateMsrOnGptInitialize { get; set; }
         public bool InjectUnexpectedDataPartitionOnGptInitialize { get; set; }
         public string? FailFormatOnFileSystem { get; set; }
+        public bool RemovableUsbStaysEmptyMbrAfterClear { get; set; }
+        public int PostFormatPendingEnumerationPolls { get; set; }
+
+        private int _remainingFormatPendingPolls;
 
         public int ClearCallCount { get; private set; }
         public int InitializeCallCount { get; private set; }
@@ -722,9 +802,19 @@ public sealed class WindowsStorageExecutorTests
         {
             var disks = new List<DiskInfo>();
             var volumes = new List<VolumeInfo>();
+            bool maskNewlyFormattedFs = false;
+            if (_remainingFormatPendingPolls > 0)
+            {
+                _remainingFormatPendingPolls--;
+                maskNewlyFormattedFs = true;
+            }
 
             foreach (SimDisk d in _disks.Values.OrderBy(x => x.DiskNumber))
             {
+                // Mimic Win32StorageProbe.QueryDriveLayout: Mbr + 0 partitions + MbrSig==0 reports Unknown
+                PartitionStyle probeStyle = (d.Style == PartitionStyle.Mbr && d.Partitions.Count == 0 && (d.MbrSig ?? 0u) == 0u)
+                    ? PartitionStyle.Unknown
+                    : d.Style;
                 var pList = d.Partitions
                     .OrderBy(p => p.OffsetBytes)
                     .Select(p => new PartitionInfo
@@ -748,7 +838,7 @@ public sealed class WindowsStorageExecutorTests
                     SizeBytes = d.SizeBytes,
                     LogicalSectorSize = 512,
                     PhysicalSectorSize = 4096,
-                    PartitionStyle = d.Style,
+                    PartitionStyle = probeStyle,
                     DiskGuid = d.GptGuid,
                     BusType = d.BusType,
                     IsDynamic = false,
@@ -763,12 +853,17 @@ public sealed class WindowsStorageExecutorTests
 
                 foreach (SimPartition p in d.Partitions.Where(x => x.GptTypeGuid != LayoutConstants.GptMsrTypeGuid))
                 {
+                    bool isLastFormatted = FormattedRanges.Count > 0
+                        && FormattedRanges[^1].DiskNumber == d.DiskNumber
+                        && FormattedRanges[^1].OffsetBytes == p.OffsetBytes;
+                    string? reportedFs = (maskNewlyFormattedFs && isLastFormatted) ? null : p.FileSystem;
+
                     volumes.Add(new VolumeInfo
                     {
                         VolumeGuid = p.ResolvedVolumeGuid,
                         VolumePath = $@"\\?\Volume{{{p.ResolvedVolumeGuid:D}}}\",
                         MountPoints = [],
-                        FileSystem = p.FileSystem,
+                        FileSystem = reportedFs,
                         Label = p.Label,
                         SizeBytes = p.LengthBytes,
                         FreeBytes = p.LengthBytes / 2,
@@ -854,6 +949,15 @@ public sealed class WindowsStorageExecutorTests
             ClearCallCount++;
             EventTimeline.Add($"wmi:clear:{diskNumber}");
             SimDisk d = _disks[diskNumber];
+            if (RemovableUsbStaysEmptyMbrAfterClear && d.BusType == StorageBusType.Usb)
+            {
+                d.Style = PartitionStyle.Mbr;
+                d.GptGuid = null;
+                d.MbrSig = 0u;
+                d.Partitions.Clear();
+                return StorageProviderCallResult.Ok();
+            }
+
             d.Style = PartitionStyle.Unknown;
             d.GptGuid = null;
             d.MbrSig = null;
@@ -951,6 +1055,7 @@ public sealed class WindowsStorageExecutorTests
 
             d.Partitions[idx] = d.Partitions[idx] with { FileSystem = fileSystem, Label = label };
             FormattedRanges.Add((diskNumber, partitionOffsetBytes, fileSystem));
+            _remainingFormatPendingPolls = PostFormatPendingEnumerationPolls;
             return StorageProviderCallResult.Ok();
         }
 

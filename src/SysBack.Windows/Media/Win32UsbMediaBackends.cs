@@ -141,8 +141,7 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
         IProgress<double>? copyProgress = null,
         CancellationToken cancellationToken = default)
     {
-        DeviceSnapshot snap = _deviceEnumerator.Enumerate(cancellationToken);
-        VolumeInfo bootVol = FindVolumeOnDiskRange(snap, usbDiskNumber, bootPartitionRange)
+        VolumeInfo bootVol = await WaitForBootVolumeAsync(usbDiskNumber, bootPartitionRange, cancellationToken).ConfigureAwait(false)
             ?? throw new SysBackException(new SysBackError
             {
                 Id = SysBackErrorId.DeviceIdentityChanged,
@@ -199,8 +198,7 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
         }
 
         Win32DiskLayoutObservation layout = _storageBackend.QueryWin32DiskLayout(usbDiskNumber);
-        DeviceSnapshot refreshedSnap = _deviceEnumerator.Enumerate();
-        VolumeInfo bootVol = FindVolumeOnDiskRange(refreshedSnap, usbDiskNumber, expectedBootRange)
+        VolumeInfo bootVol = WaitForBootVolumeSync(usbDiskNumber, expectedBootRange)
             ?? throw new SysBackException(new SysBackError
             {
                 Id = SysBackErrorId.DeviceIdentityChanged,
@@ -235,6 +233,53 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
 
         dst.Flush(flushToDisk: true);
         return copiedSoFar;
+    }
+
+    private async Task<VolumeInfo?> WaitForBootVolumeAsync(
+        int usbDiskNumber,
+        ByteRange bootRange,
+        CancellationToken cancellationToken)
+    {
+        for (int poll = 0; poll < 16; poll++)
+        {
+            DeviceSnapshot snap = _deviceEnumerator.Enumerate(cancellationToken);
+            VolumeInfo? vol = FindVolumeOnDiskRange(snap, usbDiskNumber, bootRange);
+            if (vol is not null
+                && !string.IsNullOrWhiteSpace(vol.VolumePath)
+                && string.Equals(vol.FileSystem, "FAT32", StringComparison.OrdinalIgnoreCase))
+            {
+                return vol;
+            }
+
+            if (poll < 15)
+            {
+                await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return null;
+    }
+
+    private VolumeInfo? WaitForBootVolumeSync(int usbDiskNumber, ByteRange bootRange)
+    {
+        for (int poll = 0; poll < 16; poll++)
+        {
+            DeviceSnapshot snap = _deviceEnumerator.Enumerate();
+            VolumeInfo? vol = FindVolumeOnDiskRange(snap, usbDiskNumber, bootRange);
+            if (vol is not null
+                && !string.IsNullOrWhiteSpace(vol.VolumePath)
+                && string.Equals(vol.FileSystem, "FAT32", StringComparison.OrdinalIgnoreCase))
+            {
+                return vol;
+            }
+
+            if (poll < 15)
+            {
+                Thread.Sleep(150);
+            }
+        }
+
+        return null;
     }
 
     private static VolumeInfo? FindVolumeOnDiskRange(DeviceSnapshot snap, int diskNumber, ByteRange range) =>

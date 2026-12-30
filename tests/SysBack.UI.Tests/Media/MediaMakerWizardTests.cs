@@ -46,7 +46,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc4", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc5", MainForm.GetDisplayVersionTag());
     }
 
     [Fact]
@@ -370,6 +370,7 @@ public sealed class MediaMakerWizardTests
             psi.ArgumentList.Add("-Command");
             psi.ArgumentList.Add(
                 $"Import-Module '{modulePath.Replace("'", "''")}' -Force; " +
+                $"Assert-SysBackBcdTextPortable -BcdEnumOutput 'device ramdisk=[locate]\\sources\\boot.wim`r`nsdipath \\boot\\boot.sdi' -StoreName 'EFI\\Microsoft\\Boot\\BCD'; " +
                 $"$res = Invoke-SysBackAdkBatchScript -ScriptPath '{fakeCopype.Replace("'", "''")}' -Arguments @('amd64', '{targetArgDir.Replace("'", "''")}') -EnvironmentOverrides @{{ WinPERoot = '{fakeKitDir.Replace("'", "''")}' }}; " +
                 $"if ($res.ExitCode -ne 0) {{ Write-Error $res.StandardError; exit $res.ExitCode }}");
 

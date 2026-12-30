@@ -260,6 +260,12 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
         }
 
+        int wmiStyle = Convert.ToInt32(disk.CimInstanceProperties["PartitionStyle"]?.Value ?? -1, CultureInfo.InvariantCulture);
+        if (wmiStyle == 0 && QueryWin32DiskLayout(diskNumber).Partitions.Count == 0)
+        {
+            return StorageProviderCallResult.Ok();
+        }
+
         // S3 §4.1 Item 1: Exact MOF parameter names RemoveData, RemoveOEM, ZeroOutEntireDisk (NOT ZeroDisk!)
         using var inParams = new CimMethodParametersCollection
         {
@@ -269,7 +275,17 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
         };
         CimMethodResult res = session.InvokeMethod(disk, "Clear", inParams);
         RefreshDiskSafe(session, diskNumber);
-        return ToCallResult(res);
+        StorageProviderCallResult callRes = ToCallResult(res);
+
+        // Storage WMI 41000 = disk is already uninitialized (RAW); accept only when Win32 confirms 0 partitions
+        if (!callRes.IsSuccess
+            && (callRes.ReturnValue == 41000u || callRes.ExtendedErrorCode == 41000)
+            && QueryWin32DiskLayout(diskNumber).Partitions.Count == 0)
+        {
+            return StorageProviderCallResult.Ok();
+        }
+
+        return callRes;
     }
 
     public StorageProviderCallResult InitializeDisk(int diskNumber, string? expectedUniqueId, PartitionStyle targetStyle)
@@ -288,13 +304,42 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
         }
 
+        // Removable USB flash drives (RMB=1) often transition directly to empty MBR (PartitionStyle=1, 0 partitions)
+        // right after MSFT_Disk.Clear, causing MSFT_Disk.Initialize(1) to return 41001 ("already initialized").
+        if (targetStyle == PartitionStyle.Mbr)
+        {
+            int currentWmiStyle = Convert.ToInt32(disk.CimInstanceProperties["PartitionStyle"]?.Value ?? 0, CultureInfo.InvariantCulture);
+            if (currentWmiStyle == 1)
+            {
+                Win32DiskLayoutObservation obs = QueryWin32DiskLayout(diskNumber);
+                if (obs.PartitionStyle == PartitionStyle.Mbr && obs.Partitions.Count == 0)
+                {
+                    RefreshDiskSafe(session, diskNumber);
+                    return StorageProviderCallResult.Ok();
+                }
+            }
+        }
+
         using var inParams = new CimMethodParametersCollection
         {
             CimMethodParameter.Create("PartitionStyle", wmiStyle, CimType.UInt16, CimFlags.In)
         };
         CimMethodResult res = session.InvokeMethod(disk, "Initialize", inParams);
         RefreshDiskSafe(session, diskNumber);
-        return ToCallResult(res);
+        StorageProviderCallResult callRes = ToCallResult(res);
+
+        if (!callRes.IsSuccess
+            && targetStyle == PartitionStyle.Mbr
+            && (callRes.ReturnValue == 41001u || callRes.ExtendedErrorCode == 41001))
+        {
+            Win32DiskLayoutObservation obs = QueryWin32DiskLayout(diskNumber);
+            if (obs.PartitionStyle == PartitionStyle.Mbr && obs.Partitions.Count == 0)
+            {
+                return StorageProviderCallResult.Ok();
+            }
+        }
+
+        return callRes;
     }
 
     public StorageProviderCallResult DeletePartition(int diskNumber, long offsetBytes, long lengthBytes, Guid? expectedPartitionGuid)
@@ -417,8 +462,55 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             fmtVol.Dispose();
         }
 
+        StorageProviderCallResult callRes = ToCallResult(res);
+        if (callRes.IsSuccess && string.Equals(label, "SYSBACK_DATA", StringComparison.OrdinalIgnoreCase))
+        {
+            // Assign a drive letter to the USB daily data partition AFTER formatting completes so it is immediately
+            // visible in File Explorer without triggering an unformatted-volume prompt during CreatePartition.
+            TryAssignDriveLetterAfterFormatSafe(session, diskNumber, partitionOffsetBytes, partitionLengthBytes, expectedPartitionGuid);
+        }
+
         RefreshDiskSafe(session, diskNumber);
-        return ToCallResult(res);
+        return callRes;
+    }
+
+    private static void TryAssignDriveLetterAfterFormatSafe(
+        CimSession session,
+        int diskNumber,
+        long offsetBytes,
+        long lengthBytes,
+        Guid? expectedGuid)
+    {
+        try
+        {
+            using CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedGuid);
+            if (part is null)
+            {
+                return;
+            }
+
+            object? rawDl = part.CimInstanceProperties["DriveLetter"]?.Value;
+            if (rawDl is char c && char.IsAsciiLetter(c))
+            {
+                return;
+            }
+
+            string? dlStr = rawDl?.ToString();
+            if (!string.IsNullOrWhiteSpace(dlStr) && dlStr.Length >= 1 && char.IsAsciiLetter(dlStr[0]))
+            {
+                return;
+            }
+
+            using var inParams = new CimMethodParametersCollection
+            {
+                CimMethodParameter.Create("AssignDriveLetter", true, CimType.Boolean, CimFlags.In)
+            };
+            _ = session.InvokeMethod(part, "AddAccessPath", inParams);
+        }
+        catch
+        {
+            // Non-fatal: formatting already succeeded; keep SYSBACK_DATA usable even if no drive letter is free
+        }
     }
 
     public ulong SetAndVerifyGptPartitionAttributes(int diskNumber, Guid partitionUniqueGuid, ulong gptAttributes)

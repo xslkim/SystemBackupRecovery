@@ -405,9 +405,9 @@ function Assert-SysBackBcdTextPortable {
         throw "BCD store '$StoreName' has a forbidden build-machine drive letter dependency (盘符依赖): '$offending'."
     }
 
-    # Must reference [boot]\sources\boot.wim and \boot\boot.sdi
-    if ($BcdEnumOutput -notmatch '(?i)ramdisk=\[boot\]\\sources\\boot\.wim') {
-        throw "BCD store '$StoreName' does not use portable 'ramdisk=[boot]\sources\boot.wim'."
+    # Must reference [boot]\sources\boot.wim (or ADK template [locate]\sources\boot.wim) and \boot\boot.sdi
+    if ($BcdEnumOutput -notmatch '(?i)ramdisk=\[(?:boot|locate)\]\\sources\\boot\.wim') {
+        throw "BCD store '$StoreName' does not use portable 'ramdisk=[boot]\sources\boot.wim' or 'ramdisk=[locate]\sources\boot.wim'."
     }
 
     if ($BcdEnumOutput -notmatch '(?i)\\boot\\boot\.sdi') {

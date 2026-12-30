@@ -700,6 +700,11 @@ public sealed class ReWizardsAndDryRunTests
             {
                 captured = ex;
             }
+            finally
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
