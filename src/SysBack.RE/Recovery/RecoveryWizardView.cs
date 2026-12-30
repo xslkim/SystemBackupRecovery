@@ -666,8 +666,7 @@ public sealed class RecoveryWizardView : UserControl
         }
 
         _isBusy = true;
-        Shell.NextButton.Enabled = false;
-        Shell.BackButton.Enabled = false;
+        Shell.LockNavigationDuringWrite();
 
         var progressCtrl = new OperationProgressControl { Dock = DockStyle.Top };
         progressCtrl.UpdateProgress(

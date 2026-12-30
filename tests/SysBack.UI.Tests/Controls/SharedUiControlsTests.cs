@@ -138,10 +138,15 @@ public sealed class SharedUiControlsTests
             confirm.EnterDigits("7392");
             Assert.True(confirm.IsCodeMatched);
 
-            // Once disk write begins, Back button disappears immediately
+            // Once execution/disk write begins, both Back and Next buttons disappear and disable immediately
+            wizard.NextButton.Visible = true;
+            wizard.NextButton.Enabled = true;
             Assert.True(wizard.BackButton.Visible);
             wizard.LockNavigationDuringWrite();
             Assert.False(wizard.BackButton.Visible);
+            Assert.False(wizard.BackButton.Enabled);
+            Assert.False(wizard.NextButton.Visible);
+            Assert.False(wizard.NextButton.Enabled);
         });
     }
 

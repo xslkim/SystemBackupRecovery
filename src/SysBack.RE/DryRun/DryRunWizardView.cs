@@ -556,8 +556,7 @@ public sealed class DryRunWizardView : UserControl
         }
 
         _isVerifying = true;
-        Shell.NextButton.Enabled = false;
-        Shell.BackButton.Enabled = false;
+        Shell.LockNavigationDuringWrite();
 
         var progressCtrl = new OperationProgressControl { Dock = DockStyle.Top };
         progressCtrl.UpdateProgress(

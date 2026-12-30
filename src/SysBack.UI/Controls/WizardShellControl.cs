@@ -1163,11 +1163,13 @@ public sealed partial class WizardShellControl : UserControl
         CancelButton.Select();
     }
 
-    /// <summary>写盘正式开始后立即隐藏并禁用“上一步”（§1.5 流程第 3 项）。</summary>
+    /// <summary>执行或写盘正式开始后立即隐藏并禁用“上一步”与“下一步”（§1.5 流程第 3 项）。</summary>
     public void LockNavigationDuringWrite()
     {
         BackButton.Enabled = false;
         BackButton.Visible = false;
+        NextButton.Enabled = false;
+        NextButton.Visible = false;
     }
 
     private void RefreshStepperHeader()

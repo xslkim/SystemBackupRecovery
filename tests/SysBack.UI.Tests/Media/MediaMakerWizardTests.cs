@@ -46,7 +46,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc6", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc7", MainForm.GetDisplayVersionTag());
 
         RunOnSta(() =>
         {
@@ -621,6 +621,77 @@ public sealed class MediaMakerWizardTests
         return active;
     }
 
+    [Fact]
+    public void ExecutingProgressScreen_HidesAndDisablesNextAndBackButtons_WhileBuildingLocalPayloadOrProvisioningAdk()
+    {
+        RunOnSta(() =>
+        {
+            using var sandbox = SyntheticPayloadSandbox.Create();
+            var adkTcs = new TaskCompletionSource<AdkDetectionResult>();
+            var buildTcs = new TaskCompletionSource<VerifiedMediaPayload>();
+
+            var backend = new FakeMediaMakerBackend(
+                adkReady: false,
+                syntheticPayload: sandbox.VerifiedPayload,
+                expectedManifestDigest: sandbox.ManifestSha256Hex)
+            {
+                PendingProvisionTask = adkTcs.Task,
+                PendingBuildPayloadTask = buildTcs.Task
+            };
+
+            using var form = new Form { Width = 960, Height = 660 };
+            var wizard = new MediaMakerWizardView(backend, () => { });
+            form.Controls.Add(wizard);
+            form.Show();
+            Application.DoEvents();
+
+            // 1. Step 1 -> click Next to start ADK provisioning progress screen
+            wizard.SetLicenseConsentChecked(true);
+            Assert.True(wizard.Shell.NextButton.Enabled);
+            wizard.Shell.NextButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.Equal(MediaMakerWizardStep.Executing, wizard.CurrentStep);
+            Assert.True(wizard.IsBusy);
+            Assert.True(wizard.Shell.CancelButton.Visible);
+            Assert.True(wizard.Shell.CancelButton.Enabled);
+            Assert.False(wizard.Shell.BackButton.Visible);
+            Assert.False(wizard.Shell.BackButton.Enabled);
+            Assert.False(wizard.Shell.NextButton.Visible);
+            Assert.False(wizard.Shell.NextButton.Enabled);
+
+            // Finish ADK provisioning -> transitions to Step 2
+            adkTcs.SetResult(new AdkDetectionResult(true, @"C:\FakeAdk", @"C:\FakePe", "10.1.26100.9457", "10.1.26100.9457", "已就绪"));
+            Application.DoEvents();
+
+            Assert.Equal(MediaMakerWizardStep.SelectUsbDevice, wizard.CurrentStep);
+            Assert.True(wizard.TrySelectUsbCandidate(3));
+            Assert.True(wizard.Shell.NextButton.Visible);
+            Assert.True(wizard.Shell.NextButton.Enabled);
+
+            // 2. Step 2 -> click Next to start "正在生成本机救援启动文件" progress screen
+            wizard.Shell.NextButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.Equal(MediaMakerWizardStep.Executing, wizard.CurrentStep);
+            Assert.True(wizard.IsBusy);
+            Assert.True(wizard.Shell.CancelButton.Visible);
+            Assert.True(wizard.Shell.CancelButton.Enabled);
+            Assert.False(wizard.Shell.BackButton.Visible);
+            Assert.False(wizard.Shell.BackButton.Enabled);
+            Assert.False(wizard.Shell.NextButton.Visible);
+            Assert.False(wizard.Shell.NextButton.Enabled);
+
+            // Finish payload generation -> transitions to Step 3 confirmation with Next disabled until 4-digit match
+            buildTcs.SetResult(sandbox.VerifiedPayload);
+            Application.DoEvents();
+
+            Assert.Equal(MediaMakerWizardStep.ConfirmWipe, wizard.CurrentStep);
+            Assert.True(wizard.Shell.NextButton.Visible);
+            Assert.False(wizard.Shell.NextButton.Enabled);
+        });
+    }
+
     private static void RunOnSta(Action action)
     {
         Exception? failure = null;
@@ -795,6 +866,10 @@ public sealed class MediaMakerWizardTests
 
         public UsbMediaWriteException? SimulatedWriteFailure { get; set; }
 
+        public Task<AdkDetectionResult>? PendingProvisionTask { get; set; }
+
+        public Task<VerifiedMediaPayload>? PendingBuildPayloadTask { get; set; }
+
         public int TrialRebootCallCount { get; private set; }
 
         public void BumpDeviceEnumeration() => _currentEnumId = Guid.NewGuid();
@@ -816,8 +891,19 @@ public sealed class MediaMakerWizardTests
                 });
             }
 
+            if (PendingProvisionTask is not null)
+            {
+                return CompletePendingProvisionAsync(PendingProvisionTask);
+            }
+
             _adkState = new AdkDetectionResult(true, @"C:\FakeAdk", @"C:\FakePe", "10.1.26100.9457", "10.1.26100.9457", "已安装微软启动工具。");
             return Task.FromResult(_adkState);
+        }
+
+        private async Task<AdkDetectionResult> CompletePendingProvisionAsync(Task<AdkDetectionResult> pending)
+        {
+            _adkState = await pending.ConfigureAwait(false);
+            return _adkState;
         }
 
         public Task<VerifiedMediaPayload> BuildLocalPayloadAsync(
@@ -825,7 +911,7 @@ public sealed class MediaMakerWizardTests
             bool use2023BootSignature,
             IProgress<MediaPreparationProgress>? progress = null,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(_payload);
+            PendingBuildPayloadTask ?? Task.FromResult(_payload);
 
         public Task<VerifiedMediaPayload> ImportAndVerifyPayloadAsync(
             string payloadDirectoryPath,

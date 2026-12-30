@@ -935,6 +935,8 @@ public sealed class MediaMakerWizardView : UserControl
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
         Shell.StepText = headerStepText;
         Shell.LockNavigationDuringWrite();
+        Shell.NextButton.Enabled = false;
+        Shell.NextButton.Visible = false;
         Shell.FooterPanel.Visible = allowCancel;
         Shell.CancelButton.Visible = allowCancel;
         Shell.CancelButton.Enabled = allowCancel;
