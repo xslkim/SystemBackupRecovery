@@ -374,6 +374,7 @@ public sealed class ModernButton : Button
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
+        Parent?.PerformLayout();
         Invalidate();
     }
 

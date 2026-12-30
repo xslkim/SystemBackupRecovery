@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -46,7 +47,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc10", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc11", MainForm.GetDisplayVersionTag());
 
         RunOnSta(() =>
         {
@@ -724,6 +725,72 @@ public sealed class MediaMakerWizardTests
         });
     }
 
+    [Fact]
+    public void UsbWriteExecutingScreen_DisplaysProminentWarningAgainstClickingWindowsFormatPopup_AndMainFormSuppressesQueryCancelAutoPlay()
+    {
+        RunOnSta(() =>
+        {
+            using var sandbox = SyntheticPayloadSandbox.Create();
+            var writeTcs = new TaskCompletionSource<UsbMediaWriteResult>();
+            var backend = new FakeMediaMakerBackend(
+                adkReady: true,
+                syntheticPayload: sandbox.VerifiedPayload,
+                expectedManifestDigest: sandbox.ManifestSha256Hex)
+            {
+                PendingWriteTask = writeTcs.Task
+            };
+
+            using var mainForm = new MainForm(
+                new StubAppWorkspaceBackend(),
+                new StubElevationService(isAdmin: true),
+                AppLaunchTask.Media,
+                mediaBackend: backend);
+
+            mainForm.Show();
+            Application.DoEvents();
+
+            MediaMakerWizardView wizard = Assert.IsType<MediaMakerWizardView>(mainForm.ActiveMediaMaker);
+            wizard.AdvanceStepSynchronouslyForTest(); // Step 1 -> Step 2
+            Assert.True(wizard.TrySelectUsbCandidate(3));
+            wizard.AdvanceStepSynchronouslyForTest(); // Step 2 -> Step 3
+            wizard.ActiveFourDigitConfirm!.EnterDigits(wizard.ActiveFourDigitConfirm.ExpectedCode);
+
+            // Start USB write -> pause while progress bar is active
+            wizard.Shell.NextButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.Equal(MediaMakerWizardStep.Executing, wizard.CurrentStep);
+            string executingText = CollectVisibleTexts(wizard);
+            Assert.Contains("需要将其格式化", executingText, StringComparison.Ordinal);
+            Assert.Contains("千万不要点", executingText, StringComparison.Ordinal);
+            AssertNoForbiddenTermsInVisibleControls(wizard);
+
+            // MainForm must return 1 to QueryCancelAutoPlay throughout MediaMaker session (even right after completion)
+            uint msgId = RegisterWindowMessageForTest("QueryCancelAutoPlay");
+            Assert.NotEqual(0u, msgId);
+            IntPtr duringRes = SendMessageForTest(mainForm.Handle, msgId, IntPtr.Zero, IntPtr.Zero);
+            Assert.Equal(new IntPtr(1), duringRes);
+
+            writeTcs.SetResult(new UsbMediaWriteResult
+            {
+                Succeeded = true,
+                FinalPhase = OperationPhase.FilesReadBack,
+                CompletedDestructiveSteps = ["已清空目标 U 盘原有分区表", "已写入并回读核对救援启动文件"]
+            });
+            Application.DoEvents();
+
+            Assert.Equal(MediaMakerWizardStep.Completed, wizard.CurrentStep);
+            IntPtr afterRes = SendMessageForTest(mainForm.Handle, msgId, IntPtr.Zero, IntPtr.Zero);
+            Assert.Equal(new IntPtr(1), afterRes);
+        });
+    }
+
+    [DllImport("user32.dll", EntryPoint = "RegisterWindowMessageW", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageForTest(string lpString);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageForTest(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
     private static void RunOnSta(Action action)
     {
         Exception? failure = null;
@@ -901,6 +968,8 @@ public sealed class MediaMakerWizardTests
         public Task<AdkDetectionResult>? PendingProvisionTask { get; set; }
 
         public Task<VerifiedMediaPayload>? PendingBuildPayloadTask { get; set; }
+
+        public Task<UsbMediaWriteResult>? PendingWriteTask { get; set; }
 
         public int TrialRebootCallCount { get; private set; }
 
@@ -1139,6 +1208,11 @@ public sealed class MediaMakerWizardTests
                 confirmation,
                 confirmedSnapshot,
                 new ConfirmedSourceIdentity.MediaPayload(verifiedPayload.Identity));
+
+            if (PendingWriteTask is not null)
+            {
+                return PendingWriteTask;
+            }
 
             progress?.Report(new UsbWriteProgress(OperationPhase.FilesReadBack, "救援 U 盘制作并回读核对完成。", 1.0));
             return Task.FromResult(new UsbMediaWriteResult

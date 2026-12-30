@@ -266,6 +266,10 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             return StorageProviderCallResult.Ok();
         }
 
+        // Explicitly remove existing drive letters before clearing so mountmgr.sys drops active DosDevices bindings
+        // instead of immediately re-mounting the old letter onto the first newly created RAW partition.
+        TryStripAllDriveLettersOnDiskSafe(session, diskNumber);
+
         // S3 §4.1 Item 1: Exact MOF parameter names RemoveData, RemoveOEM, ZeroOutEntireDisk (NOT ZeroDisk!)
         using var inParams = new CimMethodParametersCollection
         {
@@ -507,6 +511,27 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             if (part is not null)
             {
                 TryStripDriveLetterFromPartitionInstanceSafe(session, part);
+            }
+        }
+        catch
+        {
+            // Non-fatal best-effort
+        }
+    }
+
+    private static void TryStripAllDriveLettersOnDiskSafe(CimSession session, int diskNumber)
+    {
+        try
+        {
+            foreach (CimInstance part in session.QueryInstances(
+                         StorageWmiNamespace,
+                         "WQL",
+                         $"SELECT * FROM MSFT_Partition WHERE DiskNumber = {diskNumber}"))
+            {
+                using (part)
+                {
+                    TryStripDriveLetterFromPartitionInstanceSafe(session, part);
+                }
             }
         }
         catch

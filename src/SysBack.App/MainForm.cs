@@ -26,6 +26,7 @@ public enum AppScreenKind
 /// </summary>
 public sealed class MainForm : Form
 {
+    private const uint MsgFltAllow = 1;
     private static readonly uint QueryCancelAutoPlayMessageId = RegisterWindowMessageW("QueryCancelAutoPlay");
 
     private readonly IAppWorkspaceBackend _backend;
@@ -92,13 +93,24 @@ public sealed class MainForm : Form
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public MediaMakerWizardView? ActiveMediaMaker { get; private set; }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (QueryCancelAutoPlayMessageId != 0)
+        {
+            // Required when running elevated (Administrator / High IL): allow Medium-IL explorer.exe
+            // to deliver QueryCancelAutoPlay across UIPI so we can suppress transient RAW-volume format prompts.
+            _ = ChangeWindowMessageFilterEx(Handle, QueryCancelAutoPlayMessageId, MsgFltAllow, IntPtr.Zero);
+        }
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (QueryCancelAutoPlayMessageId != 0
             && (uint)m.Msg == QueryCancelAutoPlayMessageId
-            && (ActiveMediaMaker is { IsBusy: true } || ActiveBackupWizard is { IsBusy: true }))
+            && (CurrentScreen == AppScreenKind.MediaMaker || ActiveBackupWizard is { IsBusy: true }))
         {
-            // Suppress Windows Explorer AutoPlay / transient RAW-partition format popups during USB partitioning
+            // Suppress Windows Explorer AutoPlay / transient RAW-partition format popups throughout USB Media Maker
             m.Result = new IntPtr(1);
             return;
         }
@@ -324,4 +336,12 @@ public sealed class MainForm : Form
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeWindowMessageFilterEx(
+        IntPtr hwnd,
+        uint message,
+        uint action,
+        IntPtr pChangeFilterStruct);
 }

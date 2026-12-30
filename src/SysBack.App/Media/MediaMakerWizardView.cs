@@ -925,7 +925,11 @@ public sealed class MediaMakerWizardView : UserControl
         FocusSafeCancelButton();
     }
 
-    private OperationProgressControl RenderExecutingScreen(string headerStepText, string initialStageText, bool allowCancel)
+    private OperationProgressControl RenderExecutingScreen(
+        string headerStepText,
+        string initialStageText,
+        bool allowCancel,
+        bool showUsbFormatPopupWarning = false)
     {
         CurrentStep = MediaMakerWizardStep.Executing;
         ActiveFourDigitConfirm = null;
@@ -945,13 +949,68 @@ public sealed class MediaMakerWizardView : UserControl
         Shell.BodyPanel.SuspendLayout();
         Shell.BodyPanel.Controls.Clear();
 
+        var host = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            ColumnCount = 1
+        };
+        host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
         var progressControl = new OperationProgressControl
         {
             Dock = DockStyle.Top
         };
         progressControl.UpdateProgress(initialStageText, percent: 5, remainingEstimateText: null);
+        host.Controls.Add(progressControl);
 
-        Shell.BodyPanel.Controls.Add(progressControl);
+        if (showUsbFormatPopupWarning)
+        {
+            var popupGuardCard = new ModernCardTable
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                CornerRadius = 10,
+                CardFillColor = UiTheme.DangerBannerBack,
+                BorderColor = UiTheme.DangerBannerBorder,
+                LeftAccentColor = UiTheme.DangerAccent,
+                BorderWidth = 1.4f,
+                Padding = new Padding(18, 14, 18, 14),
+                Margin = new Padding(0, 6, 0, 0),
+                ColumnCount = 1,
+                RowCount = 2
+            };
+            popupGuardCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            popupGuardCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            popupGuardCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            popupGuardCard.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = new Font(Font.FontFamily, Font.Size * 1.08f, FontStyle.Bold),
+                ForeColor = UiTheme.DangerBannerFore,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0, 0, 0, 6),
+                Text = "[!] 醒目提醒：若 Windows 弹出“使用驱动器中的光盘之前需要将其格式化”，请直接点【取消】！"
+            }, 0, 0);
+
+            popupGuardCard.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                ForeColor = UiTheme.DangerBannerFore,
+                BackColor = Color.Transparent,
+                Text = "重新划分 U 盘分区的那一瞬间，系统资源管理器偶尔会抢先弹出自带的格式化小窗口——千万不要点“格式化磁盘”，直接点【取消】或右上角【×】关掉它，等待上方进度走到 100% 即可。"
+            }, 0, 1);
+
+            host.Controls.Add(popupGuardCard);
+        }
+
+        Shell.BodyPanel.Controls.Add(host);
         Shell.BodyPanel.ResumeLayout();
         FocusSafeCancelButton();
         return progressControl;
@@ -1663,7 +1722,8 @@ public sealed class MediaMakerWizardView : UserControl
         OperationProgressControl progCtrl = RenderExecutingScreen(
             "正在制作救援 U 盘并回读核对完整性",
             "正在清空前再次核对全部救援启动文件…",
-            allowCancel: false);
+            allowCancel: false,
+            showUsbFormatPopupWarning: true);
 
         try
         {
