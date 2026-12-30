@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using SysBack.App.Media;
 using SysBack.App.Services;
@@ -54,9 +55,10 @@ public sealed class MainForm : Form
         _initialLaunchTask = initialLaunchTask;
         _confirmElevationPrompt = confirmElevationPrompt;
 
+        string displayVer = GetDisplayVersionTag();
         Text = _elevation.IsRunningAsAdministrator
-            ? "SysBack 系统备份与恢复（管理员）"
-            : "SysBack 系统备份与恢复";
+            ? $"SysBack 系统备份与恢复 {displayVer}（管理员）"
+            : $"SysBack 系统备份与恢复 {displayVer}";
 
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(860, 620);
@@ -275,6 +277,15 @@ public sealed class MainForm : Form
         {
             // 首页快速扫描异常不阻断主界面使用
         }
+    }
+
+    public static string GetDisplayVersionTag()
+    {
+        string raw = typeof(MainForm).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion ?? "1.0.0";
+        string clean = raw.Split('+')[0].Trim();
+        return clean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? clean : $"v{clean}";
     }
 
     private void SwapContent(Control nextView)

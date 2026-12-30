@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using SysBack.Core.Devices;
 using SysBack.Core.Text;
@@ -66,7 +67,10 @@ public sealed class ReCenterForm : Form
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         }
 
-        Text = "SysBack 系统救援中心";
+        string rawVer = typeof(ReCenterForm).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion?.Split('+')[0].Trim() ?? "1.0.0";
+        Text = $"SysBack 系统救援中心 v{rawVer.TrimStart('v', 'V')}";
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(860, 620);
         Size = new Size(980, 720);

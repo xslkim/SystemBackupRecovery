@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using SysBack.UI.Controls;
 using SysBack.Windows.Boot;
@@ -26,7 +27,10 @@ public sealed class PostRestoreCheckForm : Form
         _inspector = inspector ?? new PostRestoreInspector();
         _elevation = elevation;
 
-        Text = "SysBack 恢复后检查";
+        string rawVer = typeof(PostRestoreCheckForm).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion?.Split('+')[0].Trim() ?? "1.0.0";
+        Text = $"SysBack 恢复后检查 v{rawVer.TrimStart('v', 'V')}";
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(820, 580);
         Size = new Size(920, 680);

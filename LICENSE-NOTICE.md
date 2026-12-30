@@ -8,5 +8,5 @@
 2. **正式产品名称与发布标识**：
    - 当前仓库内部工程代号与程序集名称为 `SysBack`，维护者可在正式发布前确认最终对外名称。
 3. **代码签名证书（Authenticode Code Signing）**：
-   - 当前仓库构建产物与 `v1.0.0-rc1` 候选验收包均为**未签名测试版**（仅供开发回归与 `T51` 实机验收使用）。
+   - 当前仓库构建产物与 `v1.0.0-rc2` 候选验收包均为**未签名测试版**（仅供开发回归与 `T51` 实机验收使用）。
    - 正式发布时，将由维护者在离线受控环境使用选定的代码签名证书对可执行文件与 DLL 附加 SHA-256 Authenticode 数字签名及时间戳，并公布 `SHA256SUMS.txt` 的独立签名与证书指纹（详见 [docs/build-and-reproducibility.md](docs/build-and-reproducibility.md)）。
