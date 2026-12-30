@@ -107,32 +107,32 @@ public sealed class MoreToolsView : UserControl
         toolsBar.Controls.Add(RescanDevicesButton);
 
         // T43 离线备份与 T44 引导修复将在后续任务挂载到对应处理器
-        var upcomingCard = new Panel
+        var upcomingCard = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
-            Padding = new Padding(12, 10, 12, 10),
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 10)
         };
         upcomingCard.Controls.Add(new Label
         {
             AutoSize = true,
             Dock = DockStyle.Fill,
+            BackColor = Color.Transparent,
             Text = "离线备份与独立启动修复入口将在恢复执行模块就绪后在此菜单开放；当前可随时使用上方工具测试分区按需挂载、中文目录读取、加密盘解锁与硬盘驱动加载。"
         });
 
-        _toggleTechButton = new Button
+        _toggleTechButton = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(160, 32),
             Padding = new Padding(8, 3, 8, 3),
             Text = "显示详细诊断信息(&I)",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true,
             Margin = new Padding(0, 4, 0, 6)
         };
 

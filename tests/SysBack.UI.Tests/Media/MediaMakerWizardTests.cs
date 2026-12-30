@@ -46,7 +46,14 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc5", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc6", MainForm.GetDisplayVersionTag());
+
+        RunOnSta(() =>
+        {
+            using var fixedForm = new MainForm(new StubAppWorkspaceBackend(), new StubElevationService(isAdmin: false));
+            Assert.Equal(FormBorderStyle.FixedSingle, fixedForm.FormBorderStyle);
+            Assert.False(fixedForm.MaximizeBox);
+        });
     }
 
     [Fact]

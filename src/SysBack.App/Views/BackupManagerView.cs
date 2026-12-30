@@ -198,27 +198,24 @@ public sealed class BackupManagerView : UserControl
             Margin = new Padding(0, 0, 0, 10)
         };
 
-        var browseBtn = new Button
+        var browseBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(150, 32),
-            Padding = new Padding(8, 3, 8, 3),
+            MinimumSize = new Size(150, 34),
+            Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "浏览其他文件夹(&O)...",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
         browseBtn.Click += (_, _) => BrowseOtherBackupFolder();
 
-        var rescanAllBtn = new Button
+        var rescanAllBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(140, 32),
-            Padding = new Padding(8, 3, 8, 3),
+            MinimumSize = new Size(140, 34),
+            Padding = new Padding(10, 4, 10, 4),
             Text = "重新扫描全部硬盘(&R)",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
         rescanAllBtn.Click += (_, _) => _ = RefreshBackupListAsync(null);
 
@@ -228,21 +225,25 @@ public sealed class BackupManagerView : UserControl
 
         if (!string.IsNullOrWhiteSpace(statusBanner))
         {
-            var bannerPanel = new Panel
+            bool isOk = statusBanner.Contains('✓');
+            var bannerPanel = new ModernCardPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = statusBanner.Contains('✓') ? UiTheme.SafeBannerBack : UiTheme.WarnBannerBack,
-                Padding = new Padding(12, 8, 12, 8),
+                CornerRadius = 8,
+                CardFillColor = isOk ? UiTheme.SafeBannerBack : UiTheme.WarnBannerBack,
+                BorderColor = isOk ? UiTheme.SafeBannerBorder : UiTheme.WarnBannerBorder,
+                LeftAccentColor = isOk ? UiTheme.EmeraldAccent : UiTheme.AmberAccent,
+                Padding = new Padding(14, 8, 14, 8),
                 Margin = new Padding(0, 0, 0, 10)
             };
             bannerPanel.Controls.Add(new Label
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
-                ForeColor = statusBanner.Contains('✓') ? UiTheme.SafeBannerFore : UiTheme.WarnBannerFore,
+                ForeColor = isOk ? UiTheme.SafeBannerFore : UiTheme.WarnBannerFore,
+                BackColor = Color.Transparent,
                 Text = statusBanner
             });
             body.Controls.Add(bannerPanel);
@@ -306,19 +307,23 @@ public sealed class BackupManagerView : UserControl
         {
             string badLines = string.Join(Environment.NewLine, _invalidEntries.Take(8).Select(e =>
                 $"• {e.DirectoryPath}（原因：{SanitizeDisplay(e.Reason)}）"));
-            var badPanel = new Panel
+            var badPanel = new ModernCardPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = SystemColors.Info,
-                Padding = new Padding(12, 8, 12, 8),
+                CornerRadius = 8,
+                CardFillColor = UiTheme.WarnBannerBack,
+                BorderColor = UiTheme.WarnBannerBorder,
+                LeftAccentColor = UiTheme.AmberAccent,
+                Padding = new Padding(14, 10, 14, 10),
                 Margin = new Padding(0, 6, 0, 6)
             };
             badPanel.Controls.Add(new Label
             {
                 AutoSize = true,
+                ForeColor = UiTheme.WarnBannerFore,
+                BackColor = Color.Transparent,
                 Text = $"[!] 另有 {_invalidEntries.Count} 个损坏或不完整的目录已被自动排除（无法用于恢复）：{Environment.NewLine}{badLines}"
             });
             body.Controls.Add(badPanel);
@@ -539,19 +544,19 @@ public sealed class BackupManagerView : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink
         };
 
-        var cancelBtn = new Button
+        var cancelBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(106, 34),
             Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "取消(&C)",
             TabIndex = 0,
-            UseMnemonic = true,
             DialogResult = DialogResult.Cancel
         };
 
-        var deleteBtn = new Button
+        var deleteBtn = new ModernButton(ModernButtonKind.Danger)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -559,7 +564,6 @@ public sealed class BackupManagerView : UserControl
             Padding = new Padding(10, 4, 10, 4),
             Text = "确认删除备份(&D)",
             TabIndex = 1,
-            UseMnemonic = true,
             DialogResult = DialogResult.Yes
         };
 

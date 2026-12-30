@@ -157,19 +157,19 @@ public sealed class VolumeUnlockDialog : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink
         };
 
-        _cancelButton = new Button
+        _cancelButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(106, 34),
             Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "取消(&C)",
             TabIndex = 0,
-            UseMnemonic = true,
             DialogResult = DialogResult.Cancel
         };
 
-        _unlockButton = new Button
+        _unlockButton = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -177,7 +177,6 @@ public sealed class VolumeUnlockDialog : Form
             Padding = new Padding(10, 4, 10, 4),
             Text = "立即解锁(&U)",
             TabIndex = 1,
-            UseMnemonic = true,
             Enabled = false
         };
         _unlockButton.Click += (_, _) => ExecuteUnlock();

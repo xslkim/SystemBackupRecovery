@@ -24,8 +24,10 @@ public sealed class DirectoryPickerDialog : Form
         Text = dialogTitle;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimumSize = new Size(680, 440);
-        Size = new Size(720, 480);
+        ClientSize = new Size(720, 480);
+        BackColor = UiTheme.CanvasBack;
         MaximizeBox = false;
         MinimizeBox = false;
 
@@ -50,26 +52,25 @@ public sealed class DirectoryPickerDialog : Form
             Dock = DockStyle.Fill
         };
 
-        _okButton = new Button
+        _okButton = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(108, 34),
-            Padding = new Padding(10, 4, 10, 4),
+            Padding = new Padding(12, 4, 12, 4),
             Text = "确定选择(&O)",
-            UseMnemonic = true,
             Enabled = false
         };
         _okButton.Click += (_, _) => ConfirmSelection();
 
-        _cancelButton = new Button
+        _cancelButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(96, 34),
-            Padding = new Padding(10, 4, 10, 4),
+            Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "取消(&C)",
-            UseMnemonic = true,
             DialogResult = DialogResult.Cancel
         };
 

@@ -210,11 +210,14 @@ public sealed class BackupWizardView : UserControl
         }
     }
 
+    private static readonly string[] BackupWizardSteps = ["选择保存位置", "确认备份范围", "执行备份校验"];
+
     private void RenderStep1Body()
     {
         CurrentStep = BackupWizardStep.SelectLocation;
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
         Shell.StepText = "第 1 / 3 步：选择备份保存位置";
+        Shell.SetStepDefinitions(BackupWizardSteps, activeStepOneBased: 1);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Text = "取消(&C)";
@@ -284,27 +287,24 @@ public sealed class BackupWizardView : UserControl
             Margin = new Padding(0, 8, 12, 6)
         };
 
-        var browseBtn = new Button
+        var browseBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(124, 34),
             Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "浏览文件夹(&R)...",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
         browseBtn.Click += (_, _) => OpenCustomFolderPicker();
 
-        var rescanBtn = new Button
+        var rescanBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(108, 34),
             Padding = new Padding(10, 4, 10, 4),
             Text = "重新扫描(&F)",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
         rescanBtn.Click += (_, _) => ReloadStep1DevicesAndRender();
 
@@ -315,14 +315,16 @@ public sealed class BackupWizardView : UserControl
 
         if (_selectedCandidate is { IsSamePhysicalDiskAsSource: true })
         {
-            var riskPanel = new Panel
+            var riskPanel = new ModernCardPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = UiTheme.WarnBannerBack,
-                Padding = new Padding(12, 8, 12, 8),
+                CornerRadius = 8,
+                CardFillColor = UiTheme.WarnBannerBack,
+                BorderColor = UiTheme.WarnBannerBorder,
+                LeftAccentColor = UiTheme.AmberAccent,
+                Padding = new Padding(14, 10, 14, 10),
                 Margin = new Padding(0, 4, 0, 8)
             };
 
@@ -332,6 +334,7 @@ public sealed class BackupWizardView : UserControl
                 Checked = _acknowledgeSameDiskRisk,
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = UiTheme.WarnBannerFore,
+                BackColor = Color.Transparent,
                 Text = "我知道备份与系统在同一块硬盘上（硬盘坏了会同时丢失），事后会另存到移动硬盘(&K)",
                 UseMnemonic = true
             };
@@ -400,19 +403,23 @@ public sealed class BackupWizardView : UserControl
         bool selected = _selectedCandidate is not null &&
                         string.Equals(_selectedCandidate.RootPath, candidate.RootPath, StringComparison.OrdinalIgnoreCase);
 
-        var card = new Panel
+        var card = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = !candidate.IsSelectable
+            CornerRadius = 10,
+            CardFillColor = !candidate.IsSelectable
                 ? UiTheme.CardDisabledBack
                 : selected
                     ? UiTheme.CardSelectedBack
                     : UiTheme.CardBack,
-            Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 0, 0, 8)
+            BorderColor = selected ? UiTheme.CardSelectedBorder : UiTheme.CardBorder,
+            LeftAccentColor = selected ? UiTheme.BrandAccent : null,
+            BorderWidth = selected ? 1.6f : 1f,
+            Padding = new Padding(18, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 10),
+            Cursor = candidate.IsSelectable ? Cursors.Hand : Cursors.Default
         };
 
         var inner = new TableLayoutPanel
@@ -420,6 +427,7 @@ public sealed class BackupWizardView : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 1,
             RowCount = 2
         };
@@ -432,7 +440,10 @@ public sealed class BackupWizardView : UserControl
                 AutoSize = true,
                 Checked = selected,
                 Font = new Font(Font, FontStyle.Bold),
-                Text = candidate.TitleText
+                ForeColor = UiTheme.TextPrimary,
+                BackColor = Color.Transparent,
+                Text = candidate.TitleText,
+                Cursor = Cursors.Hand
             };
             radio.Click += (_, _) =>
             {
@@ -449,19 +460,44 @@ public sealed class BackupWizardView : UserControl
             inner.Controls.Add(new Label
             {
                 AutoSize = true,
-                ForeColor = SystemColors.GrayText,
+                ForeColor = UiTheme.TextSecondary,
+                BackColor = Color.Transparent,
                 Font = new Font(Font, FontStyle.Bold),
                 Text = candidate.TitleText
             }, 0, 0);
         }
 
-        inner.Controls.Add(new Label
+        var subLabel = new Label
         {
             AutoSize = true,
             Dock = DockStyle.Fill,
+            ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Text = candidate.ReasonAndNextStepText,
             Margin = new Padding(22, 4, 4, 2)
-        }, 0, 1);
+        };
+        if (candidate.IsSelectable)
+        {
+            subLabel.Cursor = Cursors.Hand;
+            subLabel.Click += (_, _) =>
+            {
+                if (!selected)
+                {
+                    ApplySelectedCandidate(candidate, candidate.DefaultCatalogDirectory, resetRiskAck: true);
+                    RenderStep1Body();
+                }
+            };
+            card.Click += (_, _) =>
+            {
+                if (!selected)
+                {
+                    ApplySelectedCandidate(candidate, candidate.DefaultCatalogDirectory, resetRiskAck: true);
+                    RenderStep1Body();
+                }
+            };
+        }
+
+        inner.Controls.Add(subLabel, 0, 1);
 
         card.Controls.Add(inner);
         return card;
@@ -480,23 +516,24 @@ public sealed class BackupWizardView : UserControl
         };
         container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        var toggleBtn = new Button
+        var toggleBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(126, 32),
             Padding = new Padding(10, 3, 10, 3),
             Text = "▶ 高级选项(&A)",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
 
-        var detailPanel = new Panel
+        var detailPanel = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 8, 12, 8),
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(14, 10, 14, 10),
             Visible = false,
             Margin = new Padding(0, 6, 0, 0)
         };
@@ -664,6 +701,7 @@ public sealed class BackupWizardView : UserControl
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
         Shell.StepText = "第 2 / 3 步：确认备份范围";
+        Shell.SetStepDefinitions(BackupWizardSteps, activeStepOneBased: 2);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Text = "取消(&C)";
@@ -771,13 +809,13 @@ public sealed class BackupWizardView : UserControl
             Margin = new Padding(0, 4, 0, 8)
         });
 
-        var moreNotesBtn = new Button
+        var moreNotesBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(160, 32),
             Padding = new Padding(10, 3, 10, 3),
             Text = "▶ 查看更多备份说明(&I)",
-            UseMnemonic = true,
             Margin = new Padding(0, 0, 0, 6)
         };
         var moreNotesPanel = CreateSectionCard(
@@ -796,15 +834,13 @@ public sealed class BackupWizardView : UserControl
 
         if (blockedByEfs || blockedByBattery || blockedBySpace)
         {
-            var recheckBtn = new Button
+            var recheckBtn = new ModernButton(ModernButtonKind.Primary)
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 MinimumSize = new Size(136, 36),
                 Padding = new Padding(12, 4, 12, 4),
                 Text = "重新检查(&R)",
-                UseMnemonic = true,
-                UseVisualStyleBackColor = true
             };
             recheckBtn.Click += (_, _) => _ = RunPreflightAndShowStep2Async();
             body.Controls.Add(recheckBtn);
@@ -831,6 +867,7 @@ public sealed class BackupWizardView : UserControl
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
         Shell.StepText = "第 3 步（共 3 步）：正在创建系统备份并核对完整性";
+        Shell.SetStepDefinitions(BackupWizardSteps, activeStepOneBased: 3);
         Shell.LockNavigationDuringWrite();
         Shell.NextButton.Visible = false;
         Shell.NextButton.Enabled = false;
@@ -955,6 +992,7 @@ public sealed class BackupWizardView : UserControl
 
     private void RenderStep4Completed(OnlineBackupResult result)
     {
+        Shell.SetStepDefinitions(null, 0);
         Shell.HeaderTitle = "[✓] 系统备份已完成并通过完整性检查";
         Shell.StepText = "备份文件已安全保存并完成整文件读回核对";
         Shell.FooterPanel.Visible = true;
@@ -1013,13 +1051,12 @@ public sealed class BackupWizardView : UserControl
             "[!] 救援 U 盘尚未验证",
             "光有系统备份文件还不够——当电脑系统损坏无法进入 Windows 时，必须依靠救援 U 盘启动电脑才能把系统恢复回来。建议现在插入一个空闲 U 盘制作救援盘，并重启试用一次“先检查，不改动硬盘”。"));
 
-        var toggleDetailsBtn = new Button
+        var toggleDetailsBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(128, 34),
             Text = "显示详细信息(&D)",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true,
             Margin = new Padding(0, 6, 0, 4)
         };
 
@@ -1061,6 +1098,7 @@ public sealed class BackupWizardView : UserControl
 
     private void RenderErrorScreen(SysBackError error, bool wasWriteStarted, string? spaceBudgetText = null)
     {
+        Shell.SetStepDefinitions(null, 0);
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
         Shell.StepText = error.Id == SysBackErrorId.Canceled ? "本次备份已安全取消" : "备份未能完成，请查看原因与下一步操作";
         Shell.FooterPanel.Visible = false;
@@ -1267,17 +1305,18 @@ public sealed class BackupWizardView : UserControl
         ]);
     }
 
-    private static Panel CreateSectionCard(string heading, string bodyText)
+    private static ModernCardPanel CreateSectionCard(string heading, string bodyText)
     {
-        var panel = new Panel
+        var panel = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = UiTheme.CardBack,
-            Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 0, 0, 8)
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(16, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 10)
         };
 
         var layout = new TableLayoutPanel
@@ -1285,6 +1324,7 @@ public sealed class BackupWizardView : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 1,
             RowCount = 2
         };
@@ -1294,6 +1334,8 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             Dock = DockStyle.Fill,
             Font = new Font(Control.DefaultFont, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Text = heading,
             Margin = new Padding(0, 0, 0, 4)
         }, 0, 0);
@@ -1301,6 +1343,8 @@ public sealed class BackupWizardView : UserControl
         {
             AutoSize = true,
             Dock = DockStyle.Fill,
+            ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Text = bodyText
         }, 0, 1);
 
@@ -1308,10 +1352,12 @@ public sealed class BackupWizardView : UserControl
         return panel;
     }
 
-    private static Panel CreateHighlightBox(string heading, string bodyText)
+    private static ModernCardPanel CreateHighlightBox(string heading, string bodyText)
     {
-        Panel panel = CreateSectionCard(heading, bodyText);
-        panel.BackColor = UiTheme.WarnBannerBack;
+        ModernCardPanel panel = CreateSectionCard(heading, bodyText);
+        panel.CardFillColor = UiTheme.WarnBannerBack;
+        panel.BorderColor = UiTheme.WarnBannerBorder;
+        panel.LeftAccentColor = UiTheme.AmberAccent;
         return panel;
     }
 

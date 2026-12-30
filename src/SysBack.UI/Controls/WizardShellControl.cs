@@ -1,34 +1,883 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace SysBack.UI.Controls;
 
 /// <summary>
-/// 现代 Windows 11 卡片式高对比度色彩令牌（所有状态同时保留 [✓] / [!] / [✕] / (●) 符号前缀，绝不只靠颜色区分）。
+/// 现代 Windows 11 Fluent 浅色卡片式高对比度色彩令牌（所有状态同时保留符号前缀与文字标签，绝不只靠颜色区分）。
 /// </summary>
 public static class UiTheme
 {
-    public static readonly Color CanvasBack = Color.FromArgb(243, 244, 246);
+    public static readonly Color CanvasBack = Color.FromArgb(244, 246, 249);
     public static readonly Color HeaderFooterBack = Color.FromArgb(255, 255, 255);
-    public static readonly Color DividerLine = Color.FromArgb(229, 231, 235);
+    public static readonly Color DividerLine = Color.FromArgb(226, 232, 240);
 
     public static readonly Color CardBack = Color.FromArgb(255, 255, 255);
-    public static readonly Color CardSelectedBack = Color.FromArgb(238, 246, 255);
-    public static readonly Color CardDisabledBack = Color.FromArgb(243, 244, 246);
+    public static readonly Color CardBorder = Color.FromArgb(226, 232, 240);
+    public static readonly Color CardHoverBorder = Color.FromArgb(147, 197, 253);
+    public static readonly Color CardSelectedBack = Color.FromArgb(239, 246, 255);
+    public static readonly Color CardSelectedBorder = Color.FromArgb(59, 130, 246);
+    public static readonly Color CardDisabledBack = Color.FromArgb(248, 250, 252);
 
-    public static readonly Color BrandAccent = Color.FromArgb(0, 103, 192);
-    public static readonly Color TextPrimary = Color.FromArgb(17, 24, 39);
-    public static readonly Color TextSecondary = Color.FromArgb(75, 85, 99);
+    public static readonly Color BrandAccent = Color.FromArgb(37, 99, 235);
+    public static readonly Color BrandAccentHover = Color.FromArgb(29, 78, 216);
+    public static readonly Color BrandAccentPressed = Color.FromArgb(30, 64, 175);
+    public static readonly Color BrandSoftBack = Color.FromArgb(219, 234, 254);
+
+    public static readonly Color DangerAccent = Color.FromArgb(225, 29, 72);
+    public static readonly Color DangerAccentHover = Color.FromArgb(190, 18, 60);
+    public static readonly Color DangerAccentPressed = Color.FromArgb(159, 18, 57);
+
+    public static readonly Color EmeraldAccent = Color.FromArgb(13, 148, 136);
+    public static readonly Color AmberAccent = Color.FromArgb(245, 158, 11);
+
+    public static readonly Color TextPrimary = Color.FromArgb(15, 23, 42);
+    public static readonly Color TextSecondary = Color.FromArgb(100, 116, 139);
+    public static readonly Color TextMuted = Color.FromArgb(148, 163, 184);
 
     public static readonly Color SafeBannerBack = Color.FromArgb(236, 253, 245);
+    public static readonly Color SafeBannerBorder = Color.FromArgb(167, 243, 208);
     public static readonly Color SafeBannerFore = Color.FromArgb(6, 95, 70);
 
     public static readonly Color WarnBannerBack = Color.FromArgb(255, 251, 235);
+    public static readonly Color WarnBannerBorder = Color.FromArgb(253, 230, 138);
     public static readonly Color WarnBannerFore = Color.FromArgb(146, 64, 14);
 
     public static readonly Color DangerBannerBack = Color.FromArgb(254, 242, 242);
+    public static readonly Color DangerBannerBorder = Color.FromArgb(254, 202, 202);
     public static readonly Color DangerBannerFore = Color.FromArgb(153, 27, 27);
+}
+
+/// <summary>
+/// 抗锯齿圆角卡片、胶囊徽章与矢量图标 GDI+ 绘制工具集（零外部第三方 UI 库依赖）。
+/// </summary>
+public static partial class UiGraphics
+{
+    [GeneratedRegex(@"\s*[\(（]&[A-Za-z0-9][\)）]", RegexOptions.CultureInvariant)]
+    private static partial Regex MnemonicSuffixRegex();
+
+    public static string StripMnemonicForDisplay(string? rawText)
+    {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return string.Empty;
+        }
+
+        return MnemonicSuffixRegex().Replace(rawText, string.Empty).Replace("&", string.Empty).Trim();
+    }
+
+    /// <summary>
+    /// 向上查找第一个不透明（Alpha == 255）的父容器背景色，彻底杜绝 WinForms <c>Color.Transparent</c> 在 <c>Graphics.Clear</c> 时刷出黑色圆角三角。
+    /// </summary>
+    public static Color ResolveOpaqueParentBackColor(Control? control, Color fallback)
+    {
+        Control? current = control?.Parent;
+        while (current is not null)
+        {
+            if (current is ModernCardPanel mcp && mcp.CardFillColor.A == 255)
+            {
+                return mcp.CardFillColor;
+            }
+
+            if (current is ModernCardTable mct && mct.CardFillColor.A == 255)
+            {
+                return mct.CardFillColor;
+            }
+
+            Color bc = current.BackColor;
+            if (bc != Color.Empty && bc != Color.Transparent && bc.A == 255)
+            {
+                return bc;
+            }
+
+            current = current.Parent;
+        }
+
+        return fallback;
+    }
+
+    public static GraphicsPath CreateRoundedPath(
+        Rectangle rect,
+        int radius,
+        bool topLeft = true,
+        bool topRight = true,
+        bool bottomRight = true,
+        bool bottomLeft = true)
+    {
+        var path = new GraphicsPath();
+        if (rect.Width <= 0 || rect.Height <= 0)
+        {
+            path.AddRectangle(new Rectangle(rect.X, rect.Y, Math.Max(1, rect.Width), Math.Max(1, rect.Height)));
+            return path;
+        }
+
+        int maxR = Math.Min(rect.Width, rect.Height) / 2;
+        int r = Math.Clamp(radius, 0, maxR);
+        if (r <= 0)
+        {
+            path.AddRectangle(rect);
+            return path;
+        }
+
+        int d = r * 2;
+        if (topLeft)
+        {
+            path.AddArc(rect.Left, rect.Top, d, d, 180, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Left, rect.Top, rect.Left, rect.Top);
+        }
+
+        if (topRight)
+        {
+            path.AddArc(rect.Right - d, rect.Top, d, d, 270, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Right, rect.Top, rect.Right, rect.Top);
+        }
+
+        if (bottomRight)
+        {
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Right, rect.Bottom, rect.Right, rect.Bottom);
+        }
+
+        if (bottomLeft)
+        {
+            path.AddArc(rect.Left, rect.Bottom - d, d, d, 90, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Left, rect.Bottom, rect.Left, rect.Bottom);
+        }
+
+        path.CloseFigure();
+        return path;
+    }
+
+    public static void DrawRoundedCard(
+        Graphics g,
+        Rectangle clientRect,
+        int radius,
+        Color fillColor,
+        Color borderColor,
+        Color? leftAccentColor = null,
+        float borderWidth = 1f)
+    {
+        if (clientRect.Width <= 4 || clientRect.Height <= 4)
+        {
+            return;
+        }
+
+        SmoothingMode prevSmooth = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        try
+        {
+            var cardRect = new Rectangle(
+                clientRect.X,
+                clientRect.Y,
+                clientRect.Width - 1,
+                clientRect.Height - 1);
+
+            using GraphicsPath path = CreateRoundedPath(cardRect, radius);
+            using (var fillBrush = new SolidBrush(fillColor))
+            {
+                g.FillPath(fillBrush, path);
+            }
+
+            if (leftAccentColor is Color accent)
+            {
+                Region prevClip = g.Clip;
+                g.SetClip(path, CombineMode.Intersect);
+                using (var accentBrush = new SolidBrush(accent))
+                {
+                    g.FillRectangle(accentBrush, new Rectangle(cardRect.Left, cardRect.Top, 5, cardRect.Height + 1));
+                }
+
+                g.Clip = prevClip;
+            }
+
+            using var borderPen = new Pen(borderColor, borderWidth);
+            g.DrawPath(borderPen, path);
+        }
+        finally
+        {
+            g.SmoothingMode = prevSmooth;
+        }
+    }
+
+    public static void DrawPillBadge(
+        Graphics g,
+        Rectangle rect,
+        Color fillColor,
+        Color? borderColor,
+        string text,
+        Font font,
+        Color textColor)
+    {
+        if (rect.Width <= 4 || rect.Height <= 4)
+        {
+            return;
+        }
+
+        SmoothingMode prevSmooth = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        try
+        {
+            int radius = rect.Height / 2;
+            using GraphicsPath path = CreateRoundedPath(rect, radius);
+            using (var fill = new SolidBrush(fillColor))
+            {
+                g.FillPath(fill, path);
+            }
+
+            if (borderColor is Color bc)
+            {
+                using var pen = new Pen(bc, 1f);
+                g.DrawPath(pen, path);
+            }
+
+            TextRenderer.DrawText(
+                g,
+                text,
+                font,
+                rect,
+                textColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+        finally
+        {
+            g.SmoothingMode = prevSmooth;
+        }
+    }
+}
+
+public enum ModernButtonKind
+{
+    Secondary,
+    Primary,
+    Danger,
+    AutoPrimary,
+    Subtle
+}
+
+/// <summary>
+/// 现代圆角扁平按钮（保留完整 WinForms <see cref="Button"/> 键盘焦点、助记键与无障碍语义，消除老旧灰框与 (&amp;X) 视觉杂音）。
+/// </summary>
+public sealed class ModernButton : Button
+{
+    private bool _isHovered;
+    private bool _isPressed;
+    private ModernButtonKind _kind;
+
+    public ModernButton(ModernButtonKind kind = ModernButtonKind.Secondary)
+    {
+        _kind = kind;
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        UseVisualStyleBackColor = false;
+        UseMnemonic = true;
+        Cursor = Cursors.Hand;
+        MinimumSize = new Size(104, 36);
+        Padding = new Padding(16, 6, 16, 6);
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ModernButtonKind Kind
+    {
+        get => _kind;
+        set
+        {
+            if (_kind != value)
+            {
+                _kind = value;
+                Invalidate();
+            }
+        }
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        string clean = UiGraphics.StripMnemonicForDisplay(Text);
+        using Font measureFont = GetEffectiveFont();
+        Size textSize = TextRenderer.MeasureText(
+            string.IsNullOrEmpty(clean) ? "按钮" : clean,
+            measureFont,
+            new Size(int.MaxValue, int.MaxValue),
+            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+        int w = Math.Max(MinimumSize.Width, textSize.Width + Padding.Horizontal + 12);
+        int h = Math.Max(MinimumSize.Height, textSize.Height + Padding.Vertical + 6);
+        return new Size(w, h);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _isHovered = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _isHovered = false;
+        _isPressed = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs mevent)
+    {
+        base.OnMouseDown(mevent);
+        if (mevent.Button == MouseButtons.Left)
+        {
+            _isPressed = true;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs mevent)
+    {
+        base.OnMouseUp(mevent);
+        _isPressed = false;
+        Invalidate();
+    }
+
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        Invalidate();
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs pevent)
+    {
+        Graphics g = pevent.Graphics;
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.HeaderFooterBack);
+        g.Clear(parentBack);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+        ModernButtonKind effective = ResolveEffectiveKind();
+        (Color fill, Color border, Color fore) = GetPalette(effective);
+
+        var rect = new Rectangle(1, 1, Math.Max(4, Width - 3), Math.Max(4, Height - 3));
+        using (GraphicsPath path = UiGraphics.CreateRoundedPath(rect, 8))
+        {
+            using (var brush = new SolidBrush(fill))
+            {
+                g.FillPath(brush, path);
+            }
+
+            using (var pen = new Pen(border, 1f))
+            {
+                g.DrawPath(pen, path);
+            }
+        }
+
+        if (Focused && Enabled)
+        {
+            var focusRect = Rectangle.Inflate(rect, -2, -2);
+            Color focusColor = effective is ModernButtonKind.Primary or ModernButtonKind.Danger
+                ? Color.FromArgb(210, 255, 255, 255)
+                : UiTheme.BrandAccent;
+            using GraphicsPath focusPath = UiGraphics.CreateRoundedPath(focusRect, 6);
+            using var focusPen = new Pen(focusColor, 1.5f) { DashStyle = DashStyle.Dot };
+            g.DrawPath(focusPen, focusPath);
+        }
+
+        string display = UiGraphics.StripMnemonicForDisplay(Text);
+        using Font drawFont = GetEffectiveFont();
+        TextRenderer.DrawText(
+            g,
+            display,
+            drawFont,
+            rect,
+            fore,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    private Font GetEffectiveFont()
+    {
+        ModernButtonKind eff = ResolveEffectiveKind();
+        bool bold = Font.Bold || eff is ModernButtonKind.Primary or ModernButtonKind.Danger;
+        return new Font(Font.FontFamily, Font.Size, bold ? FontStyle.Bold : FontStyle.Regular);
+    }
+
+    private ModernButtonKind ResolveEffectiveKind()
+    {
+        if (_kind != ModernButtonKind.AutoPrimary)
+        {
+            return _kind;
+        }
+
+        string t = Text ?? string.Empty;
+        if (t.Contains("清空", StringComparison.Ordinal)
+            || t.Contains("删除", StringComparison.Ordinal)
+            || t.Contains("覆盖", StringComparison.Ordinal))
+        {
+            return ModernButtonKind.Danger;
+        }
+
+        return ModernButtonKind.Primary;
+    }
+
+    private (Color Fill, Color Border, Color Fore) GetPalette(ModernButtonKind kind)
+    {
+        if (!Enabled)
+        {
+            return kind is ModernButtonKind.Primary or ModernButtonKind.Danger
+                ? (Color.FromArgb(203, 213, 225), Color.FromArgb(203, 213, 225), Color.FromArgb(248, 250, 252))
+                : (Color.FromArgb(248, 250, 252), UiTheme.DividerLine, UiTheme.TextMuted);
+        }
+
+        return kind switch
+        {
+            ModernButtonKind.Primary => _isPressed
+                ? (UiTheme.BrandAccentPressed, UiTheme.BrandAccentPressed, Color.White)
+                : _isHovered
+                    ? (UiTheme.BrandAccentHover, UiTheme.BrandAccentHover, Color.White)
+                    : (UiTheme.BrandAccent, UiTheme.BrandAccent, Color.White),
+
+            ModernButtonKind.Danger => _isPressed
+                ? (UiTheme.DangerAccentPressed, UiTheme.DangerAccentPressed, Color.White)
+                : _isHovered
+                    ? (UiTheme.DangerAccentHover, UiTheme.DangerAccentHover, Color.White)
+                    : (UiTheme.DangerAccent, UiTheme.DangerAccent, Color.White),
+
+            ModernButtonKind.Subtle => _isPressed
+                ? (Color.FromArgb(226, 232, 240), UiTheme.DividerLine, UiTheme.TextPrimary)
+                : _isHovered
+                    ? (Color.FromArgb(235, 240, 247), UiTheme.CardHoverBorder, UiTheme.TextPrimary)
+                    : (Color.FromArgb(241, 245, 249), UiTheme.DividerLine, UiTheme.TextPrimary),
+
+            _ => _isPressed
+                ? (Color.FromArgb(226, 232, 240), Color.FromArgb(148, 163, 184), UiTheme.TextPrimary)
+                : _isHovered
+                    ? (Color.FromArgb(248, 250, 252), Color.FromArgb(148, 163, 184), UiTheme.TextPrimary)
+                    : (Color.White, Color.FromArgb(203, 213, 225), UiTheme.TextPrimary),
+        };
+    }
+}
+
+/// <summary>
+/// 圆角卡片容器（彻底替代生硬黑框 <c>BorderStyle.FixedSingle</c>）。
+/// </summary>
+public class ModernCardPanel : Panel
+{
+    private Color _cardFillColor = UiTheme.CardBack;
+    private Color _borderColor = UiTheme.CardBorder;
+    private Color? _leftAccentColor;
+    private int _cornerRadius = 10;
+    private float _borderWidth = 1f;
+
+    public ModernCardPanel()
+    {
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
+        BorderStyle = BorderStyle.None;
+        BackColor = UiTheme.CardBack;
+        Padding = new Padding(16, 12, 16, 12);
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color CardFillColor
+    {
+        get => _cardFillColor;
+        set
+        {
+            _cardFillColor = value;
+            BackColor = value;
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color BorderColor
+    {
+        get => _borderColor;
+        set
+        {
+            _borderColor = value;
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color? LeftAccentColor
+    {
+        get => _leftAccentColor;
+        set
+        {
+            _leftAccentColor = value;
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int CornerRadius
+    {
+        get => _cornerRadius;
+        set
+        {
+            _cornerRadius = Math.Max(0, value);
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public float BorderWidth
+    {
+        get => _borderWidth;
+        set
+        {
+            _borderWidth = Math.Max(1f, value);
+            Invalidate();
+        }
+    }
+
+    protected override void OnControlAdded(ControlEventArgs e)
+    {
+        base.OnControlAdded(e);
+        if (e.Control is Label lbl && lbl.Dock == DockStyle.None && lbl.Location == Point.Empty)
+        {
+            lbl.Dock = DockStyle.Top;
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+        UiGraphics.DrawRoundedCard(
+            e.Graphics,
+            ClientRectangle,
+            _cornerRadius,
+            _cardFillColor,
+            _borderColor,
+            _leftAccentColor,
+            _borderWidth);
+    }
+}
+
+/// <summary>
+/// 圆角卡片式 <see cref="TableLayoutPanel"/> 容器。
+/// </summary>
+public sealed class ModernCardTable : TableLayoutPanel
+{
+    private Color _cardFillColor = UiTheme.CardBack;
+    private Color _borderColor = UiTheme.CardBorder;
+    private Color? _leftAccentColor;
+    private int _cornerRadius = 10;
+    private float _borderWidth = 1f;
+
+    public ModernCardTable()
+    {
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+        BorderStyle = BorderStyle.None;
+        BackColor = UiTheme.CardBack;
+        Padding = new Padding(16, 12, 16, 12);
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color CardFillColor
+    {
+        get => _cardFillColor;
+        set
+        {
+            _cardFillColor = value;
+            BackColor = value;
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color BorderColor
+    {
+        get => _borderColor;
+        set
+        {
+            _borderColor = value;
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color? LeftAccentColor
+    {
+        get => _leftAccentColor;
+        set
+        {
+            _leftAccentColor = value;
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int CornerRadius
+    {
+        get => _cornerRadius;
+        set
+        {
+            _cornerRadius = Math.Max(0, value);
+            Invalidate();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public float BorderWidth
+    {
+        get => _borderWidth;
+        set
+        {
+            _borderWidth = Math.Max(1f, value);
+            Invalidate();
+        }
+    }
+
+    protected override void OnControlAdded(ControlEventArgs e)
+    {
+        base.OnControlAdded(e);
+        if (e.Control is Label lbl && lbl.Dock == DockStyle.None && lbl.Location == Point.Empty)
+        {
+            lbl.Dock = DockStyle.Top;
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+        UiGraphics.DrawRoundedCard(
+            e.Graphics,
+            ClientRectangle,
+            _cornerRadius,
+            _cardFillColor,
+            _borderColor,
+            _leftAccentColor,
+            _borderWidth);
+    }
+}
+
+public enum FeatureIconKind
+{
+    BrandShieldDrive,
+    ShieldCheck,
+    UsbDrive,
+    ArchiveBox,
+    SafeInspect,
+    Toolbox
+}
+
+/// <summary>
+/// 首页与功能入口的高精度矢量图标徽章（对应原型图 1 的品牌盾牌图标与三张入口卡片图标）。
+/// </summary>
+public sealed class FeatureIconBadge : Control
+{
+    private readonly FeatureIconKind _kind;
+
+    public FeatureIconBadge(FeatureIconKind kind, int size = 46)
+    {
+        _kind = kind;
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+        TabStop = false;
+        Size = new Size(size, size);
+        MinimumSize = new Size(size, size);
+        MaximumSize = new Size(size, size);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CardBack));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        var tileRect = new Rectangle(1, 1, Width - 3, Height - 3);
+        int radius = Math.Max(10, Width / 4);
+
+        switch (_kind)
+        {
+            case FeatureIconKind.BrandShieldDrive:
+            {
+                using GraphicsPath tilePath = UiGraphics.CreateRoundedPath(tileRect, radius);
+                using var grad = new LinearGradientBrush(
+                    tileRect,
+                    Color.FromArgb(59, 130, 246),
+                    Color.FromArgb(29, 78, 216),
+                    LinearGradientMode.ForwardDiagonal);
+                g.FillPath(grad, tilePath);
+                DrawShieldGlyph(g, tileRect, Color.White, fill: true, drawCheck: false);
+                // Small drive badge at bottom-right
+                var drv = new Rectangle(tileRect.Left + (tileRect.Width * 52 / 100), tileRect.Top + (tileRect.Height * 56 / 100), tileRect.Width * 30 / 100, tileRect.Height * 22 / 100);
+                using var bluePen = new Pen(Color.FromArgb(29, 78, 216), 1.6f);
+                using var whiteBrush = new SolidBrush(Color.White);
+                g.FillRectangle(whiteBrush, drv);
+                g.DrawRectangle(bluePen, drv);
+                break;
+            }
+
+            case FeatureIconKind.ShieldCheck:
+            {
+                FillSoftTile(g, tileRect, radius, Color.FromArgb(219, 234, 254));
+                DrawShieldGlyph(g, tileRect, UiTheme.BrandAccent, fill: true, drawCheck: true);
+                break;
+            }
+
+            case FeatureIconKind.UsbDrive:
+            {
+                FillSoftTile(g, tileRect, radius, Color.FromArgb(204, 251, 241));
+                Color teal = Color.FromArgb(13, 148, 136);
+                int cx = tileRect.Left + (tileRect.Width / 2);
+                int plugW = Math.Max(10, tileRect.Width * 28 / 100);
+                int plugH = Math.Max(7, tileRect.Height * 16 / 100);
+                int bodyW = Math.Max(14, tileRect.Width * 38 / 100);
+                int bodyH = Math.Max(16, tileRect.Height * 38 / 100);
+                int topY = tileRect.Top + (tileRect.Height * 22 / 100);
+
+                using var plugPen = new Pen(teal, 1.8f);
+                g.DrawRectangle(plugPen, cx - (plugW / 2), topY, plugW, plugH);
+                g.DrawLine(plugPen, cx - 3, topY + 3, cx - 3, topY + plugH - 2);
+                g.DrawLine(plugPen, cx + 3, topY + 3, cx + 3, topY + plugH - 2);
+
+                var bodyRect = new Rectangle(cx - (bodyW / 2), topY + plugH, bodyW, bodyH);
+                using GraphicsPath bodyPath = UiGraphics.CreateRoundedPath(bodyRect, 4);
+                using var bodyBrush = new SolidBrush(teal);
+                g.FillPath(bodyBrush, bodyPath);
+                break;
+            }
+
+            case FeatureIconKind.SafeInspect:
+            {
+                FillSoftTile(g, tileRect, radius, Color.FromArgb(209, 250, 229));
+                DrawShieldGlyph(g, tileRect, Color.FromArgb(5, 150, 105), fill: true, drawCheck: true);
+                break;
+            }
+
+            case FeatureIconKind.Toolbox:
+            case FeatureIconKind.ArchiveBox:
+            default:
+            {
+                FillSoftTile(g, tileRect, radius, Color.FromArgb(241, 245, 249));
+                Color slate = Color.FromArgb(71, 85, 105);
+                int w = Math.Max(18, tileRect.Width * 48 / 100);
+                int h = Math.Max(14, tileRect.Height * 36 / 100);
+                int left = tileRect.Left + ((tileRect.Width - w) / 2);
+                int top = tileRect.Top + ((tileRect.Height - h) / 2) + 2;
+
+                using var brush = new SolidBrush(slate);
+                using var whitePen = new Pen(Color.White, 1.8f);
+                var lidRect = new Rectangle(left - 1, top - 5, w + 2, 5);
+                var boxRect = new Rectangle(left, top + 1, w, h - 2);
+                g.FillRectangle(brush, lidRect);
+                using GraphicsPath boxPath = UiGraphics.CreateRoundedPath(boxRect, 3);
+                g.FillPath(brush, boxPath);
+                int handleW = Math.Max(6, w / 3);
+                g.DrawLine(whitePen, left + ((w - handleW) / 2), top + (h / 2), left + ((w + handleW) / 2), top + (h / 2));
+                break;
+            }
+        }
+    }
+
+    private static void FillSoftTile(Graphics g, Rectangle rect, int radius, Color fill)
+    {
+        using GraphicsPath path = UiGraphics.CreateRoundedPath(rect, radius);
+        using var brush = new SolidBrush(fill);
+        g.FillPath(brush, path);
+    }
+
+    private static void DrawShieldGlyph(Graphics g, Rectangle tile, Color color, bool fill, bool drawCheck)
+    {
+        float cx = tile.Left + (tile.Width / 2f);
+        float top = tile.Top + (tile.Height * 0.22f);
+        float bottom = tile.Top + (tile.Height * 0.78f);
+        float halfW = tile.Width * 0.23f;
+
+        using var shield = new GraphicsPath();
+        shield.AddLines(
+        [
+            new PointF(cx, top),
+            new PointF(cx + halfW, top + (tile.Height * 0.08f)),
+            new PointF(cx + halfW, top + (tile.Height * 0.30f)),
+            new PointF(cx, bottom),
+            new PointF(cx - halfW, top + (tile.Height * 0.30f)),
+            new PointF(cx - halfW, top + (tile.Height * 0.08f)),
+        ]);
+        shield.CloseFigure();
+
+        if (fill)
+        {
+            using var b = new SolidBrush(color);
+            g.FillPath(b, shield);
+        }
+        else
+        {
+            using var p = new Pen(color, 2f);
+            g.DrawPath(p, shield);
+        }
+
+        if (drawCheck)
+        {
+            float cy = (top + bottom) * 0.50f;
+            using var checkPen = new Pen(Color.White, 2.2f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round
+            };
+            g.DrawLines(
+                checkPen,
+                [
+                    new PointF(cx - (halfW * 0.42f), cy),
+                    new PointF(cx - (halfW * 0.08f), cy + (halfW * 0.34f)),
+                    new PointF(cx + (halfW * 0.48f), cy - (halfW * 0.28f))
+                ]);
+        }
+    }
 }
 
 /// <summary>
@@ -47,9 +896,10 @@ public static class UiLayoutHelper
                 return;
             }
 
+            int scrollReserve = scrollHost.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 4;
             int usableWidth = Math.Max(
                 200,
-                scrollHost.ClientSize.Width - scrollHost.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 6);
+                scrollHost.ClientSize.Width - scrollHost.Padding.Horizontal - scrollReserve - 4);
 
             scrollHost.SuspendLayout();
             try
@@ -93,8 +943,8 @@ public static class UiLayoutHelper
             return;
         }
 
-        int borderAllowance = control is UserControl or Panel { BorderStyle: not BorderStyle.None } or TableLayoutPanel { BorderStyle: not BorderStyle.None }
-            ? 6
+        int borderAllowance = control is UserControl or ModernCardPanel or ModernCardTable or Panel { BorderStyle: not BorderStyle.None } or TableLayoutPanel { BorderStyle: not BorderStyle.None }
+            ? 4
             : 0;
         int innerWidth = Math.Max(80, selfMaxWidth - control.Padding.Horizontal - borderAllowance);
 
@@ -168,13 +1018,18 @@ public static class UiLayoutHelper
 
 /// <summary>
 /// 双端共用向导外壳控件（PLAN.md §1.5、TASKS.md T15）。
-/// 顶部显示任务标题与步骤，中间为自适应滚动内容区，底部固定“取消 / 上一步 / 下一步”栏。
-/// 写盘开始后调用 <see cref="LockNavigationDuringWrite"/> 立即隐藏“上一步”；确认页默认聚焦“取消”。
+/// 顶部内嵌与原型图 2 一致的圆角胶囊步骤指示条（Stepper Pill Bar），中间为自适应内容区，底部为现代圆角按钮操作栏。
 /// </summary>
-public sealed class WizardShellControl : UserControl
+public sealed partial class WizardShellControl : UserControl
 {
-    private readonly Label _titleLabel;
-    private readonly Label _stepLabel;
+    [GeneratedRegex(@"第\s*(\d+)\s*(?:/|步.*共)\s*(\d+)\s*步[：:\s]*(.*)$", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberedStepRegex();
+
+    private readonly StepperHeaderCard _stepperHeader;
+    private string _headerTitle = "SysBack";
+    private string _rawStepText = string.Empty;
+    private IReadOnlyList<string>? _explicitStepTitles;
+    private int _explicitActiveStepOneBased;
 
     public WizardShellControl()
     {
@@ -182,46 +1037,19 @@ public sealed class WizardShellControl : UserControl
         MinimumSize = Size.Empty;
         BackColor = UiTheme.CanvasBack;
 
-        var headerLayout = new TableLayoutPanel
+        var topHost = new Panel
         {
             Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 1,
-            RowCount = 2,
-            Padding = new Padding(20, 14, 20, 12),
-            BackColor = UiTheme.HeaderFooterBack,
+            Height = 70,
+            Padding = new Padding(22, 12, 22, 4),
+            BackColor = UiTheme.CanvasBack,
         };
-        headerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        headerLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        headerLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _titleLabel = new Label
+        _stepperHeader = new StepperHeaderCard
         {
-            AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.25f, FontStyle.Bold),
-            ForeColor = UiTheme.TextPrimary,
-            Text = "SysBack",
-            Margin = new Padding(0, 0, 0, 4),
+            Dock = DockStyle.Fill,
         };
-
-        _stepLabel = new Label
-        {
-            AutoSize = true,
-            ForeColor = UiTheme.TextSecondary,
-            Text = string.Empty,
-            Margin = Padding.Empty,
-        };
-
-        headerLayout.Controls.Add(_titleLabel, 0, 0);
-        headerLayout.Controls.Add(_stepLabel, 0, 1);
-
-        var topDivider = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 1,
-            BackColor = UiTheme.DividerLine,
-        };
+        topHost.Controls.Add(_stepperHeader);
 
         var bottomDivider = new Panel
         {
@@ -237,7 +1065,7 @@ public sealed class WizardShellControl : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 4,
             RowCount = 1,
-            Padding = new Padding(20, 10, 20, 12),
+            Padding = new Padding(22, 10, 22, 12),
             BackColor = UiTheme.HeaderFooterBack,
         };
         FooterPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -246,9 +1074,9 @@ public sealed class WizardShellControl : UserControl
         FooterPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         FooterPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        CancelButton = CreateActionButton("取消(&C)", tabIndex: 0, isPrimary: false);
-        BackButton = CreateActionButton("上一步(&B)", tabIndex: 1, isPrimary: false);
-        NextButton = CreateActionButton("下一步(&N)", tabIndex: 2, isPrimary: true);
+        CancelButton = CreateActionButton("取消(&C)", tabIndex: 0, kind: ModernButtonKind.Secondary);
+        BackButton = CreateActionButton("上一步(&B)", tabIndex: 1, kind: ModernButtonKind.Secondary);
+        NextButton = CreateActionButton("下一步(&N)", tabIndex: 2, kind: ModernButtonKind.AutoPrimary);
 
         FooterPanel.Controls.Add(CancelButton, 0, 0);
         FooterPanel.Controls.Add(new Panel { Width = 1, Height = 1, Margin = Padding.Empty }, 1, 0);
@@ -260,15 +1088,21 @@ public sealed class WizardShellControl : UserControl
             Dock = DockStyle.Fill,
             AutoScroll = true,
             BackColor = UiTheme.CanvasBack,
-            Padding = new Padding(20, 14, 20, 14),
+            Padding = new Padding(22, 8, 22, 10),
         };
         UiLayoutHelper.AttachAutoScrollReflow(BodyPanel);
 
+        FontChanged += (_, _) =>
+        {
+            topHost.Height = Math.Max(66, (Font.Height * 3) + 16);
+            RefreshStepperHeader();
+        };
+
         Controls.Add(BodyPanel);
-        Controls.Add(topDivider);
-        Controls.Add(headerLayout);
+        Controls.Add(topHost);
         Controls.Add(bottomDivider);
         Controls.Add(FooterPanel);
+        RefreshStepperHeader();
     }
 
     public Panel BodyPanel { get; }
@@ -284,15 +1118,31 @@ public sealed class WizardShellControl : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string HeaderTitle
     {
-        get => _titleLabel.Text;
-        set => _titleLabel.Text = value ?? string.Empty;
+        get => _headerTitle;
+        set
+        {
+            _headerTitle = value ?? string.Empty;
+            RefreshStepperHeader();
+        }
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string StepText
     {
-        get => _stepLabel.Text;
-        set => _stepLabel.Text = value ?? string.Empty;
+        get => _rawStepText;
+        set
+        {
+            _rawStepText = value ?? string.Empty;
+            RefreshStepperHeader();
+        }
+    }
+
+    /// <summary>显式配置横向胶囊步骤条（例如 ["准备启动文件", "选择 U 盘", "确认制作"]）。</summary>
+    public void SetStepDefinitions(IReadOnlyList<string>? stepTitles, int activeStepOneBased = 1)
+    {
+        _explicitStepTitles = stepTitles;
+        _explicitActiveStepOneBased = activeStepOneBased;
+        RefreshStepperHeader();
     }
 
     /// <summary>配置确认页防误触焦点：清空窗体默认回车按钮并将键盘焦点锁定在“取消”。</summary>
@@ -320,18 +1170,281 @@ public sealed class WizardShellControl : UserControl
         BackButton.Visible = false;
     }
 
-    private Button CreateActionButton(string text, int tabIndex, bool isPrimary) =>
-        new()
+    private void RefreshStepperHeader()
+    {
+        if (_explicitStepTitles is { Count: > 0 } explicitSteps && _explicitActiveStepOneBased > 0)
+        {
+            _stepperHeader.UpdateState(_headerTitle, _rawStepText, explicitSteps, _explicitActiveStepOneBased);
+            return;
+        }
+
+        Match m = NumberedStepRegex().Match(_rawStepText);
+        if (m.Success
+            && int.TryParse(m.Groups[1].Value, out int cur)
+            && int.TryParse(m.Groups[2].Value, out int total)
+            && total is >= 2 and <= 6
+            && cur >= 1
+            && cur <= total)
+        {
+            string activeDesc = m.Groups[3].Value.Trim();
+            var generated = new string[total];
+            for (int i = 0; i < total; i++)
+            {
+                int num = i + 1;
+                generated[i] = (num == cur && !string.IsNullOrEmpty(activeDesc))
+                    ? activeDesc
+                    : $"步骤 {num}";
+            }
+
+            _stepperHeader.UpdateState(_headerTitle, _rawStepText, generated, cur);
+            return;
+        }
+
+        _stepperHeader.UpdateState(_headerTitle, _rawStepText, steps: null, activeOneBased: 0);
+    }
+
+    private static ModernButton CreateActionButton(string text, int tabIndex, ModernButtonKind kind) =>
+        new(kind)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(102, 36),
-            Padding = new Padding(14, 5, 14, 5),
-            Margin = new Padding(6, 0, 6, 0),
-            Font = isPrimary ? new Font(Font, FontStyle.Bold) : Font,
+            MinimumSize = new Size(106, 36),
+            Padding = new Padding(16, 6, 16, 6),
+            Margin = new Padding(tabIndex == 0 ? 0 : 8, 0, 0, 0),
             Text = text,
             TabIndex = tabIndex,
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true,
         };
+
+    private sealed class StepperHeaderCard : Control
+    {
+        private string _title = string.Empty;
+        private string _subtitle = string.Empty;
+        private IReadOnlyList<string>? _steps;
+        private int _activeOneBased;
+
+        public StepperHeaderCard()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw
+                | ControlStyles.UserPaint,
+                true);
+            TabStop = false;
+        }
+
+        public void UpdateState(string title, string subtitle, IReadOnlyList<string>? steps, int activeOneBased)
+        {
+            _title = title;
+            _subtitle = subtitle;
+            _steps = steps;
+            _activeOneBased = activeOneBased;
+            AccessibleName = string.IsNullOrWhiteSpace(subtitle) ? title : $"{title} - {subtitle}";
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack));
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            UiGraphics.DrawRoundedCard(g, ClientRectangle, 10, Color.White, UiTheme.CardBorder);
+
+            if (_steps is { Count: >= 2 } steps && _activeOneBased >= 1)
+            {
+                DrawHorizontalStepper(g, steps, _activeOneBased);
+                return;
+            }
+
+            // Single-line / non-stepped header (e.g. Completed, Executing, Error, Backup Manager, More Tools)
+            using var titleFont = new Font(Font.FontFamily, Font.Size * 1.12f, FontStyle.Bold);
+            var inner = Rectangle.Inflate(ClientRectangle, -16, -6);
+
+            if (string.IsNullOrWhiteSpace(_subtitle))
+            {
+                TextRenderer.DrawText(
+                    g,
+                    _title,
+                    titleFont,
+                    inner,
+                    UiTheme.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            else
+            {
+                Size titleSz = TextRenderer.MeasureText(g, _title, titleFont, inner.Size, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                var titleRect = new Rectangle(inner.Left, inner.Top, Math.Min(inner.Width, titleSz.Width + 8), inner.Height);
+                TextRenderer.DrawText(
+                    g,
+                    _title,
+                    titleFont,
+                    titleRect,
+                    UiTheme.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+                int subLeft = titleRect.Right + 12;
+                if (subLeft < inner.Right - 40)
+                {
+                    using var divPen = new Pen(UiTheme.DividerLine, 1f);
+                    g.DrawLine(divPen, titleRect.Right + 4, inner.Top + 8, titleRect.Right + 4, inner.Bottom - 8);
+                    var subRect = new Rectangle(subLeft, inner.Top, inner.Right - subLeft, inner.Height);
+                    TextRenderer.DrawText(
+                        g,
+                        _subtitle,
+                        Font,
+                        subRect,
+                        UiTheme.TextSecondary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+            }
+        }
+
+        private void DrawHorizontalStepper(Graphics g, IReadOnlyList<string> steps, int activeOneBased)
+        {
+            var inner = Rectangle.Inflate(ClientRectangle, -16, -6);
+            using var boldFont = new Font(Font.FontFamily, Font.Size, FontStyle.Bold);
+            using var regFont = new Font(Font.FontFamily, Font.Size, FontStyle.Regular);
+
+            // Left title badge + centered/right horizontal pill stepper
+            Size titleMeasure = TextRenderer.MeasureText(g, _title, boldFont, inner.Size, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            int titleW = Math.Min(inner.Width / 3, titleMeasure.Width + 8);
+            var titleRect = new Rectangle(inner.Left, inner.Top, titleW, inner.Height);
+            TextRenderer.DrawText(
+                g,
+                _title,
+                boldFont,
+                titleRect,
+                UiTheme.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            int stepperLeft = titleRect.Right + 16;
+            int availW = Math.Max(100, inner.Right - stepperLeft);
+
+            // Measure each step item width
+            int count = steps.Count;
+            var itemLabels = new string[count];
+            var itemWidths = new int[count];
+            int totalItemsW = 0;
+            int pillH = Math.Min(inner.Height - 4, Math.Max(28, Font.Height + 12));
+
+            for (int i = 0; i < count; i++)
+            {
+                string raw = steps[i].Trim();
+                bool hasNumPrefix = raw.Length >= 2 && char.IsAsciiDigit(raw[0]) && raw[1] is '.' or '、';
+                string label = hasNumPrefix ? raw : $"{i + 1}. {raw}";
+                itemLabels[i] = label;
+
+                bool isActive = (i + 1) == activeOneBased;
+                Size sz = TextRenderer.MeasureText(
+                    g,
+                    label,
+                    isActive ? boldFont : regFont,
+                    new Size(availW, pillH),
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                int iconAllowance = isActive ? 28 : 26;
+                itemWidths[i] = Math.Min(availW / count + 60, sz.Width + iconAllowance);
+                totalItemsW += itemWidths[i];
+            }
+
+            int connectorGap = count > 1
+                ? Math.Clamp((availW - totalItemsW) / (count - 1), 10, 44)
+                : 0;
+            int totalStepperW = totalItemsW + (connectorGap * Math.Max(0, count - 1));
+            int startX = stepperLeft + Math.Max(0, (availW - totalStepperW) / 2);
+            int centerY = inner.Top + (inner.Height / 2);
+
+            int x = startX;
+            for (int i = 0; i < count; i++)
+            {
+                int stepNum = i + 1;
+                bool isDone = stepNum < activeOneBased;
+                bool isActive = stepNum == activeOneBased;
+                int w = itemWidths[i];
+                var pillRect = new Rectangle(x, centerY - (pillH / 2), w, pillH);
+
+                if (isActive)
+                {
+                    using GraphicsPath activePath = UiGraphics.CreateRoundedPath(pillRect, pillH / 2);
+                    using (var fill = new SolidBrush(UiTheme.BrandAccent))
+                    {
+                        g.FillPath(fill, activePath);
+                    }
+
+                    // Small white radio dot inside active pill (matching Prototype 2)
+                    int dotSz = 8;
+                    using (var whiteBrush = new SolidBrush(Color.White))
+                    {
+                        g.FillEllipse(whiteBrush, pillRect.Left + 10, centerY - (dotSz / 2), dotSz, dotSz);
+                    }
+
+                    var txtRect = new Rectangle(pillRect.Left + 22, pillRect.Top, Math.Max(10, pillRect.Width - 28), pillRect.Height);
+                    TextRenderer.DrawText(
+                        g,
+                        itemLabels[i],
+                        boldFont,
+                        txtRect,
+                        Color.White,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+                else
+                {
+                    int circleSz = 18;
+                    var circleRect = new Rectangle(pillRect.Left + 2, centerY - (circleSz / 2), circleSz, circleSz);
+                    Color circleFill = isDone ? UiTheme.BrandAccent : Color.FromArgb(226, 232, 240);
+                    using (var cb = new SolidBrush(circleFill))
+                    {
+                        g.FillEllipse(cb, circleRect);
+                    }
+
+                    if (isDone)
+                    {
+                        using var checkPen = new Pen(Color.White, 1.8f)
+                        {
+                            StartCap = LineCap.Round,
+                            EndCap = LineCap.Round,
+                            LineJoin = LineJoin.Round
+                        };
+                        g.DrawLines(
+                            checkPen,
+                            [
+                                new PointF(circleRect.Left + 4.5f, centerY + 0.5f),
+                                new PointF(circleRect.Left + 8.0f, centerY + 3.8f),
+                                new PointF(circleRect.Right - 4.2f, centerY - 3.5f)
+                            ]);
+                    }
+                    else
+                    {
+                        using var numFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.Size * 0.82f), FontStyle.Bold);
+                        TextRenderer.DrawText(
+                            g,
+                            stepNum.ToString(),
+                            numFont,
+                            circleRect,
+                            UiTheme.TextSecondary,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                    }
+
+                    var txtRect = new Rectangle(circleRect.Right + 6, pillRect.Top, Math.Max(10, pillRect.Right - circleRect.Right - 6), pillRect.Height);
+                    TextRenderer.DrawText(
+                        g,
+                        itemLabels[i],
+                        isDone ? boldFont : regFont,
+                        txtRect,
+                        isDone ? UiTheme.TextPrimary : UiTheme.TextSecondary,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+
+                x += w;
+                if (i < count - 1 && connectorGap >= 10)
+                {
+                    Color lineColor = isDone ? Color.FromArgb(147, 197, 253) : UiTheme.DividerLine;
+                    using var connPen = new Pen(lineColor, 1.5f);
+                    g.DrawLine(connPen, x + 4, centerY, x + connectorGap - 4, centerY);
+                    x += connectorGap;
+                }
+            }
+        }
+    }
 }

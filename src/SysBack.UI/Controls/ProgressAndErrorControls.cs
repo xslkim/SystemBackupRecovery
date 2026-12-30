@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using SysBack.Core.Text;
 
@@ -15,28 +16,35 @@ public enum ProgressBannerMode
 public sealed record ProgressStageBadge(string Title, bool IsCompleted, bool IsActive);
 
 /// <summary>
-/// 长耗时操作与网络下载进度展示控件（PLAN.md §1.5、§6.3；TASKS.md T15）。
-/// 突出显示大号百分比数字、当前步骤、已下载/处理流量指标、剩余/已用时间及分阶段路线，彻底杜绝自动换行裁切。
+/// 现代圆角长耗时操作与网络下载进度展示卡片控件（PLAN.md §1.5、§6.3；TASKS.md T15）。
+/// 突出显示大号百分比数字、现代抗锯齿胶囊进度条、流量指标、剩余/已用时间及分阶段路线。
 /// </summary>
 public sealed class OperationProgressControl : UserControl
 {
-    private readonly Panel _bannerCard;
+    private readonly ModernCardPanel _bannerCard;
     private readonly Label _warningBannerLabel;
     private readonly Label _degradedJournalBannerLabel;
     private readonly Label _stepTitleLabel;
     private readonly Label _bigPercentLabel;
     private readonly Label _statusDetailLabel;
-    private readonly ProgressBar _progressBar;
+    private readonly SleekProgressBar _sleekBar;
     private readonly FlowLayoutPanel _stagesPanel;
 
     public OperationProgressControl()
     {
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        BorderStyle = BorderStyle.FixedSingle;
+        BorderStyle = BorderStyle.None;
         BackColor = UiTheme.CardBack;
-        Padding = new Padding(16, 14, 16, 14);
+        Padding = new Padding(18, 14, 18, 14);
         Margin = new Padding(0, 0, 0, 10);
 
         var layout = new TableLayoutPanel
@@ -44,6 +52,7 @@ public sealed class OperationProgressControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 1,
             RowCount = 6,
         };
@@ -53,14 +62,17 @@ public sealed class OperationProgressControl : UserControl
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
 
-        _bannerCard = new Panel
+        _bannerCard = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BackColor = UiTheme.WarnBannerBack,
-            Padding = new Padding(10, 8, 10, 8),
-            Margin = new Padding(0, 0, 0, 10),
+            CornerRadius = 8,
+            CardFillColor = UiTheme.WarnBannerBack,
+            BorderColor = UiTheme.WarnBannerBorder,
+            LeftAccentColor = UiTheme.AmberAccent,
+            Padding = new Padding(14, 8, 12, 8),
+            Margin = new Padding(0, 0, 0, 12),
         };
 
         _warningBannerLabel = new Label
@@ -68,6 +80,7 @@ public sealed class OperationProgressControl : UserControl
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.WarnBannerFore,
+            BackColor = Color.Transparent,
             Text = $"[!] {UiTerminologyCatalog.PowerDoNotInterruptWarning}",
             Margin = Padding.Empty,
         };
@@ -78,6 +91,7 @@ public sealed class OperationProgressControl : UserControl
             AutoSize = true,
             Visible = false,
             ForeColor = UiTheme.WarnBannerFore,
+            BackColor = Color.Transparent,
             Text = $"[!] {UiTerminologyCatalog.JournalDegradedBanner}",
             Margin = new Padding(0, 0, 0, 8),
         };
@@ -87,9 +101,10 @@ public sealed class OperationProgressControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 2,
             RowCount = 1,
-            Margin = new Padding(0, 2, 0, 6),
+            Margin = new Padding(0, 2, 0, 8),
         };
         headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -101,6 +116,7 @@ public sealed class OperationProgressControl : UserControl
             Anchor = AnchorStyles.Left,
             Font = new Font(Font.FontFamily, Font.Size * 1.1f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Margin = new Padding(0, 4, 12, 2),
         };
 
@@ -110,6 +126,7 @@ public sealed class OperationProgressControl : UserControl
             Anchor = AnchorStyles.Right,
             Font = new Font(Font.FontFamily, Font.Size * 1.65f, FontStyle.Bold),
             ForeColor = UiTheme.BrandAccent,
+            BackColor = Color.Transparent,
             Text = "0%",
             Margin = new Padding(8, 0, 0, 0),
         };
@@ -117,19 +134,18 @@ public sealed class OperationProgressControl : UserControl
         headerRow.Controls.Add(_stepTitleLabel, 0, 0);
         headerRow.Controls.Add(_bigPercentLabel, 1, 0);
 
-        _progressBar = new ProgressBar
+        _sleekBar = new SleekProgressBar
         {
             Dock = DockStyle.Top,
-            Height = 26,
-            Minimum = 0,
-            Maximum = 100,
-            Margin = new Padding(0, 2, 0, 8),
+            Height = 14,
+            Margin = new Padding(0, 2, 0, 10),
         };
 
         _statusDetailLabel = new Label
         {
             AutoSize = true,
             ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 4),
         };
 
@@ -138,15 +154,16 @@ public sealed class OperationProgressControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             WrapContents = true,
             Visible = false,
-            Margin = new Padding(0, 6, 0, 0),
+            Margin = new Padding(0, 8, 0, 0),
         };
 
         layout.Controls.Add(_bannerCard, 0, 0);
         layout.Controls.Add(_degradedJournalBannerLabel, 0, 1);
         layout.Controls.Add(headerRow, 0, 2);
-        layout.Controls.Add(_progressBar, 0, 3);
+        layout.Controls.Add(_sleekBar, 0, 3);
         layout.Controls.Add(_statusDetailLabel, 0, 4);
         layout.Controls.Add(_stagesPanel, 0, 5);
 
@@ -185,7 +202,7 @@ public sealed class OperationProgressControl : UserControl
         ProgressBannerMode bannerMode = ProgressBannerMode.DiskWriteDoNotPowerOff,
         bool isDegradedJournal = false)
     {
-        if (IsDisposed || Disposing || _progressBar.IsDisposed)
+        if (IsDisposed || Disposing || _sleekBar.IsDisposed)
         {
             return;
         }
@@ -223,8 +240,7 @@ public sealed class OperationProgressControl : UserControl
         if (percent is int p)
         {
             int clamped = Math.Clamp(p, 0, 100);
-            _progressBar.Style = ProgressBarStyle.Continuous;
-            _progressBar.Value = clamped;
+            _sleekBar.SetPercent(clamped);
             _bigPercentLabel.Text = $"{clamped}%";
 
             var parts = new List<string>(3) { $"已完成 {clamped}%" };
@@ -241,7 +257,7 @@ public sealed class OperationProgressControl : UserControl
         }
         else
         {
-            _progressBar.Style = ProgressBarStyle.Marquee;
+            _sleekBar.SetPercent(null);
             _bigPercentLabel.Text = "进行中";
             var parts = new List<string>(2);
             if (!string.IsNullOrWhiteSpace(transferMetricsText))
@@ -271,24 +287,37 @@ public sealed class OperationProgressControl : UserControl
         }
     }
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+        UiGraphics.DrawRoundedCard(e.Graphics, ClientRectangle, 10, UiTheme.CardBack, UiTheme.CardBorder);
+    }
+
     private void ApplyBannerStyle(ProgressBannerMode mode)
     {
         switch (mode)
         {
             case ProgressBannerMode.NetworkDownload:
-                _bannerCard.BackColor = UiTheme.WarnBannerBack;
-                _warningBannerLabel.ForeColor = UiTheme.WarnBannerFore;
+                _bannerCard.CardFillColor = UiTheme.BrandSoftBack;
+                _bannerCard.BorderColor = UiTheme.CardHoverBorder;
+                _bannerCard.LeftAccentColor = UiTheme.BrandAccent;
+                _warningBannerLabel.ForeColor = UiTheme.BrandAccentPressed;
                 _warningBannerLabel.Text = "[!] 正在从微软官方地址下载与配置启动组件，请保持联网，不要关闭窗口。";
                 break;
 
             case ProgressBannerMode.ReadOnlyVerification:
-                _bannerCard.BackColor = UiTheme.SafeBannerBack;
+                _bannerCard.CardFillColor = UiTheme.SafeBannerBack;
+                _bannerCard.BorderColor = UiTheme.SafeBannerBorder;
+                _bannerCard.LeftAccentColor = UiTheme.EmeraldAccent;
                 _warningBannerLabel.ForeColor = UiTheme.SafeBannerFore;
                 _warningBannerLabel.Text = "[✓] 正在顺序读取并核对文件完整性（只读检查，不会改动任何硬盘）。";
                 break;
 
             default:
-                _bannerCard.BackColor = UiTheme.WarnBannerBack;
+                _bannerCard.CardFillColor = UiTheme.WarnBannerBack;
+                _bannerCard.BorderColor = UiTheme.WarnBannerBorder;
+                _bannerCard.LeftAccentColor = UiTheme.AmberAccent;
                 _warningBannerLabel.ForeColor = UiTheme.WarnBannerFore;
                 _warningBannerLabel.Text = $"[!] {UiTerminologyCatalog.PowerDoNotInterruptWarning}";
                 break;
@@ -322,6 +351,7 @@ public sealed class OperationProgressControl : UserControl
                     : s.IsActive
                         ? UiTheme.BrandAccent
                         : UiTheme.TextSecondary,
+                BackColor = Color.Transparent,
                 Text = $"{mark} {s.Title}",
                 Margin = new Padding(0, 2, 16, 2),
             };
@@ -331,10 +361,66 @@ public sealed class OperationProgressControl : UserControl
         _stagesPanel.Visible = true;
         _stagesPanel.ResumeLayout();
     }
+
+    private sealed class SleekProgressBar : Control
+    {
+        private int? _percent = 0;
+
+        public SleekProgressBar()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw
+                | ControlStyles.UserPaint,
+                true);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.ProgressBar;
+        }
+
+        public void SetPercent(int? percent)
+        {
+            _percent = percent;
+            AccessibleDescription = percent is int p ? $"{p}%" : "进行中";
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CardBack));
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var trackRect = new Rectangle(0, 1, Math.Max(12, Width - 1), Math.Max(8, Height - 3));
+            int radius = trackRect.Height / 2;
+
+            using (GraphicsPath trackPath = UiGraphics.CreateRoundedPath(trackRect, radius))
+            using (var trackBrush = new SolidBrush(Color.FromArgb(226, 232, 240)))
+            {
+                g.FillPath(trackBrush, trackPath);
+            }
+
+            int fillPct = _percent ?? 45;
+            if (fillPct > 0)
+            {
+                int fillW = Math.Max(trackRect.Height, (int)Math.Round(trackRect.Width * (fillPct / 100.0)));
+                fillW = Math.Min(trackRect.Width, fillW);
+                var fillRect = new Rectangle(trackRect.Left, trackRect.Top, fillW, trackRect.Height);
+
+                using GraphicsPath fillPath = UiGraphics.CreateRoundedPath(fillRect, radius);
+                using var grad = new LinearGradientBrush(
+                    fillRect,
+                    Color.FromArgb(59, 130, 246),
+                    UiTheme.BrandAccent,
+                    LinearGradientMode.Horizontal);
+                g.FillPath(grad, fillPath);
+            }
+        }
+    }
 }
 
 /// <summary>
-/// 统一三段式错误展示控件（原因、硬盘状态、下一步 + 默认聚焦安全按钮 + 折叠“详细信息”）。
+/// 现代圆角三段式错误展示卡片控件（原因、硬盘状态、下一步 + 默认聚焦安全按钮 + 折叠“详细信息”）。
 /// 采用 <c>DockStyle.Top</c> + 动态折行宽度重排架构，100% 根除多行文字裁切底部按钮的问题。
 /// </summary>
 public sealed class StructuredErrorControl : UserControl
@@ -347,12 +433,19 @@ public sealed class StructuredErrorControl : UserControl
         ArgumentNullException.ThrowIfNull(message);
         Message = message;
 
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        BorderStyle = BorderStyle.FixedSingle;
+        BorderStyle = BorderStyle.None;
         BackColor = UiTheme.CardBack;
-        Padding = new Padding(16, 14, 16, 14);
+        Padding = new Padding(18, 14, 18, 14);
         Margin = new Padding(0, 0, 0, 10);
 
         var layout = new TableLayoutPanel
@@ -360,6 +453,7 @@ public sealed class StructuredErrorControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 1,
             RowCount = 6,
         };
@@ -369,20 +463,24 @@ public sealed class StructuredErrorControl : UserControl
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         }
 
-        var titleBanner = new Panel
+        var titleBanner = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BackColor = UiTheme.DangerBannerBack,
-            Padding = new Padding(10, 8, 10, 8),
-            Margin = new Padding(0, 0, 0, 10),
+            CornerRadius = 8,
+            CardFillColor = UiTheme.DangerBannerBack,
+            BorderColor = UiTheme.DangerBannerBorder,
+            LeftAccentColor = UiTheme.DangerAccent,
+            Padding = new Padding(14, 8, 12, 8),
+            Margin = new Padding(0, 0, 0, 12),
         };
         var titleLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font.FontFamily, Font.Size * 1.12f, FontStyle.Bold),
             ForeColor = UiTheme.DangerBannerFore,
+            BackColor = Color.Transparent,
             Text = $"[!] {message.Title}",
             Margin = Padding.Empty,
         };
@@ -404,11 +502,12 @@ public sealed class StructuredErrorControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             WrapContents = true,
             Margin = new Padding(0, 8, 0, 4),
         };
 
-        CancelOrReturnButton = new Button
+        CancelOrReturnButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -417,25 +516,20 @@ public sealed class StructuredErrorControl : UserControl
             Margin = new Padding(0, 4, 10, 4),
             Text = message.CancelOrReturnActionText,
             TabIndex = 0,
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true,
         };
 
-        PrimaryActionButton = new Button
+        PrimaryActionButton = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(124, 36),
             Padding = new Padding(14, 5, 14, 5),
             Margin = new Padding(0, 4, 10, 4),
-            Font = new Font(Font, FontStyle.Bold),
             Text = message.PrimaryActionText,
             TabIndex = 1,
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true,
         };
 
-        _toggleDetailsButton = new Button
+        _toggleDetailsButton = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -444,8 +538,6 @@ public sealed class StructuredErrorControl : UserControl
             Margin = new Padding(0, 4, 0, 4),
             Text = "显示详细信息(&D)",
             TabIndex = 2,
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true,
         };
 
         _technicalDetailsBox = new TextBox
@@ -454,9 +546,11 @@ public sealed class StructuredErrorControl : UserControl
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(248, 250, 252),
             Height = 84,
             Visible = false,
-            Margin = new Padding(0, 6, 0, 0),
+            Margin = new Padding(0, 8, 0, 0),
             Text = message.TechnicalSummary.Replace("\n", Environment.NewLine, StringComparison.Ordinal),
             AccessibleName = "技术诊断详细信息",
         };
@@ -532,12 +626,20 @@ public sealed class StructuredErrorControl : UserControl
         }
     }
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+        UiGraphics.DrawRoundedCard(e.Graphics, ClientRectangle, 10, UiTheme.CardBack, UiTheme.DangerBannerBorder);
+    }
+
     private Label CreateSectionLabel(string heading, string content, Color color, bool bold) =>
         new()
         {
             AutoSize = true,
             Font = bold ? new Font(Font, FontStyle.Bold) : Font,
             ForeColor = color,
+            BackColor = Color.Transparent,
             Text = $"{heading}{content}",
             Margin = new Padding(2, 0, 2, 8),
         };

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Windows.Forms;
 using SysBack.Core.Text;
 
@@ -34,9 +35,9 @@ public sealed record DiskBarSegmentViewModel(
     DiskSegmentImpactKind Impact);
 
 /// <summary>
-/// 磁盘分区条形对比图控件（PLAN.md §1.5、TASKS.md T15）。
-/// 同时通过几何纹理画刷、符号前缀（✕ / ↻ / ✓ / ?）与简体中文状态文字区分影响范围，绝不只靠颜色表达；
-/// 支持键盘左右方向键逐段浏览分区详情。
+/// 现代扁平圆角磁盘分区条形对比图控件（对照原型图 2 重构；PLAN.md §1.5、TASKS.md T15）。
+/// 彻底移除陈旧的网格斜线纹理，改用高辨识度圆角分段条 + 左侧强调色条 + 状态胶囊标签（✕ / ↻ / ✓ / ?），
+/// 同时满足不单靠颜色区分的无障碍原则并支持键盘左右方向键逐段查看。
 /// </summary>
 public sealed class DiskLayoutBarControl : Control
 {
@@ -55,7 +56,9 @@ public sealed class DiskLayoutBarControl : Control
             true);
 
         TabStop = true;
-        Height = 148;
+        Height = 72;
+        BackColor = UiTheme.CardBack;
+        ForeColor = UiTheme.TextPrimary;
         AccessibleRole = AccessibleRole.Diagram;
     }
 
@@ -95,6 +98,7 @@ public sealed class DiskLayoutBarControl : Control
         _segments.Clear();
         _segments.AddRange(segments);
         _selectedIndex = _segments.Count > 0 ? 0 : -1;
+        RecalculatePreferredHeight();
         UpdateAccessibilityMetadata();
         Invalidate();
     }
@@ -115,6 +119,12 @@ public sealed class DiskLayoutBarControl : Control
         }
     }
 
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        RecalculatePreferredHeight();
+    }
+
     protected override bool IsInputKey(Keys keyData) =>
         keyData is Keys.Left or Keys.Right ? true : base.IsInputKey(keyData);
 
@@ -133,6 +143,38 @@ public sealed class DiskLayoutBarControl : Control
         }
     }
 
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        if (_segments.Count <= 1)
+        {
+            return;
+        }
+
+        int pad = 4;
+        int lineHeight = Math.Max(18, Font.Height + 2);
+        int barTop = 2 + lineHeight + 5;
+        int barHeight = Math.Max(36, Font.Height + 20);
+        var barArea = new Rectangle(pad, barTop, Math.Max(40, Width - (2 * pad)), barHeight);
+        int[] widths = CalculateSegmentWidths(barArea.Width, gap: 3);
+
+        int x = barArea.Left;
+        for (int i = 0; i < _segments.Count; i++)
+        {
+            int w = widths[i];
+            if (e.X >= x && e.X <= x + w)
+            {
+                _selectedIndex = i;
+                UpdateAccessibilityMetadata();
+                Invalidate();
+                break;
+            }
+
+            x += w + 3;
+        }
+    }
+
     protected override void OnGotFocus(EventArgs e)
     {
         base.OnGotFocus(e);
@@ -147,54 +189,64 @@ public sealed class DiskLayoutBarControl : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
         Graphics g = e.Graphics;
-        g.Clear(BackColor);
+        Color bg = UiGraphics.ResolveOpaqueParentBackColor(this, BackColor.A == 255 ? BackColor : UiTheme.CardBack);
+        g.Clear(bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        int pad = 8;
-        int lineHeight = Math.Max(20, Font.Height + 4);
+        int pad = 2;
+        int lineHeight = Math.Max(18, Font.Height + 2);
+        int availWidth = Math.Max(40, Width - (2 * pad));
 
-        using var boldFont = new Font(Font, FontStyle.Bold);
+        using var titleFont = new Font(Font.FontFamily, Font.Size, FontStyle.Bold);
+        var titleRect = new Rectangle(pad, 2, availWidth, lineHeight);
         TextRenderer.DrawText(
             g,
             _diskTitle,
-            boldFont,
-            new Rectangle(pad, pad, Math.Max(10, Width - (2 * pad)), lineHeight),
-            ForeColor,
-            TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            titleFont,
+            titleRect,
+            UiTheme.TextPrimary,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        int barTop = pad + lineHeight + 6;
-        int barHeight = Math.Max(46, (lineHeight * 2) + 8);
-        int barWidth = Math.Max(40, Width - (2 * pad));
-
-        if (_segments.Count > 0)
+        if ((Focused || _segments.Count > 2) && !string.IsNullOrEmpty(SelectedSegmentSummaryText))
         {
-            DrawSegments(g, new Rectangle(pad, barTop, barWidth, barHeight));
+            using var hintFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.Size * 0.88f), FontStyle.Regular);
+            TextRenderer.DrawText(
+                g,
+                Focused ? $"←/→ 键切换：{SelectedSegmentSummaryText}" : SelectedSegmentSummaryText,
+                hintFont,
+                titleRect,
+                UiTheme.TextSecondary,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
-        int detailTop = barTop + barHeight + 6;
-        string summary = SelectedSegmentSummaryText;
-        TextRenderer.DrawText(
-            g,
-            $"当前分区（←/→ 键切换）：{summary}",
-            Font,
-            new Rectangle(pad, detailTop, barWidth, lineHeight * 2),
-            ForeColor,
-            TextFormatFlags.Left | TextFormatFlags.WordBreak);
-
-        if (Focused)
+        int barTop = 2 + lineHeight + 5;
+        int barHeight = Math.Max(36, Font.Height + 20);
+        if (_segments.Count > 0)
         {
-            using var focusPen = new Pen(SystemColors.Highlight, 2f);
-            Rectangle focusRect = ClientRectangle;
-            focusRect.Inflate(-1, -1);
-            g.DrawRectangle(focusPen, focusRect);
+            DrawModernSegments(g, new Rectangle(pad, barTop, availWidth, barHeight));
         }
     }
 
-    private void DrawSegments(Graphics g, Rectangle barArea)
+    private void RecalculatePreferredHeight()
+    {
+        int lineHeight = Math.Max(18, Font.Height + 2);
+        int barHeight = Math.Max(36, Font.Height + 20);
+        Height = 2 + lineHeight + 5 + barHeight + 4;
+    }
+
+    private int[] CalculateSegmentWidths(int totalBarWidth, int gap)
     {
         int count = _segments.Count;
-        int minSegWidth = Math.Min(90, Math.Max(32, barArea.Width / Math.Max(1, count)));
+        if (count == 0)
+        {
+            return [];
+        }
+
+        int totalGaps = gap * (count - 1);
+        int usable = Math.Max(count * 28, totalBarWidth - totalGaps);
+        int minSegWidth = Math.Min(110, Math.Max(36, usable / Math.Max(1, count * 2)));
         double totalLogWeight = _segments.Sum(s => Math.Log10(Math.Max(10, s.ProportionalWeight)));
 
         int[] widths = new int[count];
@@ -202,11 +254,11 @@ public sealed class DiskLayoutBarControl : Control
         for (int i = 0; i < count; i++)
         {
             double ratio = Math.Log10(Math.Max(10, _segments[i].ProportionalWeight)) / Math.Max(0.01, totalLogWeight);
-            widths[i] = Math.Max(minSegWidth, (int)Math.Round(barArea.Width * ratio));
+            widths[i] = Math.Max(minSegWidth, (int)Math.Round(usable * ratio));
             allocated += widths[i];
         }
 
-        if (allocated != barArea.Width && count > 0)
+        if (allocated != usable)
         {
             int largestIdx = 0;
             for (int i = 1; i < count; i++)
@@ -217,52 +269,166 @@ public sealed class DiskLayoutBarControl : Control
                 }
             }
 
-            widths[largestIdx] = Math.Max(24, widths[largestIdx] + (barArea.Width - allocated));
+            widths[largestIdx] = Math.Max(28, widths[largestIdx] + (usable - allocated));
         }
 
+        return widths;
+    }
+
+    private void DrawModernSegments(Graphics g, Rectangle barArea)
+    {
+        const int gap = 3;
+        int count = _segments.Count;
+        int[] widths = CalculateSegmentWidths(barArea.Width, gap);
+        int updatedOrder = 0;
         int x = barArea.Left;
+
+        using var labelFont = new Font(Font.FontFamily, Font.Size, FontStyle.Bold);
+        using var pillFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.Size * 0.86f), FontStyle.Bold);
+
         for (int i = 0; i < count; i++)
         {
             DiskBarSegmentViewModel seg = _segments[i];
             DiskSegmentBadgeDescriptor badge = GetVisualBadgeDescriptor(seg.Impact);
-            int w = i == count - 1 ? Math.Max(16, barArea.Right - x) : widths[i];
+            int w = i == count - 1 ? Math.Max(24, barArea.Right - x) : widths[i];
             var rect = new Rectangle(x, barArea.Top, w, barArea.Height);
 
-            using Brush fillBrush = CreatePatternBrush(badge.PatternKind);
-            g.FillRectangle(fillBrush, rect);
+            bool roundLeft = i == 0;
+            bool roundRight = i == count - 1;
+            int currentUpdatedIdx = seg.Impact == DiskSegmentImpactKind.Updated ? updatedOrder++ : 0;
 
-            using var borderPen = new Pen(
-                i == _selectedIndex ? SystemColors.Highlight : SystemColors.WindowFrame,
-                i == _selectedIndex ? 3f : 1.5f);
-            if (badge.PatternKind == DiskSegmentPatternKind.DashedSparse)
+            (Color fill, Color? leftStripe, Color border, Color textColor, Color pillFill, Color pillFore, string shortPillText, bool dashed) =
+                GetSegmentPalette(seg.Impact, currentUpdatedIdx);
+
+            using GraphicsPath segPath = UiGraphics.CreateRoundedPath(
+                rect,
+                radius: 8,
+                topLeft: roundLeft,
+                topRight: roundRight,
+                bottomRight: roundRight,
+                bottomLeft: roundLeft);
+
+            using (var fillBrush = new SolidBrush(fill))
             {
-                borderPen.DashStyle = DashStyle.Dash;
+                g.FillPath(fillBrush, segPath);
             }
 
-            g.DrawRectangle(borderPen, rect);
+            if (leftStripe is Color stripe)
+            {
+                Region prevClip = g.Clip;
+                g.SetClip(segPath, CombineMode.Intersect);
+                using (var stripeBrush = new SolidBrush(stripe))
+                {
+                    g.FillRectangle(stripeBrush, new Rectangle(rect.Left, rect.Top, 5, rect.Height));
+                }
 
-            Rectangle textRect = Rectangle.Inflate(rect, -4, -3);
-            string label = $"{seg.Title} ({seg.CapacityText})\n{badge.ChineseStatusLabel}";
+                g.Clip = prevClip;
+            }
+
+            bool showFocusBorder = Focused && i == _selectedIndex;
+            using (var pen = new Pen(showFocusBorder ? UiTheme.BrandAccent : border, showFocusBorder ? 2f : 1f))
+            {
+                if (dashed && !showFocusBorder)
+                {
+                    pen.DashStyle = DashStyle.Dash;
+                }
+
+                g.DrawPath(pen, segPath);
+            }
+
+            // Draw right-aligned status pill if segment is wide enough, plus left-aligned partition title + capacity
+            int leftPad = leftStripe.HasValue ? 12 : 10;
+            Size pillMeasure = TextRenderer.MeasureText(g, shortPillText, pillFont, rect.Size, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            int pillW = pillMeasure.Width + 14;
+            int pillH = Math.Min(rect.Height - 10, Math.Max(20, pillMeasure.Height + 4));
+            bool hasRoomForPill = rect.Width >= pillW + 110;
+
+            if (hasRoomForPill)
+            {
+                var pillRect = new Rectangle(
+                    rect.Right - pillW - 8,
+                    rect.Top + ((rect.Height - pillH) / 2),
+                    pillW,
+                    pillH);
+                UiGraphics.DrawPillBadge(g, pillRect, pillFill, borderColor: null, shortPillText, pillFont, pillFore);
+            }
+
+            int textRightLimit = hasRoomForPill ? (rect.Right - pillW - 14) : (rect.Right - 6);
+            var textRect = new Rectangle(
+                rect.Left + leftPad,
+                rect.Top,
+                Math.Max(12, textRightLimit - (rect.Left + leftPad)),
+                rect.Height);
+
+            string mainText = hasRoomForPill
+                ? $"{seg.Title} · {seg.CapacityText}"
+                : $"{badge.SymbolPrefix} {seg.Title} ({seg.CapacityText})";
+
             TextRenderer.DrawText(
                 g,
-                label,
-                Font,
+                mainText,
+                labelFont,
                 textRect,
-                SystemColors.ControlText,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.WordBreak);
+                textColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            x += w;
+            x += w + gap;
         }
     }
 
-    private static Brush CreatePatternBrush(DiskSegmentPatternKind patternKind) =>
-        patternKind switch
+    private static (Color Fill, Color? LeftStripe, Color Border, Color TextColor, Color PillFill, Color PillFore, string ShortPill, bool Dashed)
+        GetSegmentPalette(DiskSegmentImpactKind impact, int updatedOrder) =>
+        impact switch
         {
-            DiskSegmentPatternKind.DiagonalCrossStripe => new HatchBrush(HatchStyle.ForwardDiagonal, Color.FromArgb(140, 40, 40), Color.FromArgb(255, 238, 238)),
-            DiskSegmentPatternKind.DottedGrid => new HatchBrush(HatchStyle.DottedGrid, Color.FromArgb(145, 105, 10), Color.FromArgb(255, 248, 224)),
-            DiskSegmentPatternKind.SolidDoubleFrame => new SolidBrush(Color.FromArgb(236, 248, 238)),
-            DiskSegmentPatternKind.DashedSparse => new HatchBrush(HatchStyle.Percent20, Color.FromArgb(100, 100, 100), Color.FromArgb(242, 242, 242)),
-            _ => new SolidBrush(SystemColors.Window),
+            DiskSegmentImpactKind.Cleared => (
+                Fill: Color.FromArgb(254, 226, 226),
+                LeftStripe: Color.FromArgb(239, 68, 68),
+                Border: Color.FromArgb(252, 165, 165),
+                TextColor: Color.FromArgb(127, 29, 29),
+                PillFill: Color.FromArgb(254, 202, 202),
+                PillFore: Color.FromArgb(153, 27, 27),
+                ShortPill: "✕ 将被清空",
+                Dashed: false),
+
+            DiskSegmentImpactKind.Updated when updatedOrder == 0 => (
+                Fill: Color.FromArgb(37, 99, 235),
+                LeftStripe: null,
+                Border: Color.FromArgb(29, 78, 216),
+                TextColor: Color.White,
+                PillFill: Color.FromArgb(30, 64, 175),
+                PillFore: Color.FromArgb(239, 246, 255),
+                ShortPill: "↻ 新建/更新",
+                Dashed: false),
+
+            DiskSegmentImpactKind.Updated => (
+                Fill: Color.FromArgb(13, 148, 136),
+                LeftStripe: null,
+                Border: Color.FromArgb(15, 118, 110),
+                TextColor: Color.White,
+                PillFill: Color.FromArgb(17, 94, 89),
+                PillFore: Color.FromArgb(240, 253, 250),
+                ShortPill: "↻ 可正常存文件",
+                Dashed: false),
+
+            DiskSegmentImpactKind.Preserved => (
+                Fill: Color.FromArgb(220, 252, 231),
+                LeftStripe: Color.FromArgb(22, 163, 74),
+                Border: Color.FromArgb(134, 239, 172),
+                TextColor: Color.FromArgb(20, 83, 45),
+                PillFill: Color.FromArgb(187, 247, 208),
+                PillFore: Color.FromArgb(22, 101, 52),
+                ShortPill: "✓ 保持不变",
+                Dashed: false),
+
+            DiskSegmentImpactKind.Uninspectable or _ => (
+                Fill: Color.FromArgb(241, 245, 249),
+                LeftStripe: Color.FromArgb(148, 163, 184),
+                Border: Color.FromArgb(148, 163, 184),
+                TextColor: Color.FromArgb(51, 65, 85),
+                PillFill: Color.FromArgb(226, 232, 240),
+                PillFore: Color.FromArgb(71, 85, 105),
+                ShortPill: "? 无法查看",
+                Dashed: true),
         };
 
     private void UpdateAccessibilityMetadata()

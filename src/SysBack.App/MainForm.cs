@@ -61,8 +61,10 @@ public sealed class MainForm : Form
             : $"SysBack 系统备份与恢复 {displayVer}";
 
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(860, 620);
-        Size = new Size(980, 720);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimumSize = new Size(860, 560);
+        ClientSize = new Size(940, 620);
         BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
 
@@ -108,7 +110,7 @@ public sealed class MainForm : Form
         ActiveMediaMaker = null;
         CurrentScreen = AppScreenKind.Home;
 
-        var home = new HomeView();
+        var home = new HomeView(GetDisplayVersionTag());
         home.BackupEntryButton.Click += (_, _) => RequestOpenBackupWizard();
         home.MediaEntryButton.Click += (_, _) => RequestOpenMediaMaker();
         home.ManageEntryButton.Click += (_, _) => NavigateToManageBackups();

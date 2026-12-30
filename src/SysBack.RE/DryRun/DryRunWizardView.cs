@@ -319,14 +319,16 @@ public sealed class DryRunWizardView : UserControl
 
     private TableLayoutPanel BuildManualSelectionPanel(DeviceSnapshot snap)
     {
-        var panel = new TableLayoutPanel
+        var panel = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
             ColumnCount = 1,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 10, 12, 10)
+            Padding = new Padding(16, 12, 16, 12)
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -872,25 +874,25 @@ public sealed class DryRunWizardView : UserControl
     private Label CreateBannerLabel(string text) => new()
     {
         AutoSize = true,
-        BorderStyle = BorderStyle.FixedSingle,
-        BackColor = SystemColors.Info,
+        BorderStyle = BorderStyle.None,
+        BackColor = UiTheme.WarnBannerBack,
+        ForeColor = UiTheme.WarnBannerFore,
         Font = new Font(Font, FontStyle.Bold),
-        Padding = new Padding(10, 8, 10, 8),
+        Padding = new Padding(12, 8, 12, 8),
         Margin = new Padding(0, 0, 0, 8),
         Text = text
     };
 
-    private static Button CreateActionButton(string text) => new()
-    {
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(156, 34),
-        Padding = new Padding(10, 4, 10, 4),
-        Margin = new Padding(0, 0, 8, 6),
-        Text = text,
-        UseMnemonic = true,
-        UseVisualStyleBackColor = true
-    };
+    private static Button CreateActionButton(string text) =>
+        new ModernButton(ModernButtonKind.Secondary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(156, 34),
+            Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 8, 6),
+            Text = text,
+        };
 
     private void SwapBody(Control content)
     {

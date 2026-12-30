@@ -30,8 +30,12 @@ public sealed class OnePageRecoveryGuideDialog : Form
         Text = "打印或保存一页离线恢复说明";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(700, 520);
-        Size = new Size(760, 560);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        MinimumSize = new Size(700, 500);
+        ClientSize = new Size(760, 540);
+        BackColor = UiTheme.CanvasBack;
 
         var root = new TableLayoutPanel
         {
@@ -82,25 +86,23 @@ public sealed class OnePageRecoveryGuideDialog : Form
             Margin = new Padding(0, 4, 0, 0)
         };
 
-        var closeBtn = new Button
+        var closeBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(96, 34),
             Padding = new Padding(10, 4, 10, 4),
             Text = "关闭(&C)",
-            UseMnemonic = true,
             DialogResult = DialogResult.OK
         };
 
-        var saveTxtBtn = new Button
+        var saveTxtBtn = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(150, 34),
             Padding = new Padding(10, 4, 10, 4),
             Text = "保存到文件夹(&S)...",
-            UseMnemonic = true
         };
         saveTxtBtn.Click += (_, _) => HandleSaveToFolder();
 
@@ -113,14 +115,13 @@ public sealed class OnePageRecoveryGuideDialog : Form
         };
         PopulatePrinters();
 
-        var printBtn = new Button
+        var printBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(120, 34),
             Padding = new Padding(10, 4, 10, 4),
             Text = "立即打印(&P)",
-            UseMnemonic = true,
             Enabled = _printerCombo.Items.Count > 0
         };
         printBtn.Click += (_, _) => HandlePrint();

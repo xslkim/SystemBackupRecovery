@@ -63,27 +63,24 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
             Margin = new Padding(0, 0, 0, 6)
         };
 
-        _unlockButton = new Button
+        _unlockButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(160, 32),
             Padding = new Padding(8, 3, 8, 3),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "解锁加密分区(&U)...",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
         _unlockButton.Click += (_, _) => OpenUnlockAndReload();
 
-        var refreshBtn = new Button
+        var refreshBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(130, 32),
             Padding = new Padding(8, 3, 8, 3),
             Text = "刷新分区列表(&R)",
-            UseMnemonic = true,
-            UseVisualStyleBackColor = true
         };
         refreshBtn.Click += (_, _) => ReloadBrowser();
 
@@ -139,19 +136,19 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink
         };
 
-        _cancelButton = new Button
+        _cancelButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(100, 34),
             Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "取消(&C)",
             TabIndex = 0,
-            UseMnemonic = true,
             DialogResult = DialogResult.Cancel
         };
 
-        _okButton = new Button
+        _okButton = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -159,7 +156,6 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
             Padding = new Padding(10, 4, 10, 4),
             Text = selectInfFileMode ? "加载所选驱动(&L)" : "选定此文件夹(&O)",
             TabIndex = 1,
-            UseMnemonic = true,
             Enabled = false
         };
         _okButton.Click += (_, _) => ConfirmSelection();

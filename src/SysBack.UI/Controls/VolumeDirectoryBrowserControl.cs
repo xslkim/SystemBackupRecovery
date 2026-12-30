@@ -7,7 +7,7 @@ namespace SysBack.UI.Controls;
 public sealed record BrowserVolumeItem(string RootPath, string DisplayText, bool IsSelectable);
 
 /// <summary>
-/// 自绘的硬盘分区与中文目录浏览控件（PLAN.md §4.2、§6.4；TASKS.md T15）。
+/// 自绘的现代圆角卡片式硬盘分区与中文目录浏览控件（PLAN.md §4.2、§6.4；TASKS.md T15）。
 /// 完全不依赖系统 OpenFileDialog / FolderBrowserDialog，也不直接访问磁盘，通过注入的只读枚举委托驱动。
 /// </summary>
 public sealed class VolumeDirectoryBrowserControl : UserControl
@@ -31,18 +31,26 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
         _volumes = volumes;
         _subdirectoryProvider = subdirectoryProvider;
 
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        BorderStyle = BorderStyle.FixedSingle;
+        BorderStyle = BorderStyle.None;
         BackColor = UiTheme.CardBack;
-        Padding = new Padding(12);
+        Padding = new Padding(16, 12, 16, 12);
 
         var rootLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 2,
             RowCount = 3,
         };
@@ -56,27 +64,35 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Text = "当前选择路径：（未选择分区）",
-            Margin = new Padding(0, 0, 8, 6),
+            Margin = new Padding(0, 4, 8, 8),
         };
 
-        _upButton = new Button
+        _upButton = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(128, 32),
+            Padding = new Padding(12, 4, 12, 4),
             Text = "返回上级文件夹(&U)",
-            UseMnemonic = true,
             Enabled = false,
-            Margin = new Padding(0, 0, 0, 6),
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0, 0, 0, 8),
         };
         _upButton.Click += (_, _) => NavigateUp();
 
         _volumeListBox = new ListBox
         {
             Dock = DockStyle.Top,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(248, 250, 252),
+            ForeColor = UiTheme.TextPrimary,
             MinimumSize = new Size(120, 150),
             Height = 150,
             IntegralHeight = false,
+            Margin = new Padding(0, 4, 8, 0),
             AccessibleName = "可用硬盘分区列表",
         };
         foreach (BrowserVolumeItem v in _volumes)
@@ -96,9 +112,13 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
         _folderListBox = new ListBox
         {
             Dock = DockStyle.Top,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(248, 250, 252),
+            ForeColor = UiTheme.TextPrimary,
             MinimumSize = new Size(120, 150),
             Height = 150,
             IntegralHeight = false,
+            Margin = new Padding(4, 4, 0, 0),
             AccessibleName = "当前文件夹下的子文件夹列表",
         };
         _folderListBox.DoubleClick += (_, _) => EnterSelectedFolder();
@@ -118,8 +138,8 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
 
         rootLayout.Controls.Add(_currentPathLabel, 0, 0);
         rootLayout.Controls.Add(_upButton, 1, 0);
-        rootLayout.Controls.Add(new Label { AutoSize = true, Text = "1. 选择硬盘分区：" }, 0, 1);
-        rootLayout.Controls.Add(new Label { AutoSize = true, Text = "2. 选择文件夹（按回车进入，退格返回上级）：" }, 1, 1);
+        rootLayout.Controls.Add(new Label { AutoSize = true, ForeColor = UiTheme.TextSecondary, BackColor = Color.Transparent, Text = "1. 选择硬盘分区：" }, 0, 1);
+        rootLayout.Controls.Add(new Label { AutoSize = true, ForeColor = UiTheme.TextSecondary, BackColor = Color.Transparent, Text = "2. 双击或按回车进入文件夹：" }, 1, 1);
         rootLayout.Controls.Add(_volumeListBox, 0, 2);
         rootLayout.Controls.Add(_folderListBox, 1, 2);
 
@@ -197,6 +217,13 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
         SetCurrentPathInternal(_currentRoot, parent);
     }
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+        UiGraphics.DrawRoundedCard(e.Graphics, ClientRectangle, 10, UiTheme.CardBack, UiTheme.CardBorder);
+    }
+
     private void EnterSelectedFolder()
     {
         if (_folderListBox.SelectedItem is string folderName)
@@ -218,17 +245,12 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
             _folderListBox.Items.Add(child);
         }
 
-        if (_folderListBox.Items.Count > 0)
-        {
-            _folderListBox.SelectedIndex = 0;
-        }
-
         CurrentPathChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private static string NormalizeRoot(string raw)
+    private static string NormalizeRoot(string root)
     {
-        string trimmed = raw.Trim();
+        string trimmed = root.Trim();
         return trimmed.EndsWith('\\') ? trimmed : trimmed + @"\";
     }
 }

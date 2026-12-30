@@ -5,7 +5,7 @@ using System.Windows.Forms;
 namespace SysBack.UI.Controls;
 
 /// <summary>
-/// 备份摘要可选卡片控件（显示日期、Windows 版本、大小、所在硬盘、完整性检查状态与备注；支持键盘选中）。
+/// 现代圆角备份摘要可选卡片控件（显示日期、Windows 版本、大小、所在硬盘、完整性检查状态与备注；支持键盘选中）。
 /// </summary>
 public sealed class BackupSummaryCardControl : UserControl
 {
@@ -15,16 +15,25 @@ public sealed class BackupSummaryCardControl : UserControl
     private readonly Label _noteLabel;
     private string _rawTitle = string.Empty;
     private bool _isSelected;
+    private bool _isHovered;
 
     public BackupSummaryCardControl()
     {
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        BorderStyle = BorderStyle.FixedSingle;
-        Padding = new Padding(14, 10, 14, 10);
-        Margin = new Padding(0, 0, 0, 8);
+        BorderStyle = BorderStyle.None;
+        Padding = new Padding(18, 12, 16, 12);
+        Margin = new Padding(0, 0, 0, 10);
         TabStop = true;
+        Cursor = Cursors.Hand;
         BackColor = UiTheme.CardBack;
 
         var layout = new TableLayoutPanel
@@ -32,6 +41,7 @@ public sealed class BackupSummaryCardControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 2,
             RowCount = 3,
         };
@@ -46,6 +56,7 @@ public sealed class BackupSummaryCardControl : UserControl
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 8, 4),
         };
 
@@ -54,13 +65,15 @@ public sealed class BackupSummaryCardControl : UserControl
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.BrandAccent,
+            BackColor = Color.Transparent,
             Margin = new Padding(8, 0, 0, 4),
         };
 
         _metaLabel = new Label
         {
             AutoSize = true,
-            ForeColor = UiTheme.TextPrimary,
+            ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 4),
         };
 
@@ -68,6 +81,7 @@ public sealed class BackupSummaryCardControl : UserControl
         {
             AutoSize = true,
             ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Margin = Padding.Empty,
         };
 
@@ -80,7 +94,7 @@ public sealed class BackupSummaryCardControl : UserControl
 
         Controls.Add(layout);
         UpdateVisualState();
-        WireClickSelection(this);
+        WireClickAndHover(this);
     }
 
     public event EventHandler? SelectedChanged;
@@ -162,30 +176,71 @@ public sealed class BackupSummaryCardControl : UserControl
         }
     }
 
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+
+        Color fill = _isSelected ? UiTheme.CardSelectedBack : UiTheme.CardBack;
+        Color border = _isSelected || Focused
+            ? UiTheme.CardSelectedBorder
+            : _isHovered
+                ? UiTheme.CardHoverBorder
+                : UiTheme.CardBorder;
+        Color? leftAccent = _isSelected ? UiTheme.BrandAccent : null;
+        float bw = _isSelected || Focused ? 1.6f : 1f;
+
+        UiGraphics.DrawRoundedCard(e.Graphics, ClientRectangle, 10, fill, border, leftAccent, bw);
+    }
+
     private void UpdateVisualState()
     {
         string prefix = _isSelected ? "(●) " : "( ) ";
         _titleLabel.Text = string.IsNullOrEmpty(_rawTitle) ? string.Empty : prefix + _rawTitle;
         BackColor = _isSelected ? UiTheme.CardSelectedBack : UiTheme.CardBack;
+        Invalidate();
     }
 
-    private void WireClickSelection(Control root)
+    private void WireClickAndHover(Control root)
     {
         root.Click += (_, _) =>
         {
             Focus();
             IsSelected = true;
         };
+        root.MouseEnter += (_, _) =>
+        {
+            _isHovered = true;
+            Invalidate();
+        };
+        root.MouseLeave += (_, _) =>
+        {
+            _isHovered = false;
+            Invalidate();
+        };
 
         foreach (Control child in root.Controls)
         {
-            WireClickSelection(child);
+            child.Cursor = Cursors.Hand;
+            WireClickAndHover(child);
         }
     }
 }
 
 /// <summary>
-/// 恢复向导“推荐方案”卡片控件（PLAN.md §1.5 第 5 项）。
+/// 恢复向导“推荐方案”圆角卡片控件（PLAN.md §1.5 第 5 项）。
 /// 硬性不变量：初始化永远为未选中状态（<see cref="IsSelected"/> == false），必须由用户主动点击或按空格键选择。
 /// </summary>
 public sealed class RecommendationCardControl : UserControl
@@ -195,16 +250,25 @@ public sealed class RecommendationCardControl : UserControl
     private readonly Label _explanationLabel;
     private readonly Label _impactLabel;
     private bool _isSelected;
+    private bool _isHovered;
 
     public RecommendationCardControl()
     {
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw
+            | ControlStyles.UserPaint,
+            true);
+
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        BorderStyle = BorderStyle.FixedSingle;
-        Padding = new Padding(14, 12, 14, 12);
+        BorderStyle = BorderStyle.None;
+        Padding = new Padding(18, 12, 16, 12);
         Margin = new Padding(0, 0, 0, 10);
         TabStop = true;
+        Cursor = Cursors.Hand;
         BackColor = UiTheme.CardBack;
 
         var layout = new TableLayoutPanel
@@ -212,6 +276,7 @@ public sealed class RecommendationCardControl : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 1,
             RowCount = 4,
         };
@@ -226,6 +291,7 @@ public sealed class RecommendationCardControl : UserControl
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.BrandAccent,
+            BackColor = Color.Transparent,
             Text = "( ) [推荐方案] 请点击选择",
             Margin = new Padding(0, 0, 0, 4),
         };
@@ -235,6 +301,7 @@ public sealed class RecommendationCardControl : UserControl
             AutoSize = true,
             Font = new Font(Font.FontFamily, Font.Size * 1.1f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 4),
         };
 
@@ -242,6 +309,7 @@ public sealed class RecommendationCardControl : UserControl
         {
             AutoSize = true,
             ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 4),
         };
 
@@ -249,6 +317,7 @@ public sealed class RecommendationCardControl : UserControl
         {
             AutoSize = true,
             ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Margin = Padding.Empty,
         };
 
@@ -258,7 +327,7 @@ public sealed class RecommendationCardControl : UserControl
         layout.Controls.Add(_impactLabel, 0, 3);
 
         Controls.Add(layout);
-        WireClick(this);
+        WireClickAndHover(this);
     }
 
     public event EventHandler? SelectionChanged;
@@ -325,24 +394,64 @@ public sealed class RecommendationCardControl : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        SimulateKeyPress(e.KeyCode);
         if (e.KeyCode is Keys.Space or Keys.Enter)
         {
-            IsSelected = true;
             e.Handled = true;
         }
     }
 
-    private void WireClick(Control root)
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        Color parentBack = UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack);
+        e.Graphics.Clear(parentBack);
+
+        Color fill = _isSelected ? UiTheme.CardSelectedBack : UiTheme.CardBack;
+        Color border = _isSelected || Focused
+            ? UiTheme.CardSelectedBorder
+            : _isHovered
+                ? UiTheme.CardHoverBorder
+                : UiTheme.CardBorder;
+        Color? leftAccent = _isSelected ? UiTheme.BrandAccent : Color.FromArgb(147, 197, 253);
+        float bw = _isSelected || Focused ? 1.6f : 1f;
+
+        UiGraphics.DrawRoundedCard(e.Graphics, ClientRectangle, 10, fill, border, leftAccent, bw);
+    }
+
+    private void WireClickAndHover(Control root)
     {
         root.Click += (_, _) =>
         {
             Focus();
             IsSelected = true;
         };
+        root.MouseEnter += (_, _) =>
+        {
+            _isHovered = true;
+            Invalidate();
+        };
+        root.MouseLeave += (_, _) =>
+        {
+            _isHovered = false;
+            Invalidate();
+        };
 
         foreach (Control child in root.Controls)
         {
-            WireClick(child);
+            child.Cursor = Cursors.Hand;
+            WireClickAndHover(child);
         }
     }
 }

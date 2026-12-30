@@ -142,13 +142,15 @@ public sealed class ToolsHubView : UserControl
         utilityRow.Controls.Add(RescanDevicesButton);
         utilityRow.Controls.Add(PreviewDiagnosticsButton);
 
-        _diagnosticsPreviewPanel = new Panel
+        _diagnosticsPreviewPanel = new ModernCardPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 10, 12, 10),
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(14, 12, 14, 12),
             Visible = false
         };
 
@@ -323,16 +325,15 @@ public sealed class ToolsHubView : UserControl
         }
     }
 
-    private static Button CreateToolButton(string text, int tabIndex) => new()
-    {
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(180, 36),
-        Padding = new Padding(10, 5, 10, 5),
-        Margin = new Padding(0, 0, 8, 6),
-        Text = text,
-        TabIndex = tabIndex,
-        UseMnemonic = true,
-        UseVisualStyleBackColor = true
-    };
+    private static Button CreateToolButton(string text, int tabIndex) =>
+        new ModernButton(tabIndex is 0 or 1 ? ModernButtonKind.Primary : ModernButtonKind.Secondary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(180, 36),
+            Padding = new Padding(12, 5, 12, 5),
+            Margin = new Padding(0, 0, 8, 6),
+            Text = text,
+            TabIndex = tabIndex,
+        };
 }

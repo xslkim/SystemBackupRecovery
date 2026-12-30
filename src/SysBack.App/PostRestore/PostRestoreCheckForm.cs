@@ -32,8 +32,10 @@ public sealed class PostRestoreCheckForm : Form
             .InformationalVersion?.Split('+')[0].Trim() ?? "1.0.0";
         Text = $"SysBack 恢复后检查 v{rawVer.TrimStart('v', 'V')}";
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(820, 580);
-        Size = new Size(920, 680);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimumSize = new Size(820, 560);
+        ClientSize = new Size(900, 600);
         BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
         AcceptButton = null;
@@ -116,44 +118,44 @@ public sealed class PostRestoreCheckForm : Form
             Margin = new Padding(0, 6, 0, 0)
         };
 
-        CloseButton = new Button
+        CloseButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(108, 36),
             Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "关闭(&C)",
             TabIndex = 0,
-            UseMnemonic = true
         };
         CloseButton.Click += (_, _) => Close();
 
-        EnableWinReButton = new Button
+        EnableWinReButton = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(168, 36),
             Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "立即启用恢复功能(&E)",
             TabIndex = 1,
-            UseMnemonic = true,
             Visible = false
         };
         EnableWinReButton.Click += (_, _) => HandleEnableWinReClicked();
 
-        RefreshButton = new Button
+        RefreshButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(118, 36),
             Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "重新检查(&R)",
             TabIndex = 2,
-            UseMnemonic = true
         };
         RefreshButton.Click += (_, _) => RefreshReport();
 
-        _toggleDetailsButton = new Button
+        _toggleDetailsButton = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -161,7 +163,6 @@ public sealed class PostRestoreCheckForm : Form
             Padding = new Padding(12, 4, 12, 4),
             Text = "显示详细信息(&D)",
             TabIndex = 3,
-            UseMnemonic = true
         };
         _toggleDetailsButton.Click += (_, _) =>
         {
@@ -247,19 +248,24 @@ public sealed class PostRestoreCheckForm : Form
 
     private Control CreateStatusCardControl(PostRestoreStatusCard card)
     {
-        var panel = new TableLayoutPanel
+        (Color fill, Color border, Color accent) = card.Severity switch
+        {
+            PostRestoreCardSeverity.Healthy => (UiTheme.CardBack, UiTheme.CardBorder, UiTheme.EmeraldAccent),
+            PostRestoreCardSeverity.ActionNeeded => (UiTheme.DangerBannerBack, UiTheme.DangerBannerBorder, UiTheme.DangerAccent),
+            _ => (UiTheme.WarnBannerBack, UiTheme.WarnBannerBorder, UiTheme.AmberAccent)
+        };
+
+        var panel = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = card.Severity == PostRestoreCardSeverity.Healthy
-                ? SysBack.UI.Controls.UiTheme.CardBack
-                : card.Severity == PostRestoreCardSeverity.ActionNeeded
-                    ? SysBack.UI.Controls.UiTheme.DangerBannerBack
-                    : SysBack.UI.Controls.UiTheme.WarnBannerBack,
-            Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 0, 0, 8),
+            CornerRadius = 10,
+            CardFillColor = fill,
+            BorderColor = border,
+            LeftAccentColor = accent,
+            Padding = new Padding(18, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 10),
             ColumnCount = 1
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -268,6 +274,8 @@ public sealed class PostRestoreCheckForm : Form
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Text = $"{card.Title}  —  {card.BadgeText}",
             Margin = new Padding(0, 0, 0, 4)
         });
@@ -275,6 +283,8 @@ public sealed class PostRestoreCheckForm : Form
         panel.Controls.Add(new Label
         {
             AutoSize = true,
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Text = card.SummaryText,
             Margin = new Padding(0, 0, 0, 4)
         });
@@ -282,7 +292,8 @@ public sealed class PostRestoreCheckForm : Form
         panel.Controls.Add(new Label
         {
             AutoSize = true,
-            ForeColor = SystemColors.ControlDarkDark,
+            ForeColor = UiTheme.TextSecondary,
+            BackColor = Color.Transparent,
             Text = $"建议：{card.NextStepAdvice}"
         });
 

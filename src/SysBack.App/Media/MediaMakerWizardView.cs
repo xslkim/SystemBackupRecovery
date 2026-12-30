@@ -330,6 +330,8 @@ public sealed class MediaMakerWizardView : UserControl
         }
     }
 
+    private static readonly string[] MediaWizardSteps = ["准备启动文件", "选择 U 盘", "确认制作"];
+
     private void RenderStep1PrepareSource(string? inlineNotice = null)
     {
         CurrentStep = MediaMakerWizardStep.PrepareSource;
@@ -338,6 +340,7 @@ public sealed class MediaMakerWizardView : UserControl
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
         Shell.StepText = "第 1 / 3 步：准备救援启动文件";
+        Shell.SetStepDefinitions(MediaWizardSteps, activeStepOneBased: 1);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
@@ -370,28 +373,30 @@ public sealed class MediaMakerWizardView : UserControl
         });
 
         // Card 1: Local Microsoft Startup Tools
-        var localCard = new TableLayoutPanel
+        var localCard = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = !_useImportPayloadMode ? UiTheme.CardSelectedBack : UiTheme.CardBack,
-            Padding = new Padding(14, 12, 14, 12),
-            Margin = new Padding(0, 0, 0, 10),
+            CardFillColor = !_useImportPayloadMode ? UiTheme.CardSelectedBack : UiTheme.CardBack,
+            BorderColor = !_useImportPayloadMode ? UiTheme.CardSelectedBorder : UiTheme.CardBorder,
+            LeftAccentColor = !_useImportPayloadMode ? UiTheme.BrandAccent : null,
+            Padding = new Padding(18, 14, 16, 14),
+            Margin = new Padding(0, 0, 0, 12),
             ColumnCount = 1
         };
         localCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        var importCard = new TableLayoutPanel
+        var importCard = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = _useImportPayloadMode ? UiTheme.CardSelectedBack : UiTheme.CardBack,
-            Padding = new Padding(14, 12, 14, 12),
-            Margin = new Padding(0, 0, 0, 10),
+            CardFillColor = _useImportPayloadMode ? UiTheme.CardSelectedBack : UiTheme.CardBack,
+            BorderColor = _useImportPayloadMode ? UiTheme.CardSelectedBorder : UiTheme.CardBorder,
+            LeftAccentColor = _useImportPayloadMode ? UiTheme.BrandAccent : null,
+            Padding = new Padding(18, 14, 16, 14),
+            Margin = new Padding(0, 0, 0, 12),
             ColumnCount = 1
         };
         importCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -401,6 +406,7 @@ public sealed class MediaMakerWizardView : UserControl
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Text = _adkState.IsReady
                 ? "使用本机已就绪的微软启动工具（推荐）"
                 : "从微软官方地址自动下载并安装启动工具（推荐）",
@@ -412,8 +418,12 @@ public sealed class MediaMakerWizardView : UserControl
             if (_localBuildModeRadio.Checked)
             {
                 _useImportPayloadMode = false;
-                localCard.BackColor = UiTheme.CardSelectedBack;
-                importCard.BackColor = UiTheme.CardBack;
+                localCard.CardFillColor = UiTheme.CardSelectedBack;
+                localCard.BorderColor = UiTheme.CardSelectedBorder;
+                localCard.LeftAccentColor = UiTheme.BrandAccent;
+                importCard.CardFillColor = UiTheme.CardBack;
+                importCard.BorderColor = UiTheme.CardBorder;
+                importCard.LeftAccentColor = null;
                 if (_importFieldsContainer is not null)
                 {
                     _importFieldsContainer.Visible = false;
@@ -459,14 +469,14 @@ public sealed class MediaMakerWizardView : UserControl
             };
             localCard.Controls.Add(_consentCheckBox);
 
-            var manualStepsBtn = new Button
+            var manualStepsBtn = new ModernButton(ModernButtonKind.Subtle)
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(10, 3, 10, 3),
-                Margin = new Padding(22, 0, 0, 2),
+                MinimumSize = new Size(168, 32),
+                Padding = new Padding(12, 4, 12, 4),
+                Margin = new Padding(22, 2, 0, 2),
                 Text = "查看离线手动准备说明(&G)",
-                UseMnemonic = true
             };
             manualStepsBtn.Click += (_, _) => ShowManualAdkInstructionsDialog();
             localCard.Controls.Add(manualStepsBtn);
@@ -501,8 +511,12 @@ public sealed class MediaMakerWizardView : UserControl
             if (_importPayloadModeRadio.Checked)
             {
                 _useImportPayloadMode = true;
-                localCard.BackColor = UiTheme.CardBack;
-                importCard.BackColor = UiTheme.CardSelectedBack;
+                localCard.CardFillColor = UiTheme.CardBack;
+                localCard.BorderColor = UiTheme.CardBorder;
+                localCard.LeftAccentColor = null;
+                importCard.CardFillColor = UiTheme.CardSelectedBack;
+                importCard.BorderColor = UiTheme.CardSelectedBorder;
+                importCard.LeftAccentColor = UiTheme.BrandAccent;
                 _importFieldsContainer.Visible = true;
                 Shell.BodyPanel.PerformLayout();
                 UpdateStep1NextButtonState();
@@ -550,13 +564,13 @@ public sealed class MediaMakerWizardView : UserControl
         };
         dirRow.Controls.Add(_importDirBox, 1, 0);
 
-        var browsePayloadBtn = new Button
+        var browsePayloadBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(88, 30),
             Padding = new Padding(10, 3, 10, 3),
             Text = "浏览(&F)...",
-            UseMnemonic = true
         };
         browsePayloadBtn.Click += (_, _) => BrowseForImportPayloadDirectory();
         dirRow.Controls.Add(browsePayloadBtn, 2, 0);
@@ -634,6 +648,7 @@ public sealed class MediaMakerWizardView : UserControl
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
         Shell.StepText = "第 2 / 3 步：选择要制作成救援盘的 U 盘";
+        Shell.SetStepDefinitions(MediaWizardSteps, activeStepOneBased: 2);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
@@ -659,17 +674,28 @@ public sealed class MediaMakerWizardView : UserControl
 
         if (!string.IsNullOrWhiteSpace(bannerNotice))
         {
+            var noticeCard = new ModernCardPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                CornerRadius = 8,
+                CardFillColor = UiTheme.WarnBannerBack,
+                BorderColor = UiTheme.WarnBannerBorder,
+                LeftAccentColor = UiTheme.AmberAccent,
+                Padding = new Padding(14, 8, 14, 8),
+                Margin = new Padding(0, 0, 0, 10)
+            };
             _step2NoticeLabel = new Label
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = UiTheme.WarnBannerFore,
-                BackColor = UiTheme.WarnBannerBack,
-                Padding = new Padding(10, 8, 10, 8),
+                BackColor = Color.Transparent,
                 Text = $"[!] {bannerNotice}",
-                Margin = new Padding(0, 0, 0, 8)
             };
-            body.Controls.Add(_step2NoticeLabel);
+            noticeCard.Controls.Add(_step2NoticeLabel);
+            body.Controls.Add(noticeCard);
         }
 
         body.Controls.Add(new Label
@@ -683,15 +709,25 @@ public sealed class MediaMakerWizardView : UserControl
 
         if (_currentUsbScan.Candidates.Count == 0)
         {
-            body.Controls.Add(new Label
+            var emptyCard = new ModernCardPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                CornerRadius = 10,
+                CardFillColor = UiTheme.CardBack,
+                BorderColor = UiTheme.CardBorder,
+                Padding = new Padding(16, 12, 16, 12),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            emptyCard.Controls.Add(new Label
             {
                 AutoSize = true,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = UiTheme.CardBack,
-                Padding = new Padding(14, 10, 14, 10),
-                Text = "[!] 未检测到外接 U 盘。请插入一只空闲 U 盘后点击“刷新列表”。",
-                Margin = new Padding(0, 0, 0, 8)
+                ForeColor = UiTheme.TextSecondary,
+                BackColor = Color.Transparent,
+                Text = "[!] 未检测到外接 U 盘。请插入一只空闲 U 盘后点击“刷新设备列表”。"
             });
+            body.Controls.Add(emptyCard);
         }
         else
         {
@@ -709,26 +745,25 @@ public sealed class MediaMakerWizardView : UserControl
             Margin = new Padding(0, 4, 0, 8)
         };
 
-        var refreshBtn = new Button
+        var refreshBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(132, 34),
-            Padding = new Padding(10, 4, 10, 4),
+            Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 8, 0),
             Text = "刷新设备列表(&R)",
-            UseMnemonic = true
         };
         refreshBtn.Click += (_, _) => RefreshUsbCandidates();
         toolbar.Controls.Add(refreshBtn);
 
-        var toggleAdvBtn = new Button
+        var toggleAdvBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(132, 34),
-            Padding = new Padding(10, 4, 10, 4),
+            Padding = new Padding(12, 4, 12, 4),
             Text = _advancedExpanded ? "▼ 收起高级设置(&A)" : "▶ 高级设置(&A)",
-            UseMnemonic = true
         };
         toolbar.Controls.Add(toggleAdvBtn);
         body.Controls.Add(toolbar);
@@ -755,6 +790,7 @@ public sealed class MediaMakerWizardView : UserControl
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
         Shell.StepText = "第 3 / 3 步：确认清空所选 U 盘";
+        Shell.SetStepDefinitions(MediaWizardSteps, activeStepOneBased: 3);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
@@ -774,33 +810,75 @@ public sealed class MediaMakerWizardView : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
             ColumnCount = 1
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        body.Controls.Add(new Label
+        // 1. Full-width soft rose rounded warning banner (Prototype 2)
+        var warnBanner = new ModernCardPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 8,
+            CardFillColor = UiTheme.DangerBannerBack,
+            BorderColor = UiTheme.DangerBannerBorder,
+            LeftAccentColor = UiTheme.DangerAccent,
+            Padding = new Padding(18, 10, 16, 10),
+            Margin = new Padding(0, 0, 0, 12)
+        };
+        warnBanner.Controls.Add(new Label
         {
             AutoSize = true,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = UiTheme.DangerBannerBack,
-            ForeColor = UiTheme.DangerBannerFore,
-            Padding = new Padding(14, 10, 14, 10),
             Font = new Font(Font, FontStyle.Bold),
-            Text = "[!] 警告：所选 U 盘上的所有分区和全部文件将被永久清空！\n" +
-                   "自动检查仅能排除本工具备份，请先确认盘内没有照片、文档等重要个人资料。",
-            Margin = new Padding(0, 0, 0, 10)
+            ForeColor = UiTheme.DangerBannerFore,
+            BackColor = Color.Transparent,
+            Text = "[!] 所选 U 盘将被整盘清空，请先确认盘内没有重要照片、文档等个人资料。"
         });
+        body.Controls.Add(warnBanner);
 
-        var beforeBar = new DiskLayoutBarControl { Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 8) };
+        // 2. Unified White Rounded Disk Layout Comparison Card (Prototype 2)
+        var compareCard = new ModernCardTable
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(18, 14, 18, 14),
+            Margin = new Padding(0, 0, 0, 12),
+            ColumnCount = 1,
+            RowCount = 3
+        };
+        compareCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        compareCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        compareCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        compareCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var beforeBar = new DiskLayoutBarControl
+        {
+            Dock = DockStyle.Top,
+            BackColor = UiTheme.CardBack,
+            Margin = new Padding(0, 0, 0, 8)
+        };
         beforeBar.SetDiskLayout(
-            $"写入前（{candidate.DisplayTitle} · 序列号 {candidate.SerialSummary}）：整盘将被清空",
+            $"写入前 · {candidate.DisplayTitle}",
             candidate.ExistingSegments);
-        body.Controls.Add(beforeBar);
+
+        var divider = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 1,
+            BackColor = UiTheme.DividerLine,
+            Margin = new Padding(2, 2, 2, 10)
+        };
 
         var afterSegments = new List<DiskBarSegmentViewModel>
         {
             new(
-                "救援启动区",
+                "救援启动区（隐藏保护）",
                 WindowsMediaMakerBackend.FormatBytes(layout.BootPartition.LengthBytes),
                 Math.Max(1, layout.BootPartition.LengthBytes),
                 DiskSegmentImpactKind.Updated)
@@ -814,14 +892,26 @@ public sealed class MediaMakerWizardView : UserControl
                 DiskSegmentImpactKind.Updated));
         }
 
-        var afterBar = new DiskLayoutBarControl { Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 10) };
-        afterBar.SetDiskLayout("写入后新建布局：", afterSegments);
-        body.Controls.Add(afterBar);
-
-        var confirmControl = new FourDigitConfirmControl($"{candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）")
+        var afterBar = new DiskLayoutBarControl
         {
             Dock = DockStyle.Top,
-            Margin = new Padding(0, 0, 0, 6)
+            BackColor = UiTheme.CardBack,
+            Margin = Padding.Empty
+        };
+        afterBar.SetDiskLayout(
+            layout.DataPartition.HasValue ? "写入后 · 新建双分区布局" : "写入后 · 新建救援启动布局",
+            afterSegments);
+
+        compareCard.Controls.Add(beforeBar, 0, 0);
+        compareCard.Controls.Add(divider, 0, 1);
+        compareCard.Controls.Add(afterBar, 0, 2);
+        body.Controls.Add(compareCard);
+
+        // 3. Keycap 4-Digit Confirmation Card (Prototype 2)
+        var confirmControl = new FourDigitConfirmControl($"{candidate.DisplayTitle} · 序列号 {candidate.SerialSummary}")
+        {
+            Dock = DockStyle.Top,
+            Margin = Padding.Empty
         };
         confirmControl.MatchStateChanged += (_, _) =>
         {
@@ -841,6 +931,7 @@ public sealed class MediaMakerWizardView : UserControl
         ActiveFourDigitConfirm = null;
         ActiveErrorControl = null;
 
+        Shell.SetStepDefinitions(null, 0);
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
         Shell.StepText = headerStepText;
         Shell.LockNavigationDuringWrite();
@@ -870,6 +961,7 @@ public sealed class MediaMakerWizardView : UserControl
         ActiveFourDigitConfirm = null;
         ActiveErrorControl = null;
 
+        Shell.SetStepDefinitions(null, 0);
         Shell.HeaderTitle = "[✓] 救援 U 盘制作完成";
         Shell.StepText = "已写入并完成整盘读回核对";
         Shell.FooterPanel.Visible = true;
@@ -891,29 +983,48 @@ public sealed class MediaMakerWizardView : UserControl
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        body.Controls.Add(new Label
+        var okBanner = new ModernCardPanel
         {
+            Dock = DockStyle.Top,
             AutoSize = true,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = UiTheme.SafeBannerBack,
-            ForeColor = UiTheme.SafeBannerFore,
-            Padding = new Padding(14, 10, 14, 10),
-            Font = new Font(Font, FontStyle.Bold),
-            Text = $"[✓] 已制作并通过完整读回核对：{usbSummary.DisplayTitle}（序列号 {usbSummary.SerialSummary}）",
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.SafeBannerBack,
+            BorderColor = UiTheme.SafeBannerBorder,
+            LeftAccentColor = UiTheme.EmeraldAccent,
+            Padding = new Padding(16, 12, 16, 12),
             Margin = new Padding(0, 0, 0, 10)
-        });
-
-        body.Controls.Add(new Label
+        };
+        okBanner.Controls.Add(new Label
         {
             AutoSize = true,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = UiTheme.WarnBannerBack,
-            ForeColor = UiTheme.WarnBannerFore,
-            Padding = new Padding(14, 10, 14, 10),
-            Text = "[!] 建议现在重启试用一次：\n" +
-                   "趁电脑完好，重启进 U 盘点一次“先检查，不改动硬盘”，确认关键时刻一定能启动。",
-            Margin = new Padding(0, 0, 0, 12)
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.SafeBannerFore,
+            BackColor = Color.Transparent,
+            Text = $"[✓] 已制作并通过完整读回核对：{usbSummary.DisplayTitle}（序列号 {usbSummary.SerialSummary}）"
         });
+        body.Controls.Add(okBanner);
+
+        var tipBanner = new ModernCardPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.WarnBannerBack,
+            BorderColor = UiTheme.WarnBannerBorder,
+            LeftAccentColor = UiTheme.AmberAccent,
+            Padding = new Padding(16, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 14)
+        };
+        tipBanner.Controls.Add(new Label
+        {
+            AutoSize = true,
+            ForeColor = UiTheme.WarnBannerFore,
+            BackColor = Color.Transparent,
+            Text = "[!] 建议现在重启试用一次：趁电脑完好，重启进 U 盘点一次“先检查，不改动硬盘”，确认关键时刻一定能启动。"
+        });
+        body.Controls.Add(tipBanner);
 
         var actionsBar = new FlowLayoutPanel
         {
@@ -922,25 +1033,24 @@ public sealed class MediaMakerWizardView : UserControl
             WrapContents = true
         };
 
-        var guideBtn = new Button
+        var guideBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(190, 36),
-            Padding = new Padding(12, 4, 12, 4),
+            MinimumSize = new Size(190, 38),
+            Padding = new Padding(14, 5, 14, 5),
+            Margin = new Padding(0, 0, 10, 0),
             Text = "打印/保存一页恢复说明(&P)",
-            UseMnemonic = true
         };
         guideBtn.Click += (_, _) => OpenOnePageGuideDialog();
 
-        var trialBootBtn = new Button
+        var trialBootBtn = new ModernButton(ModernButtonKind.Primary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(180, 36),
-            Padding = new Padding(12, 4, 12, 4),
+            MinimumSize = new Size(180, 38),
+            Padding = new Padding(14, 5, 14, 5),
             Text = "现在重启试启动(&T)",
-            UseMnemonic = true
         };
         trialBootBtn.Click += (_, _) => RequestTrialReboot();
 
@@ -982,6 +1092,7 @@ public sealed class MediaMakerWizardView : UserControl
             };
         }
 
+        Shell.SetStepDefinitions(null, 0);
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
         Shell.StepText = "操作未能完成";
         Shell.FooterPanel.Visible = false;
@@ -1013,20 +1124,24 @@ public sealed class MediaMakerWizardView : UserControl
     private Control CreateUsbCandidateCard(MediaUsbCandidateViewModel candidate)
     {
         bool isSelected = _selectedUsbDiskNumber == candidate.DiskNumber;
-        var card = new TableLayoutPanel
+        var card = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = !candidate.IsEligible
+            CornerRadius = 10,
+            CardFillColor = !candidate.IsEligible
                 ? UiTheme.CardDisabledBack
                 : isSelected
                     ? UiTheme.CardSelectedBack
                     : UiTheme.CardBack,
-            Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 0, 0, 8),
-            ColumnCount = 1
+            BorderColor = isSelected ? UiTheme.CardSelectedBorder : UiTheme.CardBorder,
+            LeftAccentColor = isSelected ? UiTheme.BrandAccent : null,
+            BorderWidth = isSelected ? 1.6f : 1f,
+            Padding = new Padding(18, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 10),
+            ColumnCount = 1,
+            Cursor = candidate.IsEligible ? Cursors.Hand : Cursors.Default
         };
         card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1037,8 +1152,10 @@ public sealed class MediaMakerWizardView : UserControl
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = UiTheme.TextPrimary,
+                BackColor = Color.Transparent,
                 Text = $"{candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）",
-                Checked = isSelected
+                Checked = isSelected,
+                Cursor = Cursors.Hand
             };
             radio.CheckedChanged += (_, _) =>
             {
@@ -1049,13 +1166,18 @@ public sealed class MediaMakerWizardView : UserControl
                 }
             };
             card.Controls.Add(radio);
-            card.Controls.Add(new Label
+            var sub = new Label
             {
                 AutoSize = true,
                 ForeColor = UiTheme.TextSecondary,
+                BackColor = Color.Transparent,
                 Text = $"当前分区：{candidate.ExistingPartitionsSummary}",
-                Margin = new Padding(22, 2, 0, 0)
-            });
+                Margin = new Padding(22, 2, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            sub.Click += (_, _) => radio.Checked = true;
+            card.Click += (_, _) => radio.Checked = true;
+            card.Controls.Add(sub);
         }
         else
         {
@@ -1064,12 +1186,14 @@ public sealed class MediaMakerWizardView : UserControl
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = UiTheme.TextSecondary,
+                BackColor = Color.Transparent,
                 Text = $"[已保护，不可选] {candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）"
             });
             card.Controls.Add(new Label
             {
                 AutoSize = true,
                 ForeColor = UiTheme.TextSecondary,
+                BackColor = Color.Transparent,
                 Text = $"原因：{SanitizeUiText(candidate.RejectionReason) ?? "该设备包含受保护内容，已自动拦截清空。"}",
                 Margin = new Padding(16, 2, 0, 0)
             });
@@ -1080,13 +1204,15 @@ public sealed class MediaMakerWizardView : UserControl
 
     private Control CreateStep2AdvancedPanel()
     {
-        var panel = new TableLayoutPanel
+        var panel = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 10, 12, 10),
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(16, 12, 16, 12),
             ColumnCount = 1
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -1123,13 +1249,13 @@ public sealed class MediaMakerWizardView : UserControl
                 Margin = new Padding(0, 6, 8, 0)
             };
 
-            var pickDrvBtn = new Button
+            var pickDrvBtn = new ModernButton(ModernButtonKind.Secondary)
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(8, 2, 8, 2),
+                MinimumSize = new Size(164, 30),
+                Padding = new Padding(10, 3, 10, 3),
                 Text = "选择已签名的驱动文件夹(&D)...",
-                UseMnemonic = true
             };
             pickDrvBtn.Click += (_, _) =>
             {

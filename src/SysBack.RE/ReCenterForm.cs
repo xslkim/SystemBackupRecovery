@@ -72,8 +72,10 @@ public sealed class ReCenterForm : Form
             .InformationalVersion?.Split('+')[0].Trim() ?? "1.0.0";
         Text = $"SysBack 系统救援中心 v{rawVer.TrimStart('v', 'V')}";
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(860, 620);
-        Size = new Size(980, 720);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimumSize = new Size(860, 560);
+        ClientSize = new Size(940, 620);
         BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
         AcceptButton = null;
@@ -297,15 +299,28 @@ public sealed class ReCenterForm : Form
             ? string.Join("\n", interrupted.ModifiedScopeDescriptions.Select(s => "  • " + RePlanningHelper.SanitizePlainUiText(s)))
             : "  • 尚未进入破坏性写盘阶段，原有硬盘未受破坏性改动。";
 
-        col.Controls.Add(new Label
+        col.Controls.Add(new ModernCardPanel
         {
+            Dock = DockStyle.Top,
             AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            ForeColor = UiTheme.WarnBannerFore,
-            BackColor = UiTheme.WarnBannerBack,
-            Padding = new Padding(12, 8, 12, 8),
-            Text = $"[!] 上次执行的“{modeText}”中途中断，程序不会自动重试。",
-            Margin = new Padding(0, 0, 0, 8)
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 8,
+            CardFillColor = UiTheme.WarnBannerBack,
+            BorderColor = UiTheme.WarnBannerBorder,
+            LeftAccentColor = UiTheme.AmberAccent,
+            Padding = new Padding(14, 10, 14, 10),
+            Margin = new Padding(0, 0, 0, 10),
+            Controls =
+            {
+                new Label
+                {
+                    AutoSize = true,
+                    Font = new Font(Font, FontStyle.Bold),
+                    ForeColor = UiTheme.WarnBannerFore,
+                    BackColor = Color.Transparent,
+                    Text = $"[!] 上次执行的“{modeText}”中途中断，程序不会自动重试。"
+                }
+            }
         });
 
         col.Controls.Add(new Label
