@@ -107,10 +107,16 @@ public static class ErrorMessageCatalog
             SysBackErrorId.VolumeInUse => new UserErrorMessage
             {
                 ErrorId = error.Id,
-                Title = "目标磁盘正在被占用，或尚未完成解锁",
-                WhatHappened = "目标分区正被其他窗口打开、处于写保护，或含有未解锁/未勾选确认的加密分区。",
+                Title = taskKind == OperationKind.BackupOffline && !string.IsNullOrWhiteSpace(cleanAdvice)
+                    ? "当前无法直接读取系统分区执行离线备份"
+                    : "目标磁盘正在被占用，或尚未完成解锁",
+                WhatHappened = !string.IsNullOrWhiteSpace(cleanAdvice)
+                    ? cleanAdvice
+                    : "目标分区正被其他窗口打开、处于写保护，或含有未解锁/未勾选确认的加密分区。",
                 DiskModificationStatus = dynamicDiskStatus,
-                WhatToDoNext = "请关闭访问该盘的窗口、关闭写保护，或先完成加密解锁与勾选确认后再试。",
+                WhatToDoNext = taskKind == OperationKind.BackupOffline && !string.IsNullOrWhiteSpace(cleanAdvice)
+                    ? "请按上方原因提示处理后重新点击检查；如有需要也可拔下 U 盘先正常进一次 Windows 选择“重启”再进入救援 U 盘。"
+                    : "请关闭访问该盘的窗口、关闭写保护，或先完成加密解锁与勾选确认后再试。",
                 PrimaryActionText = "重新检查(&R)",
                 CancelOrReturnActionText = "取消(&C)",
                 TechnicalSummary = technicalSummary,

@@ -177,6 +177,66 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
         Assert.Equal("C:", verified.Manifest.Source.WindowsDriveLetter);
     }
 
+    [Fact]
+    public void Win32OfflineVolumeHealthAndLockProvider_SucceedsOnMountedVolumeWithoutFsctlLockError5_BlocksWriters_AndAllowsReaders()
+    {
+        string fakeWinRoot = Path.Combine(_sandboxRoot, "MountedOfflineWin");
+        string cfgDir = Path.Combine(fakeWinRoot, "Windows", "System32", "config");
+        Directory.CreateDirectory(cfgDir);
+        string systemHive = Path.Combine(cfgDir, "SYSTEM");
+        string softwareHive = Path.Combine(cfgDir, "SOFTWARE");
+        File.WriteAllBytes(systemHive, [1, 2, 3, 4]);
+        File.WriteAllBytes(softwareHive, [5, 6, 7, 8]);
+
+        string rootDrive = Path.GetPathRoot(_sandboxRoot) ?? @"C:\";
+        char driveLetter = char.ToUpperInvariant(rootDrive[0]);
+        var liveMountedVol = new VolumeInfo
+        {
+            VolumePath = null,
+            DriveLetter = driveLetter,
+            MountPoints = [rootDrive],
+            Label = "MountedTest",
+            FileSystem = "NTFS",
+            SizeBytes = 100L * 1024 * 1024 * 1024,
+            FreeBytes = 50L * 1024 * 1024 * 1024,
+            IsReadOnly = false,
+            IsOffline = false,
+            BitLockerState = BitLockerState.NotEncrypted,
+            DiskExtents = []
+        };
+
+        var provider = new Win32OfflineVolumeHealthAndLockProvider();
+
+        // 1. On a mounted volume (where FSCTL_LOCK_VOLUME fails with ERROR_ACCESS_DENIED 5!), guard must succeed
+        using (IDisposable? guard = provider.TryAcquireConcurrentWriteGuard(liveMountedVol, fakeWinRoot, out string? reason))
+        {
+            Assert.True(guard is not null, $"Expected write guard to succeed on mounted volume, but failed: {reason}");
+
+            // Concurrent read (like WIMCaptureImage) must succeed
+            using (var reader = new FileStream(systemHive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                Assert.Equal(4, reader.Length);
+            }
+
+            // Concurrent write must be blocked by sharing violation
+            Assert.Throws<IOException>(() =>
+                new FileStream(systemHive, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite));
+        }
+
+        // 2. If another process already holds SYSTEM open for writing, guard must reject and return null
+        using (var activeWriter = new FileStream(systemHive, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+        {
+            IDisposable? blocked = provider.TryAcquireConcurrentWriteGuard(liveMountedVol, fakeWinRoot, out string? blockedReason);
+            Assert.Null(blocked);
+            Assert.False(string.IsNullOrWhiteSpace(blockedReason));
+        }
+
+        // 3. Friendly Chinese Windows SKU translation ("Core" + 26100 -> "Windows 11 家庭版")
+        Assert.Equal("Windows 11 家庭版", Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName("Windows 10 Home", "Core", "26100.2894"));
+        Assert.Equal("Windows 11 家庭中文版", Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName("Windows 10 Home China", "CoreCountrySpecific", "26100"));
+        Assert.Equal("Windows 10 专业版", Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName("Windows 10 Pro", "Professional", "19045"));
+    }
+
     private static bool IsVssRelatedType(Type type)
     {
         string fullName = type.FullName ?? type.Name;

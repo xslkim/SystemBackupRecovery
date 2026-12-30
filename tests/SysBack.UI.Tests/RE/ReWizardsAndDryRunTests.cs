@@ -473,7 +473,8 @@ public sealed class ReWizardsAndDryRunTests
                     hostOff.Show();
                     Application.DoEvents();
 
-                    Assert.Null(offWiz.SelectedInstallation);
+                    // Single Windows installation on the machine -> auto-selected by default! Next stays disabled until target folder chosen.
+                    Assert.NotNull(offWiz.SelectedInstallation);
                     Assert.False(offWiz.Shell.NextButton.Enabled);
                     AssertFooterButtonsNotClipped(offWiz.Shell, hostOff);
                     AssertNoForbiddenTermsInVisibleControls(offWiz);

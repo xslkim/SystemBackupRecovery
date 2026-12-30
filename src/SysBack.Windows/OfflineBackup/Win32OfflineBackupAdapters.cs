@@ -108,12 +108,65 @@ public sealed class Win32OfflineSourceSystemInspector : IOfflineSourceSystemInsp
         return new SourceOsMetadata(
             WindowsVersion: fullWinVer,
             WindowsBuild: fullBuild,
-            Edition: string.IsNullOrWhiteSpace(edition) ? productName : edition,
+            Edition: FormatFriendlyWindowsDisplayName(productName, edition, currentBuild),
             Architecture: "x64",
             FirmwareMode: FirmwareMode.Uefi,
             WindowsDriveLetter: $"{char.ToUpperInvariant(resolvedLetter)}:",
             InWindowsWinReWimSizeBytes: inWinReSize,
             SeparatePartitionWinReWimSizeBytes: sepWinReSize);
+    }
+
+    public static string FormatFriendlyWindowsDisplayName(
+        string? productName,
+        string? editionId,
+        string? buildString)
+    {
+        int buildNum = 0;
+        if (!string.IsNullOrWhiteSpace(buildString))
+        {
+            string head = buildString.Split('.')[0].Trim();
+            _ = int.TryParse(head, NumberStyles.None, CultureInfo.InvariantCulture, out buildNum);
+        }
+
+        string osGeneration = buildNum >= 22000
+            ? "Windows 11"
+            : buildNum > 0
+                ? "Windows 10"
+                : (productName?.Contains("11", StringComparison.OrdinalIgnoreCase) == true ? "Windows 11" : "Windows");
+
+        string rawSku = (editionId ?? productName ?? string.Empty).Trim();
+        string? friendlyEdition = rawSku.ToLowerInvariant() switch
+        {
+            "corecountryspecific" => "家庭中文版",
+            "coresinglelanguage" => "家庭单语言版",
+            "core" or "coren" => "家庭版",
+            "professional" or "professionaln" => "专业版",
+            "professionalworkstation" or "professionalworkstationn" => "专业工作站版",
+            "professionaleducation" => "专业教育版",
+            "enterprise" or "enterprisen" => "企业版",
+            "iotenterprise" or "iotenterprises" or "enterprises" => "企业版",
+            "education" or "educationn" => "教育版",
+            "serverstandard" or "serverdatacenter" => "服务器版",
+            _ => null
+        };
+
+        if (friendlyEdition is not null)
+        {
+            return $"{osGeneration} {friendlyEdition}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawSku) && rawSku.Contains("Windows", StringComparison.OrdinalIgnoreCase))
+        {
+            string fixedGen = buildNum >= 22000
+                ? rawSku.Replace("Windows 10", "Windows 11", StringComparison.OrdinalIgnoreCase)
+                : rawSku;
+            return fixedGen
+                .Replace(" Home China", " 家庭中文版", StringComparison.OrdinalIgnoreCase)
+                .Replace(" Home", " 家庭版", StringComparison.OrdinalIgnoreCase)
+                .Replace(" Pro", " 专业版", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.IsNullOrWhiteSpace(rawSku) ? osGeneration : $"{osGeneration} {rawSku}";
     }
 
     private static void VerifyOfflineBinaryIsX64(string peBinaryPath)
@@ -178,14 +231,12 @@ public sealed class Win32OfflineSourceSystemInspector : IOfflineSourceSystemInsp
 public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHealthAndLockProvider
 {
     private const uint GenericRead = 0x80000000;
-    private const uint GenericWrite = 0x40000000;
     private const uint FileShareRead = 0x00000001;
     private const uint FileShareWrite = 0x00000002;
     private const uint OpenExisting = 3;
 
-    private const uint FsctlLockVolume = 0x00090018;
-    private const uint FsctlUnlockVolume = 0x0009001C;
     private const uint FsctlIsVolumeDirty = 0x00090078;
+    private const uint VolumeIsDirtyFlag = 0x00000001;
 
     public bool TryCheckVolumeDirtyState(VolumeInfo volume, out bool isDirty, out string? failureReason)
     {
@@ -232,10 +283,10 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
             return false;
         }
 
-        if (dirtyFlags != 0)
+        if ((dirtyFlags & VolumeIsDirtyFlag) != 0)
         {
             isDirty = true;
-            failureReason = $"检测到离线系统分区存在待修复的文件系统错误或未正常卸载标记（0x{dirtyFlags:X}）。请先正常进入 Windows 完全关机，或运行 chkdsk 修复后再备份。";
+            failureReason = $"检测到离线系统分区存在待修复的文件系统错误或未正常卸载标记（0x{dirtyFlags:X}）。请先正常进入 Windows 完全关机，或运行磁盘修复后再备份。";
         }
 
         return true;
@@ -246,57 +297,55 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
         string mountedWindowsRootPath,
         out string? failureReason)
     {
+        ArgumentNullException.ThrowIfNull(volume);
         failureReason = null;
-        string? devicePath = NormalizeDeviceVolumePathNoTrailingSlash(volume);
-        if (string.IsNullOrWhiteSpace(devicePath))
+
+        if (string.IsNullOrWhiteSpace(mountedWindowsRootPath) || !Directory.Exists(mountedWindowsRootPath))
         {
-            failureReason = "无法获取离线系统分区设备路径，无法确认并发写入保护。";
+            failureReason = "离线系统分区挂载路径不可访问，无法建立防并发写入保护。";
             return null;
         }
 
-        // 1. Probe FSCTL_LOCK_VOLUME first: succeeds ONLY if zero external open handles exist on the volume!
-        using (SafeFileHandle hLock = CreateFileW(
-                   devicePath,
-                   GenericRead | GenericWrite,
-                   FileShareRead | FileShareWrite,
-                   IntPtr.Zero,
-                   OpenExisting,
-                   0,
-                   IntPtr.Zero))
-        {
-            if (hLock.IsInvalid)
-            {
-                int err = Marshal.GetLastWin32Error();
-                failureReason = $"无法独占核查源系统分区占用状态（错误码 {err}）。请关闭所有正在访问该分区的命令行或浏览窗口后重试。";
-                return null;
-            }
+        // NOTE: Do NOT call FSCTL_LOCK_VOLUME on a mounted NTFS volume in WinPE!
+        // FSCTL_LOCK_VOLUME is a raw-format dismount lock that fails with ERROR_ACCESS_DENIED (5) whenever WinPE
+        // mounts a pagefile, NTFS $Extend\$RmMetadata TxF resource manager, or WMI/shell directory handles on C:.
+        // Instead, hold read-only FileShare.Read (denying FileShare.Write and FileShare.Delete!) handles on the
+        // offline Windows core registry hives throughout WIM capture: WIMGAPI reads them cleanly via GENERIC_READ,
+        // while any active or concurrent writer is immediately detected and blocked.
+        string root = mountedWindowsRootPath.TrimEnd('\\') + "\\";
+        string[] requiredHives =
+        [
+            @"Windows\System32\config\SYSTEM",
+            @"Windows\System32\config\SOFTWARE"
+        ];
+        string[] optionalHives =
+        [
+            @"Windows\System32\config\SAM",
+            @"Windows\System32\config\SECURITY",
+            @"Windows\System32\config\DEFAULT"
+        ];
 
-            bool locked = DeviceIoControl(
-                hLock,
-                FsctlLockVolume,
-                IntPtr.Zero,
-                0,
-                out uint _,
-                0,
-                out uint _,
-                IntPtr.Zero);
-
-            if (!locked)
-            {
-                int err = Marshal.GetLastWin32Error();
-                failureReason = $"源系统分区当前被其他进程占用（错误码 {err}），无法阻止并发写入，已停止离线备份。";
-                return null;
-            }
-
-            _ = DeviceIoControl(hLock, FsctlUnlockVolume, IntPtr.Zero, 0, out uint _, 0, out uint _, IntPtr.Zero);
-        }
-
-        // 2. Hold read-only FileShare.Read (NO FileShare.Write!) guard handles on offline registry hives during WIM capture
-        var heldStreams = new List<FileStream>();
+        var heldStreams = new List<FileStream>(5);
         try
         {
-            string root = mountedWindowsRootPath.TrimEnd('\\') + "\\";
-            foreach (string rel in new[] { @"Windows\System32\config\SYSTEM", @"Windows\System32\config\SOFTWARE" })
+            foreach (string rel in requiredHives)
+            {
+                string full = Path.Combine(root, rel);
+                if (!File.Exists(full))
+                {
+                    foreach (FileStream s in heldStreams)
+                    {
+                        s.Dispose();
+                    }
+
+                    failureReason = $"未找到离线系统核心注册表文件（{Path.GetFileName(rel)}），无法建立一致性保护。";
+                    return null;
+                }
+
+                heldStreams.Add(new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read));
+            }
+
+            foreach (string rel in optionalHives)
             {
                 string full = Path.Combine(root, rel);
                 if (File.Exists(full))
@@ -314,7 +363,7 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
                 s.Dispose();
             }
 
-            failureReason = $"无法为离线系统核心文件建立防写入保护句柄：{ex.Message}";
+            failureReason = $"离线系统核心注册表文件正被其他程序写入占用，已停止备份以保证数据一致：{ex.Message}";
             return null;
         }
     }

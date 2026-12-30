@@ -457,7 +457,9 @@ public sealed class WindowsReBackend : IRecoveryWriteBackend, IReToolsBackend
         OfflineBackupRequest request,
         IProgress<OnlineBackupProgress>? progress = null,
         CancellationToken cancellationToken = default) =>
-        _offlineBackupCoordinator.ExecuteOfflineBackupAsync(request, _workspace.Journal, progress, cancellationToken);
+        Task.Run(
+            () => _offlineBackupCoordinator.ExecuteOfflineBackupAsync(request, _workspace.Journal, progress, cancellationToken),
+            cancellationToken);
 
     public Task<BootRepairExecutionSummary> ExecuteConfirmedBootRepairAsync(
         OperationPlan plan,

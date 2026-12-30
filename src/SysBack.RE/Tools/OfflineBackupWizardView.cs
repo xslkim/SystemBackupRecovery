@@ -104,7 +104,6 @@ public sealed class OfflineBackupWizardView : UserControl
 
         CurrentStep = OfflineBackupWizardStep.SelectSourceAndDestination;
         Shell.HeaderTitle = "备份这台电脑上的现有系统（离线备份）";
-        Shell.StepText = "第 1 步（共 2 步）：选择要备份的 Windows 系统与备份保存文件夹（均不默认勾选）";
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = true;
         Shell.NextButton.Text = "下一步(&N)";
@@ -112,38 +111,76 @@ public sealed class OfflineBackupWizardView : UserControl
         Shell.CancelButton.Text = "取消(&C)";
 
         _candidates = _toolsBackend.DiscoverOfflineInstallations();
+        bool singleAutoSelected = _candidates.Count == 1;
+        if (singleAutoSelected)
+        {
+            _selectedInstallation = _candidates[0];
+        }
+
+        Shell.StepText = singleAutoSelected
+            ? "第 1 / 2 步：已自动识别本机系统，请选择保存位置"
+            : "第 1 / 2 步：选择要备份的 Windows 系统与备份保存文件夹";
+
         var root = CreateScrollColumn();
 
         root.Controls.Add(new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = _candidates.Count > 0
-                ? "1. 选择这台电脑上需要离线备份的 Windows 系统（已自动排除当前救援运行环境）："
-                : "暂未发现已解锁且可读的 Windows 系统分区。若系统盘开启了加密，请先点击下方按钮输入恢复密钥解锁：",
+            ForeColor = singleAutoSelected ? UiTheme.SafeBannerFore : UiTheme.TextPrimary,
+            Text = _candidates.Count == 0
+                ? "暂未发现已解锁且可读的 Windows 系统分区。若系统盘开启了加密，请先点击下方按钮输入恢复密钥解锁："
+                : singleAutoSelected
+                    ? "1. [✓] 已自动识别并选定本机唯一的 Windows 系统："
+                    : "1. 检测到多个系统，请选择需要离线备份的 Windows 系统：",
             Margin = new Padding(0, 0, 0, 6)
         });
 
         foreach (OfflineWindowsInstallationCandidate item in _candidates)
         {
-            string osName = RePlanningHelper.SanitizePlainUiText(item.ProductName);
+            string friendlyOs = Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName(
+                item.ProductName,
+                item.ProductName,
+                item.WindowsBuild);
+            string osName = RePlanningHelper.SanitizePlainUiText(friendlyOs);
             string diskModel = RePlanningHelper.SanitizePlainUiText(item.DiskDisplayModel);
+            bool isInitiallyChecked = ReferenceEquals(_selectedInstallation, item);
+
+            var card = new ModernCardPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                CornerRadius = 10,
+                CardFillColor = isInitiallyChecked ? UiTheme.CardSelectedBack : UiTheme.CardBack,
+                BorderColor = isInitiallyChecked ? UiTheme.CardSelectedBorder : UiTheme.CardBorder,
+                LeftAccentColor = isInitiallyChecked ? UiTheme.BrandAccent : null,
+                Padding = new Padding(14, 10, 14, 10),
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
             var rb = new RadioButton
             {
                 AutoSize = true,
-                Checked = false,
-                Text = $"{osName}（{item.WindowsBuild}）· 原系统盘符 {item.OfflineRegistryWindowsDriveLetter} · 位于硬盘 #{item.DiskNumber}（{diskModel}，分区容量 {RePlanningHelper.FormatCapacity(item.WindowsPartitionLengthBytes)}）",
-                Margin = new Padding(0, 2, 0, 4)
+                Checked = isInitiallyChecked,
+                Font = new Font(Font, FontStyle.Bold),
+                BackColor = Color.Transparent,
+                Text = $"{osName}（版本 {item.WindowsBuild}）· 原系统盘符 {item.OfflineRegistryWindowsDriveLetter} · 硬盘 #{item.DiskNumber}（{diskModel}，{RePlanningHelper.FormatCapacity(item.WindowsPartitionLengthBytes)}）",
+                Margin = Padding.Empty
             };
             rb.CheckedChanged += (_, _) =>
             {
+                card.CardFillColor = rb.Checked ? UiTheme.CardSelectedBack : UiTheme.CardBack;
+                card.BorderColor = rb.Checked ? UiTheme.CardSelectedBorder : UiTheme.CardBorder;
+                card.LeftAccentColor = rb.Checked ? UiTheme.BrandAccent : null;
                 if (rb.Checked)
                 {
                     _selectedInstallation = item;
                     UpdateStep1NextEnabled();
                 }
             };
-            root.Controls.Add(rb);
+            card.Controls.Add(rb);
+            root.Controls.Add(card);
         }
 
         root.Controls.Add(new Label
@@ -244,7 +281,11 @@ public sealed class OfflineBackupWizardView : UserControl
                 "[!] 风险提醒：您选择的保存位置与待备份系统位于同一块物理硬盘的其他分区。一旦该硬盘硬件损坏，系统和这份备份会同时丢失；建议事后另存一份到独立外置硬盘。"));
         }
 
-        string osName = RePlanningHelper.SanitizePlainUiText(_selectedInstallation.ProductName);
+        string friendlyConfirmOs = Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName(
+            _selectedInstallation.ProductName,
+            _selectedInstallation.ProductName,
+            _selectedInstallation.WindowsBuild);
+        string osName = RePlanningHelper.SanitizePlainUiText(friendlyConfirmOs);
         root.Controls.Add(new Label
         {
             AutoSize = true,

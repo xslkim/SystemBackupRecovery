@@ -4,6 +4,19 @@
 
 ---
 
+## [1.0.0-rc12] - 2026-12-30（未签名测试版 / 候选验收版）
+
+### 救援 U 盘离线备份真机占用误判修复与单系统默认选中体验优化
+
+- **修复救援 U 盘（WinPE）执行离线系统备份时误报“目标磁盘正在被占用”（`FSCTL_LOCK_VOLUME` 错误码 5）的问题**：
+  - 在 `Win32OfflineVolumeHealthAndLockProvider.TryAcquireConcurrentWriteGuard` 中移除原本仅适用于格式化卸卷的 `FSCTL_LOCK_VOLUME` 调用（实机 WinPE 下系统自动挂载页面文件与 NTFS 事务元数据句柄会导致该独占锁恒返错误码 `5`），改为对离线系统核心注册表配置单元（`SYSTEM`、`SOFTWARE`、`SAM`、`SECURITY`、`DEFAULT`）全程持有只读且拒绝并发写入的 `FileShare.Read` 保护句柄，在兼容 `wimgapi` 读取的同时真实阻断并发写入；
+  - 将 `FSCTL_IS_VOLUME_DIRTY` 精确匹配 `VOLUME_IS_DIRTY`（`0x1`）位掩码，并在 `ErrorMessageCatalog` 中透传离线备份专属原因说明（如混合休眠未彻底关机提示）。
+- **单系统电脑自动默认选中待备份 Windows，并将内部版本代号翻译为直观中文**：
+  - 当电脑上仅识别到 1 个离线 Windows 系统时自动默认选中（仅多系统双启动电脑才需要手动二选一）；
+  - 将注册表内部 SKU 代号（如 `Core` / `CoreCountrySpecific` / `Professional` 及构建号 `>= 22000`）统一转换为“Windows 11 家庭版 / 家庭中文版 / 专业版”等通俗中文名称。
+
+---
+
 ## [1.0.0-rc11] - 2026-12-30（未签名测试版 / 候选验收版）
 
 ### 跨权限放通系统自动播放拦截 + U 盘写盘页面醒目防误点警示

@@ -139,7 +139,7 @@ public sealed class OfflineBackupCoordinator
                         WindowsPartitionLengthBytes = part.LengthBytes,
                         CurrentPeMountedRootPath = mountedRoot,
                         OfflineRegistryWindowsDriveLetter = osMeta.WindowsDriveLetter,
-                        ProductName = osMeta.Edition,
+                        ProductName = Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName(null, osMeta.Edition, osMeta.WindowsBuild),
                         WindowsBuild = osMeta.WindowsBuild
                     });
                 }
