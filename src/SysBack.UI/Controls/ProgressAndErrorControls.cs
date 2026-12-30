@@ -10,7 +10,8 @@ public enum ProgressBannerMode
 {
     DiskWriteDoNotPowerOff,
     NetworkDownload,
-    ReadOnlyVerification
+    ReadOnlyVerification,
+    ReadOnlySystemCheck
 }
 
 public sealed record ProgressStageBadge(string Title, bool IsCompleted, bool IsActive);
@@ -314,6 +315,14 @@ public sealed class OperationProgressControl : UserControl
                 _warningBannerLabel.Text = "[✓] 正在顺序读取并核对文件完整性（只读检查，不会改动任何硬盘）。";
                 break;
 
+            case ProgressBannerMode.ReadOnlySystemCheck:
+                _bannerCard.CardFillColor = UiTheme.SafeBannerBack;
+                _bannerCard.BorderColor = UiTheme.SafeBannerBorder;
+                _bannerCard.LeftAccentColor = UiTheme.EmeraldAccent;
+                _warningBannerLabel.ForeColor = UiTheme.SafeBannerFore;
+                _warningBannerLabel.Text = "[✓] 正在做备份前环境、空间与文件安全检查（只读扫描，尚未开始写盘）。";
+                break;
+
             default:
                 _bannerCard.CardFillColor = UiTheme.WarnBannerBack;
                 _bannerCard.BorderColor = UiTheme.WarnBannerBorder;
@@ -364,7 +373,9 @@ public sealed class OperationProgressControl : UserControl
 
     private sealed class SleekProgressBar : Control
     {
+        private readonly System.Windows.Forms.Timer _marqueeTimer;
         private int? _percent = 0;
+        private double _marqueePhase;
 
         public SleekProgressBar()
         {
@@ -376,13 +387,63 @@ public sealed class OperationProgressControl : UserControl
                 true);
             TabStop = false;
             AccessibleRole = AccessibleRole.ProgressBar;
+
+            _marqueeTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            _marqueeTimer.Tick += (_, _) =>
+            {
+                if (IsDisposed || !Visible || _percent is not null)
+                {
+                    _marqueeTimer.Stop();
+                    return;
+                }
+
+                _marqueePhase = (_marqueePhase + 0.032) % 1.0;
+                Invalidate();
+            };
         }
 
         public void SetPercent(int? percent)
         {
             _percent = percent;
             AccessibleDescription = percent is int p ? $"{p}%" : "进行中";
+            SyncMarqueeTimer();
             Invalidate();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            SyncMarqueeTimer();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SyncMarqueeTimer();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _marqueeTimer.Stop();
+                _marqueeTimer.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private void SyncMarqueeTimer()
+        {
+            bool shouldRun = _percent is null && Visible && IsHandleCreated && !IsDisposed;
+            if (shouldRun && !_marqueeTimer.Enabled)
+            {
+                _marqueeTimer.Start();
+            }
+            else if (!shouldRun && _marqueeTimer.Enabled)
+            {
+                _marqueeTimer.Stop();
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -400,20 +461,37 @@ public sealed class OperationProgressControl : UserControl
                 g.FillPath(trackBrush, trackPath);
             }
 
-            int fillPct = _percent ?? 45;
-            if (fillPct > 0)
+            if (_percent is int pct)
             {
-                int fillW = Math.Max(trackRect.Height, (int)Math.Round(trackRect.Width * (fillPct / 100.0)));
-                fillW = Math.Min(trackRect.Width, fillW);
-                var fillRect = new Rectangle(trackRect.Left, trackRect.Top, fillW, trackRect.Height);
+                if (pct > 0)
+                {
+                    int fillW = Math.Max(trackRect.Height, (int)Math.Round(trackRect.Width * (pct / 100.0)));
+                    fillW = Math.Min(trackRect.Width, fillW);
+                    var fillRect = new Rectangle(trackRect.Left, trackRect.Top, fillW, trackRect.Height);
 
-                using GraphicsPath fillPath = UiGraphics.CreateRoundedPath(fillRect, radius);
+                    using GraphicsPath fillPath = UiGraphics.CreateRoundedPath(fillRect, radius);
+                    using var grad = new LinearGradientBrush(
+                        fillRect,
+                        Color.FromArgb(59, 130, 246),
+                        UiTheme.BrandAccent,
+                        LinearGradientMode.Horizontal);
+                    g.FillPath(grad, fillPath);
+                }
+            }
+            else
+            {
+                double wave = 0.5 - (0.5 * Math.Cos(_marqueePhase * Math.PI * 2.0));
+                int pillW = Math.Clamp((int)Math.Round(trackRect.Width * 0.32), trackRect.Height * 2, trackRect.Width);
+                int pillX = trackRect.Left + (int)Math.Round((trackRect.Width - pillW) * wave);
+                var pillRect = new Rectangle(pillX, trackRect.Top, pillW, trackRect.Height);
+
+                using GraphicsPath pillPath = UiGraphics.CreateRoundedPath(pillRect, radius);
                 using var grad = new LinearGradientBrush(
-                    fillRect,
-                    Color.FromArgb(59, 130, 246),
+                    pillRect,
+                    Color.FromArgb(96, 165, 250),
                     UiTheme.BrandAccent,
                     LinearGradientMode.Horizontal);
-                g.FillPath(grad, fillPath);
+                g.FillPath(grad, pillPath);
             }
         }
     }

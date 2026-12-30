@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using SysBack.Core.Manifest;
@@ -173,65 +174,90 @@ public sealed class FileSystemEfsScanner : IEfsScanner
 {
     private const int MaxReportedEncryptedEntries = 50;
 
-    public IReadOnlyList<string> ScanForEncryptedFiles(string rootPath, CancellationToken cancellationToken = default)
+    public IReadOnlyList<string> ScanForEncryptedFiles(string rootPath, CancellationToken cancellationToken = default) =>
+        ScanForEncryptedFiles(rootPath, onScannedCountProgress: null, cancellationToken);
+
+    public IReadOnlyList<string> ScanForEncryptedFiles(
+        string rootPath,
+        Action<long>? onScannedCountProgress,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
         {
             return [];
         }
 
-        var results = new List<string>();
+        cancellationToken.ThrowIfCancellationRequested();
         string normalizedRoot = Path.GetFullPath(rootPath).TrimEnd('\\') + @"\";
-        var stack = new Stack<string>();
-        stack.Push(normalizedRoot);
+        var results = new List<string>();
+        long scannedCount = 0;
 
         var options = new EnumerationOptions
         {
-            RecurseSubdirectories = false,
+            RecurseSubdirectories = true,
             IgnoreInaccessible = true,
             AttributesToSkip = 0,
-            ReturnSpecialDirectories = false
+            ReturnSpecialDirectories = false,
+            BufferSize = 65536
         };
 
-        while (stack.Count > 0 && results.Count < MaxReportedEncryptedEntries)
+        var enumerable = new FileSystemEnumerable<string>(
+            normalizedRoot,
+            static (ref FileSystemEntry entry) => entry.ToFullPath(),
+            options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+            {
+                long current = ++scannedCount;
+                if ((current & 0xFFF) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    onScannedCountProgress?.Invoke(current);
+                }
+
+                if (IsRootSystemSkippedDirectory(ref entry))
+                {
+                    return false;
+                }
+
+                return (entry.Attributes & FileAttributes.Encrypted) != 0;
+            },
+            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    return false;
+                }
+
+                return !IsRootSystemSkippedDirectory(ref entry);
+            }
+        };
+
+        foreach (string encryptedPath in enumerable)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string currentDir = stack.Pop();
-
-            foreach (FileSystemInfo entry in new DirectoryInfo(currentDir).EnumerateFileSystemInfos("*", options))
+            results.Add(encryptedPath);
+            if (results.Count >= MaxReportedEncryptedEntries)
             {
-                FileAttributes attrs = entry.Attributes;
-                if ((int)attrs == -1)
-                {
-                    continue;
-                }
-
-                string name = entry.Name;
-                if (currentDir.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) &&
-                    (name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase) ||
-                     name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                if ((attrs & FileAttributes.Encrypted) != 0)
-                {
-                    results.Add(entry.FullName);
-                    if (results.Count >= MaxReportedEncryptedEntries)
-                    {
-                        break;
-                    }
-                }
-
-                if ((attrs & FileAttributes.Directory) != 0 &&
-                    (attrs & FileAttributes.ReparsePoint) == 0)
-                {
-                    stack.Push(entry.FullName);
-                }
+                break;
             }
         }
 
+        onScannedCountProgress?.Invoke(scannedCount);
         return results;
+    }
+
+    private static bool IsRootSystemSkippedDirectory(ref FileSystemEntry entry)
+    {
+        ReadOnlySpan<char> dir = entry.Directory.TrimEnd('\\');
+        ReadOnlySpan<char> root = entry.RootDirectory.TrimEnd('\\');
+        if (!dir.Equals(root, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return entry.FileName.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)
+               || entry.FileName.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase);
     }
 }
 

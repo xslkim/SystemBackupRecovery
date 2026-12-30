@@ -496,6 +496,49 @@ if ($after.PartitionStyle -ne 'RAW') { throw ""Disk 2 failed to return to RAW: $
         return stdout;
     }
 
+    [Fact]
+    public void FileSystemEfsScanner_FastEnumerableReportsProgress_SkipsRootSystemDirs_AndHonorsCancellation()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "SysBack_EfsFast_" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tempRoot, "System Volume Information"));
+            File.WriteAllText(Path.Combine(tempRoot, "System Volume Information", "skip.txt"), "skip");
+            Directory.CreateDirectory(Path.Combine(tempRoot, "$Recycle.Bin"));
+            File.WriteAllText(Path.Combine(tempRoot, "$Recycle.Bin", "skip2.txt"), "skip2");
+
+            string subDir = Path.Combine(tempRoot, "NormalFolder");
+            Directory.CreateDirectory(subDir);
+            for (int i = 0; i < 12; i++)
+            {
+                File.WriteAllText(Path.Combine(subDir, $"plain-{i}.txt"), "ok");
+            }
+
+            long reportedMax = -1;
+            var scanner = new FileSystemEfsScanner();
+            IReadOnlyList<string> found = scanner.ScanForEncryptedFiles(
+                tempRoot,
+                count => reportedMax = Math.Max(reportedMax, count),
+                CancellationToken.None);
+
+            Assert.Empty(found);
+            Assert.True(reportedMax >= 12);
+
+            using var canceledCts = new CancellationTokenSource();
+            canceledCts.Cancel();
+            Assert.Throws<OperationCanceledException>(() =>
+                scanner.ScanForEncryptedFiles(tempRoot, null, canceledCts.Token));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
     private sealed class SimulatedBackupHarness : IDisposable
     {
         private readonly Dictionary<string, (Guid VolGuid, int DiskNumber, long Offset)> _pathIdentities = new(StringComparer.OrdinalIgnoreCase);

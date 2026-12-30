@@ -11,6 +11,12 @@ public sealed record BackupPreflightInspection(
     bool IsRunningOnLowBatteryWithoutAc,
     IReadOnlyList<string> OtherLocalDataVolumeDescriptions);
 
+public sealed record BackupPreflightProgress(
+    string StageTitle,
+    int? Percent,
+    string? DetailText,
+    IReadOnlyList<ProgressStageBadge>? Stages = null);
+
 public sealed record DiscoveredBackupItem(
     BackupListEntry Entry,
     string DriveDisplayName,
@@ -25,6 +31,12 @@ public interface IAppWorkspaceBackend
     BackupPreflightInspection InspectBackupPreflight(
         OnlineBackupRequest request,
         CancellationToken cancellationToken = default);
+
+    BackupPreflightInspection InspectBackupPreflight(
+        OnlineBackupRequest request,
+        IProgress<BackupPreflightProgress>? progress,
+        CancellationToken cancellationToken = default) =>
+        InspectBackupPreflight(request, cancellationToken);
 
     Task<OnlineBackupResult> ExecuteOnlineBackupAsync(
         OnlineBackupRequest request,

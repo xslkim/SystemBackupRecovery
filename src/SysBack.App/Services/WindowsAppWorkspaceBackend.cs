@@ -42,9 +42,26 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
 
     public BackupPreflightInspection InspectBackupPreflight(
         OnlineBackupRequest request,
+        CancellationToken cancellationToken = default) =>
+        InspectBackupPreflight(request, progress: null, cancellationToken);
+
+    public BackupPreflightInspection InspectBackupPreflight(
+        OnlineBackupRequest request,
+        IProgress<BackupPreflightProgress>? progress,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        progress?.Report(new BackupPreflightProgress(
+            StageTitle: "正在检查系统分区与启动环境…",
+            Percent: null,
+            DetailText: "正在读取磁盘与分区布局",
+            Stages:
+            [
+                new ProgressStageBadge("1. 检查系统与分区", IsCompleted: false, IsActive: true),
+                new ProgressStageBadge("2. 核算目标盘空间", IsCompleted: false, IsActive: false),
+                new ProgressStageBadge("3. 检查单文件加密状态", IsCompleted: false, IsActive: false)
+            ]));
 
         DeviceSnapshot snapshot = _deviceEnumerator.Enumerate(cancellationToken);
         VolumeInfo activeWinVol = LocateActiveWindowsVolume(snapshot, _systemInspector.ActiveWindowsRootPath);
@@ -62,6 +79,17 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
             _systemInspector.ActiveWindowsRootPath,
             winReVol?.VolumePath);
 
+        progress?.Report(new BackupPreflightProgress(
+            StageTitle: "正在核算保存位置剩余可用空间…",
+            Percent: null,
+            DetailText: "正在核对备份容量余量",
+            Stages:
+            [
+                new ProgressStageBadge("1. 检查系统与分区", IsCompleted: true, IsActive: false),
+                new ProgressStageBadge("2. 核算目标盘空间", IsCompleted: false, IsActive: true),
+                new ProgressStageBadge("3. 检查单文件加密状态", IsCompleted: false, IsActive: false)
+            ]));
+
         BackupPreflightReport report = _sharedPipeline.EvaluatePreflight(
             snapshot,
             activeWinVol,
@@ -70,8 +98,35 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
             request.IncludeSeparateWinReImage,
             osMeta);
 
+        IReadOnlyList<ProgressStageBadge> efsStages =
+        [
+            new ProgressStageBadge("1. 检查系统与分区", IsCompleted: true, IsActive: false),
+            new ProgressStageBadge("2. 核算目标盘空间", IsCompleted: true, IsActive: false),
+            new ProgressStageBadge("3. 检查单文件加密状态", IsCompleted: false, IsActive: true)
+        ];
+
+        progress?.Report(new BackupPreflightProgress(
+            StageTitle: "正在检查系统盘是否存在单文件加密…",
+            Percent: null,
+            DetailText: "正在快速扫描系统分区文件",
+            Stages: efsStages));
+
+        long lastReportTick = Environment.TickCount64;
         IReadOnlyList<string> efsFiles = _efsScanner.ScanForEncryptedFiles(
             _systemInspector.ActiveWindowsRootPath,
+            count =>
+            {
+                long now = Environment.TickCount64;
+                if (now - lastReportTick >= 100)
+                {
+                    lastReportTick = now;
+                    progress?.Report(new BackupPreflightProgress(
+                        StageTitle: "正在检查系统盘是否存在单文件加密…",
+                        Percent: null,
+                        DetailText: $"已快速扫描 {count:N0} 个系统文件",
+                        Stages: efsStages));
+                }
+            },
             cancellationToken);
 
         bool lowBatteryNoAc = CheckLowBatteryWithoutAc();

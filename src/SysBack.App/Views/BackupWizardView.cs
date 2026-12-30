@@ -41,9 +41,11 @@ public sealed class BackupWizardView : UserControl
 
     private BackupPreflightInspection? _latestPreflight;
     private OnlineBackupResult? _completedResult;
+    private CancellationTokenSource? _preflightCts;
     private CancellationTokenSource? _backupCts;
     private DateTimeOffset? _observedSnapshotLocalTime;
     private DateTimeOffset _executionStartUtc;
+    private string? _step1InlineNotice;
 
     private CheckBox? _sameDiskRiskCheckBox;
     private TextBox? _noteTextBox;
@@ -220,6 +222,7 @@ public sealed class BackupWizardView : UserControl
         Shell.SetStepDefinitions(BackupWizardSteps, activeStepOneBased: 1);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Enabled = true;
         Shell.CancelButton.Text = "取消(&C)";
         Shell.BackButton.Visible = true;
         Shell.BackButton.Enabled = true;
@@ -238,6 +241,31 @@ public sealed class BackupWizardView : UserControl
             ColumnCount = 1
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        if (!string.IsNullOrWhiteSpace(_step1InlineNotice))
+        {
+            var noticeCard = new ModernCardPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                CornerRadius = 8,
+                CardFillColor = UiTheme.WarnBannerBack,
+                BorderColor = UiTheme.WarnBannerBorder,
+                LeftAccentColor = UiTheme.AmberAccent,
+                Padding = new Padding(14, 8, 14, 8),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            noticeCard.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Font = new Font(Font, FontStyle.Bold),
+                ForeColor = UiTheme.WarnBannerFore,
+                BackColor = Color.Transparent,
+                Text = _step1InlineNotice
+            });
+            body.Controls.Add(noticeCard);
+        }
 
         body.Controls.Add(new Label
         {
@@ -650,26 +678,85 @@ public sealed class BackupWizardView : UserControl
 
     private async Task RunPreflightAndShowStep2Async()
     {
-        if (string.IsNullOrWhiteSpace(_selectedTargetDirectory))
+        if (string.IsNullOrWhiteSpace(_selectedTargetDirectory) || IsBusy)
         {
             return;
         }
 
         IsBusy = true;
-        Shell.NextButton.Enabled = false;
-        Shell.BackButton.Enabled = false;
-        Shell.StepText = "正在检查系统分区、可用空间与单文件加密状态，请稍候…";
+        _step1InlineNotice = null;
+        _preflightCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _preflightCts = cts;
+
+        Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
+        Shell.SetStepDefinitions(null, 0);
+        Shell.StepText = "正在做备份前环境与安全检查…";
+        Shell.LockNavigationDuringWrite();
+        Shell.FooterPanel.Visible = true;
+        Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Enabled = true;
+        Shell.CancelButton.Text = "取消检查(&C)";
+
+        var progressCtrl = new OperationProgressControl
+        {
+            Dock = DockStyle.Top
+        };
+        progressCtrl.UpdateDetailedProgress(
+            "正在检查系统分区与启动环境…",
+            percent: null,
+            transferMetricsText: "正在读取磁盘、分区与备份空间信息",
+            stages:
+            [
+                new ProgressStageBadge("1. 检查系统与分区", IsCompleted: false, IsActive: true),
+                new ProgressStageBadge("2. 核算目标盘空间", IsCompleted: false, IsActive: false),
+                new ProgressStageBadge("3. 检查单文件加密状态", IsCompleted: false, IsActive: false)
+            ],
+            bannerMode: ProgressBannerMode.ReadOnlySystemCheck);
+
+        Shell.BodyPanel.SuspendLayout();
+        Shell.BodyPanel.Controls.Clear();
+        Shell.BodyPanel.Controls.Add(progressCtrl);
+        Shell.BodyPanel.ResumeLayout();
+        Shell.ApplyConfirmationPageSafety(FindForm());
+
+        var uiProgress = new Progress<BackupPreflightProgress>(p =>
+        {
+            if (IsDisposed || progressCtrl.IsDisposed || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            progressCtrl.UpdateDetailedProgress(
+                p.StageTitle,
+                p.Percent,
+                transferMetricsText: p.DetailText,
+                stages: p.Stages,
+                bannerMode: ProgressBannerMode.ReadOnlySystemCheck);
+        });
 
         OnlineBackupRequest req = BuildCurrentRequest();
 
         try
         {
-            BackupPreflightInspection inspection = await Task.Run(() => _backend.InspectBackupPreflight(req));
+            BackupPreflightInspection inspection = await Task.Run(
+                () => _backend.InspectBackupPreflight(req, uiProgress, cts.Token),
+                cts.Token);
+
             RunOnUi(() =>
             {
                 _latestPreflight = inspection;
-                RenderStep2Confirmation(inspection);
                 IsBusy = false;
+                RenderStep2Confirmation(inspection);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            RunOnUi(() =>
+            {
+                IsBusy = false;
+                _step1InlineNotice = "[!] 已取消备份前检查，您可以重新确认保存位置后再次点击“下一步”。";
+                RenderStep1Body();
             });
         }
         catch (SysBackException ex)
@@ -693,6 +780,15 @@ public sealed class BackupWizardView : UserControl
                 }, wasWriteStarted: false);
             });
         }
+        finally
+        {
+            if (ReferenceEquals(_preflightCts, cts))
+            {
+                _preflightCts = null;
+            }
+
+            cts.Dispose();
+        }
     }
 
     private void RenderStep2Confirmation(BackupPreflightInspection inspection)
@@ -704,6 +800,7 @@ public sealed class BackupWizardView : UserControl
         Shell.SetStepDefinitions(BackupWizardSteps, activeStepOneBased: 2);
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
+        Shell.CancelButton.Enabled = true;
         Shell.CancelButton.Text = "取消(&C)";
         Shell.BackButton.Visible = true;
         Shell.BackButton.Enabled = true;
@@ -938,10 +1035,12 @@ public sealed class BackupWizardView : UserControl
 
         try
         {
-            OnlineBackupResult result = await _backend.ExecuteOnlineBackupAsync(
-                req,
-                _userNote,
-                uiProgress,
+            OnlineBackupResult result = await Task.Run(
+                () => _backend.ExecuteOnlineBackupAsync(
+                    req,
+                    _userNote,
+                    uiProgress,
+                    _backupCts.Token),
                 _backupCts.Token);
 
             RunOnUi(() =>
@@ -1159,6 +1258,14 @@ public sealed class BackupWizardView : UserControl
 
     private void HandleCancelClicked()
     {
+        if (IsBusy && _preflightCts is not null && CurrentStep != BackupWizardStep.Executing)
+        {
+            Shell.CancelButton.Enabled = false;
+            Shell.CancelButton.Text = "正在取消检查…";
+            _preflightCts.Cancel();
+            return;
+        }
+
         if (CurrentStep == BackupWizardStep.Executing)
         {
             DialogResult choice = MessageBox.Show(
