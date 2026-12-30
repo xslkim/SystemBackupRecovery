@@ -96,4 +96,27 @@ public sealed class ErrorAndTerminologyCatalogTests
         Assert.False(bad.IsValid);
         Assert.Equal([3, 8], bad.InvalidGroupNumbers);
     }
+
+    [Theory]
+    [InlineData(SysBackErrorId.VersionUnsupported)]
+    [InlineData(SysBackErrorId.BackupInvalid)]
+    public void UsbMediaPreWriteErrors_GiveUsbSpecificPlainChineseCopy_AndNeverMentionBackupRestore(SysBackErrorId errorId)
+    {
+        var error = new SysBackError
+        {
+            Id = errorId,
+            Phase = OperationPhase.Verified,
+            Detail = "USB media preparation check failed."
+        };
+
+        UserErrorMessage msg = ErrorMessageCatalog.Format(
+            error,
+            OperationKind.UsbMedia,
+            wasWriteStarted: false);
+
+        string visible = $"{msg.Title}\n{msg.WhatHappened}\n{msg.WhatToDoNext}";
+        Assert.DoesNotContain("这份备份", visible, StringComparison.Ordinal);
+        Assert.DoesNotContain("这份系统备份", visible, StringComparison.Ordinal);
+        Assert.Empty(UiTerminologyCatalog.FindForbiddenMainUiTerms(visible));
+    }
 }

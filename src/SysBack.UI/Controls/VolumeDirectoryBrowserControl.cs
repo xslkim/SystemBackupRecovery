@@ -35,11 +35,12 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         BorderStyle = BorderStyle.FixedSingle;
-        Padding = new Padding(10);
+        BackColor = UiTheme.CardBack;
+        Padding = new Padding(12);
 
         var rootLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
@@ -47,6 +48,9 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
         };
         rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45f));
         rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55f));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _currentPathLabel = new Label
         {
@@ -69,8 +73,9 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
 
         _volumeListBox = new ListBox
         {
-            Dock = DockStyle.Fill,
-            Height = 130,
+            Dock = DockStyle.Top,
+            MinimumSize = new Size(120, 150),
+            Height = 150,
             IntegralHeight = false,
             AccessibleName = "可用硬盘分区列表",
         };
@@ -90,8 +95,9 @@ public sealed class VolumeDirectoryBrowserControl : UserControl
 
         _folderListBox = new ListBox
         {
-            Dock = DockStyle.Fill,
-            Height = 130,
+            Dock = DockStyle.Top,
+            MinimumSize = new Size(120, 150),
+            Height = 150,
             IntegralHeight = false,
             AccessibleName = "当前文件夹下的子文件夹列表",
         };

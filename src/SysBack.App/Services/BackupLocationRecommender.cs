@@ -91,7 +91,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"冲突对象：{mountRoot} 是当前正在运行的 Windows 系统分区。原因：不能把系统备份保存到正在备份的系统分区自身。下一步：请改选独立外置移动硬盘或其他数据分区。",
+                    ReasonAndNextStepText = $"{mountRoot} 是当前正在运行的系统盘，不能备份到自身 → 请改选移动硬盘或其他分区。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = true,
@@ -111,7 +111,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"冲突对象：{mountRoot} 是{UiTerminologyCatalog.PartitionBootDisplayName}或{UiTerminologyCatalog.PartitionWinReDisplayName}专用小分区。原因：系统专用分区不能存放备份文件。下一步：请改选外置移动硬盘或其他大容量分区。",
+                    ReasonAndNextStepText = $"{mountRoot} 是系统专用小分区，不能存备份 → 请改选移动硬盘或其他大分区。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
@@ -125,14 +125,14 @@ public static class BackupLocationRecommender
             if (vol.IsOffline || vol.IsReadOnly || (disk?.IsReadOnly ?? false) || vol.BitLockerState == BitLockerState.Locked)
             {
                 string lockDetail = vol.BitLockerState == BitLockerState.Locked
-                    ? "该分区已开启 BitLocker 加密且当前处于锁定状态"
-                    : "该磁盘当前处于只读或脱机状态";
+                    ? "已开启加密且当前处于锁定状态"
+                    : "当前处于只读或脱机状态";
                 list.Add(new BackupTargetCandidate
                 {
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"冲突对象：{mountRoot}。原因：{lockDetail}，无法写入系统备份。下一步：请先在 Windows 中解锁该分区或关闭写保护后点击“重新扫描硬盘”。",
+                    ReasonAndNextStepText = $"{mountRoot} {lockDetail} → 请先解锁或关闭写保护后点“重新扫描”。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
@@ -155,7 +155,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"冲突对象：{mountRoot}。原因：该位置属于跨盘合并卷、存储池或挂载的虚拟磁盘文件，不适合作为可靠的物理备份盘。下一步：请插上并选择普通外置移动硬盘或基本硬盘分区。",
+                    ReasonAndNextStepText = $"{mountRoot} 为跨盘合并卷或虚拟磁盘文件 → 请改选普通移动硬盘。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
@@ -175,7 +175,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"冲突对象：{mountRoot}。原因：该分区的格式不支持保存超过 4 GB 的大型系统备份文件。下一步：请改选已格式化为大容量格式的移动硬盘，或将该空闲盘重新格式化后再试。",
+                    ReasonAndNextStepText = $"{mountRoot} 分区格式不支持超过 4 GB 的大文件 → 请换用大容量格式的移动硬盘。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
@@ -194,7 +194,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[空间不足] {volumeDisplay}",
-                    ReasonAndNextStepText = $"冲突对象：{mountRoot}。原因：剩余可用空间不足（当前可用 {freeStr}，本次备份预计至少需要 {needText}）。下一步：请清理该硬盘上的无关大文件，或更换更大容量的移动硬盘。",
+                    ReasonAndNextStepText = $"{mountRoot} 空间不够（约需 {needText}，仅剩 {freeStr}）→ 请清理文件或换更大硬盘。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
@@ -212,7 +212,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[推荐] {volumeDisplay}",
-                    ReasonAndNextStepText = $"推荐理由：独立外置物理硬盘，空间充足（预计需要约 {needText}）；即使电脑内置硬盘损坏，此备份依然安全可用。",
+                    ReasonAndNextStepText = $"[✓] 独立移动硬盘，电脑内置硬盘坏了也不受影响（约需 {needText}）。",
                     IsSelectable = true,
                     IsRecommended = true,
                     IsSamePhysicalDiskAsSource = false,
@@ -228,7 +228,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[推荐] {volumeDisplay}",
-                    ReasonAndNextStepText = $"推荐理由：与系统盘分离的另一块独立硬盘，空间充足（预计需要约 {needText}）；原系统硬盘损坏时可从这块硬盘恢复。",
+                    ReasonAndNextStepText = $"[✓] 与系统盘物理分开的另一块硬盘，空间充足（约需 {needText}）。",
                     IsSelectable = true,
                     IsRecommended = true,
                     IsSamePhysicalDiskAsSource = false,
@@ -244,7 +244,7 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = volumeDisplay,
-                    ReasonAndNextStepText = $"[!] 同盘风险提示：该分区与当前 Windows 系统位于同一块物理硬盘上（预计需要约 {needText}）。若整块硬盘发生物理故障，系统和这份备份会同时丢失；仅适合临时回退系统，建议事后另存一份到移动硬盘。",
+                    ReasonAndNextStepText = $"[!] 与系统在同一块硬盘，硬盘坏了会一起丢失（约需 {needText}）→ 建议存到移动硬盘。",
                     IsSelectable = true,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = true,

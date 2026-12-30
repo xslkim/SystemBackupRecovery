@@ -277,6 +277,89 @@ public sealed class SharedUiControlsTests
         });
     }
 
+    [Fact]
+    public void StructuredErrorControl_LongWrappedChineseText_NeverClipsActionButtonsAt100And200PercentScale()
+    {
+        RunOnSta(() =>
+        {
+            foreach ((int w, int h, float scale) in new[] { (860, 520, 1.0f), (1024, 768, 1.0f), (1024, 768, 2.0f) })
+            {
+                using var form = CreateTestHostForm(w, h);
+                var wizard = new WizardShellControl
+                {
+                    Dock = DockStyle.Fill,
+                    HeaderTitle = "制作救援 U 盘",
+                    StepText = "操作未能完成",
+                };
+
+                var longMsg = new UserErrorMessage
+                {
+                    ErrorId = SysBackErrorId.VersionUnsupported,
+                    Title = "本机启动工具未就绪，或当前设备格式暂不支持制作救援 U 盘",
+                    WhatHappened = "这份说明故意模拟多行自动换行场景：本机尚未安装完整配套的微软启动工具组件，或者网络下载过程中部分组件未能完成配置，导致暂时无法在本机直接生成救援启动环境文件。",
+                    DiskModificationStatus = "[✓ 未改动] 未对任何 U 盘或电脑硬盘执行清空或写入，盘内原有分区和全部文件均保持原样。",
+                    WhatToDoNext = "请点击下方按钮返回第 1 步重新自动下载安装配套的微软启动工具；若当前电脑无法连接互联网，也可以导入另一台电脑已生成的救援文件目录。",
+                    PrimaryActionText = "返回重新准备(&R)",
+                    CancelOrReturnActionText = "返回首页(&H)",
+                    TechnicalSummary = "ErrorId=VersionUnsupported | Task=UsbMedia | Phase=Verified | NativeCode=none\nDetail=Synthetic multi-line wrapping regression test",
+                };
+
+                var errorControl = new StructuredErrorControl(longMsg)
+                {
+                    Dock = DockStyle.Top,
+                };
+
+                wizard.BodyPanel.Controls.Add(errorControl);
+                form.Controls.Add(wizard);
+
+                if (scale > 1.0f)
+                {
+                    form.Font = new Font(form.Font.FontFamily, form.Font.Size * scale);
+                    form.ClientSize = new Size(w, h);
+                }
+
+                form.Show();
+                form.PerformLayout();
+                Application.DoEvents();
+
+                // Action buttons inside StructuredErrorControl must NEVER be clipped by the card's bottom border!
+                Point cancelBottomInError = errorControl.PointToClient(
+                    errorControl.CancelOrReturnButton.Parent!.PointToScreen(
+                        new Point(errorControl.CancelOrReturnButton.Left, errorControl.CancelOrReturnButton.Bottom)));
+                Point primaryBottomInError = errorControl.PointToClient(
+                    errorControl.PrimaryActionButton.Parent!.PointToScreen(
+                        new Point(errorControl.PrimaryActionButton.Left, errorControl.PrimaryActionButton.Bottom)));
+
+                Assert.True(
+                    cancelBottomInError.Y <= errorControl.ClientSize.Height,
+                    $"CancelOrReturnButton bottom ({cancelBottomInError.Y}) exceeded StructuredErrorControl client height ({errorControl.ClientSize.Height}) at {w}x{h} scale={scale}.");
+                Assert.True(
+                    primaryBottomInError.Y <= errorControl.ClientSize.Height,
+                    $"PrimaryActionButton bottom ({primaryBottomInError.Y}) exceeded StructuredErrorControl client height ({errorControl.ClientSize.Height}) at {w}x{h} scale={scale}.");
+
+                var dlProgress = new OperationProgressControl { Dock = DockStyle.Top };
+                wizard.BodyPanel.Controls.Add(dlProgress);
+                dlProgress.UpdateDetailedProgress(
+                    "正在下载并安装救援启动环境文件（48%）…",
+                    percent: 48,
+                    transferMetricsText: "已下载并写入 780 MB / 约 1,650 MB · 11.4 MB/s",
+                    timeEstimateOrElapsed: "已用时 01:12",
+                    stages:
+                    [
+                        new ProgressStageBadge("1. 核验官方引导程序", IsCompleted: true, IsActive: false),
+                        new ProgressStageBadge("2. 下载并安装启动环境", IsCompleted: false, IsActive: true),
+                        new ProgressStageBadge("3. 核对工具完整性", IsCompleted: false, IsActive: false),
+                    ],
+                    bannerMode: ProgressBannerMode.NetworkDownload);
+                form.PerformLayout();
+
+                Assert.Equal("48%", dlProgress.BigPercentText);
+                Assert.Contains("780 MB", dlProgress.StatusDetailText, StringComparison.Ordinal);
+                Assert.Contains("01:12", dlProgress.StatusDetailText, StringComparison.Ordinal);
+            }
+        });
+    }
+
     private static Control? GetLeafActiveControl(ContainerControl container)
     {
         Control? current = container.ActiveControl;

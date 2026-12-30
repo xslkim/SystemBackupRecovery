@@ -32,7 +32,11 @@ public sealed record AuthenticodeVerificationResult(
 
 public sealed record MediaPreparationProgress(
     string StageText,
-    int? Percent);
+    int? Percent,
+    string? TransferMetricsText = null,
+    string? ElapsedOrEtaText = null,
+    IReadOnlyList<ProgressStageBadge>? Stages = null,
+    bool IsNetworkDownload = false);
 
 public sealed record MediaUsbCandidateViewModel(
     int DiskNumber,

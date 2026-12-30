@@ -178,6 +178,54 @@ public sealed class MediaMakerWizardTests
     }
 
     [Fact]
+    public async Task AdkDetectionAndDownload_HandlesOfficial26100With28000BootMgr_AndReportsExplicitDownloadPercentages()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        // 1. If official ADK + WinPE Add-on is installed on this Windows host (where dism.exe=26100 and bootx64.efi=28000),
+        // DetectInstalledAdkStatic MUST recognize it as ready instead of falsely rejecting 26100 != 28000!
+        const string hostDism = @"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\DISM\dism.exe";
+        const string hostWim = @"C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Windows Preinstallation Environment\amd64\en-us\winpe.wim";
+        if (File.Exists(hostDism) && File.Exists(hostWim))
+        {
+            AdkDetectionResult hostDetect = AdkProvisioningService.DetectInstalledAdkStatic();
+            Assert.True(hostDetect.IsReady, $"Expected host ADK to be detected as ready, got: {hostDetect.SummaryText}");
+        }
+
+        // 2. DownloadVerifyAndInstallAdkAsync MUST report explicit download percentage (%) in StageText & Percent
+        var progressReports = new List<MediaPreparationProgress>();
+        var syncProgress = new SynchronousProgress<MediaPreparationProgress>(p => progressReports.Add(p));
+        string tempDir = Path.Combine(Path.GetTempPath(), "SysBackT33Pct_" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var service = new AdkProvisioningService(
+                new MultiChunkFakeMediaDownloader(),
+                new FakeSignatureVerifier(alwaysValidMicrosoft: true),
+                (_, _) => Task.FromResult(0),
+                () => new AdkDetectionResult(true, @"C:\FakeAdk", @"C:\FakePe", "10.1.26100.9457", "10.1.26100.9457", "已就绪"),
+                workingRootDirectory: tempDir);
+
+            await service.DownloadVerifyAndInstallAdkAsync(
+                userAcceptedLicenseTerms: true,
+                progress: syncProgress,
+                cancellationToken: ct);
+
+            Assert.Contains(
+                progressReports,
+                r => r.Percent is > 0 and < 100 && r.StageText.Contains('%', StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void MediaMakerWizard_NoAdkImportFlow_EnforcesNoDefaultSelection_FourDigitConfirm_DeviceDriftReset_AndTrialBootSafety()
     {
         RunOnSta(() =>
@@ -445,6 +493,27 @@ public sealed class MediaMakerWizardTests
             progress?.Report(1.0);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class MultiChunkFakeMediaDownloader : IMediaFileDownloader
+    {
+        public Task DownloadHttpsFileAsync(
+            Uri httpsUri,
+            string destinationFilePath,
+            IProgress<double>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            File.WriteAllBytes(destinationFilePath, new byte[4096]);
+            progress?.Report(0.25);
+            progress?.Report(0.60);
+            progress?.Report(1.0);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 
     private sealed class FakeSignatureVerifier(bool alwaysValidMicrosoft) : IAuthenticodeSignatureVerifier

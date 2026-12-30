@@ -1,9 +1,14 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using Microsoft.Win32;
 using SysBack.Core.Diagnostics;
+using SysBack.UI.Controls;
 
 namespace SysBack.App.Media;
 
@@ -485,15 +490,39 @@ public sealed class AdkProvisioningService
         Directory.CreateDirectory(tempWorkDir);
         string adkExePath = Path.Combine(tempWorkDir, "adksetup.exe");
         string winPeExePath = Path.Combine(tempWorkDir, "adkwinpesetup.exe");
+        DateTimeOffset overallStartUtc = DateTimeOffset.UtcNow;
+
+        static IReadOnlyList<ProgressStageBadge> BuildStages(int activeStep) =>
+        [
+            new("1. 下载并核验官方引导程序", activeStep > 1, activeStep == 1),
+            new("2. 下载并安装启动环境文件", activeStep > 2, activeStep == 2),
+            new("3. 核对工具完整性", activeStep > 3, activeStep == 3),
+        ];
 
         try
         {
-            // 1. Download adksetup.exe
-            progress?.Report(new MediaPreparationProgress("正在从微软官方地址下载部署工具引导程序…", 10));
+            // 1. Download adksetup.exe (0% -> 8%)
+            progress?.Report(new MediaPreparationProgress(
+                "正在连接微软官方地址下载启动工具引导程序（2%）…",
+                2,
+                TransferMetricsText: "正在建立加密连接…",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(1),
+                IsNetworkDownload: true));
             try
             {
-                var p1 = new Progress<double>(f =>
-                    progress?.Report(new MediaPreparationProgress("正在下载部署工具引导程序…", 10 + (int)(f * 15))));
+                var p1 = new SynchronousForwardingProgress<double>(f =>
+                {
+                    int subPct = Math.Clamp((int)Math.Round(f * 100.0), 0, 100);
+                    int totalPct = 2 + (int)Math.Round(f * 7.0);
+                    progress?.Report(new MediaPreparationProgress(
+                        $"正在下载部署工具引导程序（{subPct}%）…",
+                        totalPct,
+                        TransferMetricsText: $"引导程序下载进度 {subPct}%",
+                        ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                        Stages: BuildStages(1),
+                        IsNetworkDownload: true));
+                });
                 await _downloader.DownloadHttpsFileAsync(_adkSetupUri, adkExePath, p1, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -506,13 +535,19 @@ public sealed class AdkProvisioningService
                 {
                     Id = SysBackErrorId.BackupInvalid,
                     Phase = OperationPhase.Verified,
-                    Advice = $"网络下载未完成，未运行任何安装程序。请检查网络连接后重试，或参考 {OfficialManualGuideUrl} 手动准备。",
+                    Advice = "网络下载未完成，未运行任何安装程序。请检查网络连接后重试。",
                     Detail = $"Failed to download adksetup.exe: {ex.Message}"
                 }, ex);
             }
 
             // 2. Verify Microsoft Authenticode signature on adksetup.exe BEFORE running it!
-            progress?.Report(new MediaPreparationProgress("正在核对部署工具引导程序的微软官方数字签名…", 28));
+            progress?.Report(new MediaPreparationProgress(
+                "正在核对部署工具引导程序的微软官方数字签名（10%）…",
+                10,
+                TransferMetricsText: "[✓] 引导程序已下载，正在核验数字签名",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(1),
+                IsNetworkDownload: true));
             AuthenticodeVerificationResult adkSig = _signatureVerifier.VerifyMicrosoftInstallerSignature(adkExePath);
             if (!adkSig.IsTrustedMicrosoftSignature)
             {
@@ -522,17 +557,33 @@ public sealed class AdkProvisioningService
                     Id = SysBackErrorId.BackupInvalid,
                     NativeErrorCode = adkSig.WinVerifyTrustHr,
                     Phase = OperationPhase.Verified,
-                    Advice = "下载的安装程序未能通过微软官方数字签名校验，程序已拒绝执行安装。请检查网络环境是否存在劫持，或从微软官方网站手动下载核对。",
+                    Advice = "下载的安装程序未能通过微软官方数字签名核对，程序已拒绝执行安装。请检查网络环境后重试。",
                     Detail = adkSig.FailureReason
                 });
             }
 
-            // 3. Download adkwinpesetup.exe
-            progress?.Report(new MediaPreparationProgress("正在从微软官方地址下载救援环境附加组件引导程序…", 35));
+            // 3. Download adkwinpesetup.exe (11% -> 18%)
+            progress?.Report(new MediaPreparationProgress(
+                "正在下载救援环境附加组件引导程序（11%）…",
+                11,
+                TransferMetricsText: "[✓] 部署引导程序签名有效",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(1),
+                IsNetworkDownload: true));
             try
             {
-                var p2 = new Progress<double>(f =>
-                    progress?.Report(new MediaPreparationProgress("正在下载救援环境附加组件引导程序…", 35 + (int)(f * 15))));
+                var p2 = new SynchronousForwardingProgress<double>(f =>
+                {
+                    int subPct = Math.Clamp((int)Math.Round(f * 100.0), 0, 100);
+                    int totalPct = 11 + (int)Math.Round(f * 7.0);
+                    progress?.Report(new MediaPreparationProgress(
+                        $"正在下载救援环境引导程序（{subPct}%）…",
+                        totalPct,
+                        TransferMetricsText: $"附加引导程序下载进度 {subPct}%",
+                        ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                        Stages: BuildStages(1),
+                        IsNetworkDownload: true));
+                });
                 await _downloader.DownloadHttpsFileAsync(_winPeSetupUri, winPeExePath, p2, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -545,13 +596,19 @@ public sealed class AdkProvisioningService
                 {
                     Id = SysBackErrorId.BackupInvalid,
                     Phase = OperationPhase.Verified,
-                    Advice = $"附加组件引导程序下载中断，未运行任何安装程序。请检查网络连接后重试，或参考 {OfficialManualGuideUrl} 手动准备。",
+                    Advice = "附加组件引导程序下载中断，未运行任何安装程序。请检查网络连接后重试。",
                     Detail = $"Failed to download adkwinpesetup.exe: {ex.Message}"
                 }, ex);
             }
 
             // 4. Verify Microsoft Authenticode signature on adkwinpesetup.exe BEFORE running it!
-            progress?.Report(new MediaPreparationProgress("正在核对救援环境附加组件引导程序的微软官方数字签名…", 53));
+            progress?.Report(new MediaPreparationProgress(
+                "正在核对救援环境引导程序的微软官方数字签名（19%）…",
+                19,
+                TransferMetricsText: "[✓] 引导程序已全部下载，正在核验数字签名",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(1),
+                IsNetworkDownload: true));
             AuthenticodeVerificationResult peSig = _signatureVerifier.VerifyMicrosoftInstallerSignature(winPeExePath);
             if (!peSig.IsTrustedMicrosoftSignature)
             {
@@ -562,16 +619,24 @@ public sealed class AdkProvisioningService
                     Id = SysBackErrorId.BackupInvalid,
                     NativeErrorCode = peSig.WinVerifyTrustHr,
                     Phase = OperationPhase.Verified,
-                    Advice = "下载的附加组件安装程序未能通过微软官方数字签名校验，程序已拒绝执行安装。",
+                    Advice = "下载的附加组件安装程序未能通过微软官方数字签名核对，程序已拒绝执行安装。",
                     Detail = peSig.FailureReason
                 });
             }
 
-            // 5. Install ONLY OptionId.DeploymentTools without restarting
-            progress?.Report(new MediaPreparationProgress("正在安装微软部署工具组件（不自动重启电脑，请耐心等待）…", 60));
-            int adkExit = await _installerRunner(
-                adkExePath,
-                ["/quiet", "/norestart", "/features", "OptionId.DeploymentTools"]).ConfigureAwait(false);
+            // 5. Download & install ONLY OptionId.DeploymentTools (~260 MB download + expanded files, mapped to 20% -> 35%)
+            int adkExit = await RunInstallerWithLiveByteProgressAsync(
+                installerTaskFactory: () => _installerRunner(
+                    adkExePath,
+                    ["/quiet", "/norestart", "/features", "OptionId.DeploymentTools"]),
+                phaseLabel: "部署工具组件",
+                expectedTotalBytes: 260L * 1024 * 1024,
+                percentStart: 20,
+                percentEnd: 35,
+                overallStartUtc: overallStartUtc,
+                stages: BuildStages(2),
+                progress: progress,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (adkExit is not (0 or 3010))
             {
@@ -580,16 +645,24 @@ public sealed class AdkProvisioningService
                     Id = SysBackErrorId.BackupInvalid,
                     NativeErrorCode = adkExit,
                     Phase = OperationPhase.Verified,
-                    Advice = "部署工具组件安装未成功完成，请确认系统盘剩余空间大于 5 GB 后重试。",
+                    Advice = "部署工具组件下载或安装未完成，请确认网络连接稳定且系统盘剩余空间大于 5 GB 后重试。",
                     Detail = $"adksetup.exe exited with code {adkExit}."
                 });
             }
 
-            // 6. Install ONLY OptionId.WindowsPreinstallationEnvironment without restarting
-            progress?.Report(new MediaPreparationProgress("正在安装微软救援启动环境附加组件（不自动重启电脑）…", 80));
-            int peExit = await _installerRunner(
-                winPeExePath,
-                ["/quiet", "/norestart", "/features", "OptionId.WindowsPreinstallationEnvironment"]).ConfigureAwait(false);
+            // 6. Download & install ONLY OptionId.WindowsPreinstallationEnvironment (~3,100 MB download + expanded files, mapped to 36% -> 95%)
+            int peExit = await RunInstallerWithLiveByteProgressAsync(
+                installerTaskFactory: () => _installerRunner(
+                    winPeExePath,
+                    ["/quiet", "/norestart", "/features", "OptionId.WindowsPreinstallationEnvironment"]),
+                phaseLabel: "救援启动环境文件",
+                expectedTotalBytes: 3100L * 1024 * 1024,
+                percentStart: 36,
+                percentEnd: 95,
+                overallStartUtc: overallStartUtc,
+                stages: BuildStages(2),
+                progress: progress,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (peExit is not (0 or 3010))
             {
@@ -598,12 +671,18 @@ public sealed class AdkProvisioningService
                     Id = SysBackErrorId.BackupInvalid,
                     NativeErrorCode = peExit,
                     Phase = OperationPhase.Verified,
-                    Advice = "救援启动环境附加组件安装未成功完成，请确认系统盘剩余空间充足且版本配套。",
+                    Advice = "救援启动环境组件下载或安装未完成，请确认网络畅通且系统盘剩余空间充足后重试。",
                     Detail = $"adkwinpesetup.exe exited with code {peExit}."
                 });
             }
 
-            progress?.Report(new MediaPreparationProgress("正在核对已安装的微软启动工具完整性…", 96));
+            progress?.Report(new MediaPreparationProgress(
+                "正在核对已安装的微软启动工具完整性（97%）…",
+                97,
+                TransferMetricsText: "[✓] 组件安装完成，正在核对文件",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(3),
+                IsNetworkDownload: false));
             AdkDetectionResult postCheck = _adkDetector();
             if (!postCheck.IsReady)
             {
@@ -611,12 +690,18 @@ public sealed class AdkProvisioningService
                 {
                     Id = SysBackErrorId.VersionUnsupported,
                     Phase = OperationPhase.Verified,
-                    Advice = "组件安装结束，但未检测到完整配套的微软启动工具文件，请参考官方手动步骤核查。",
+                    Advice = "启动工具安装已完成，但未检测到完整配套的组件文件，请检查系统盘空间后重新准备。",
                     Detail = postCheck.SummaryText
                 });
             }
 
-            progress?.Report(new MediaPreparationProgress("微软启动工具准备完成。", 100));
+            progress?.Report(new MediaPreparationProgress(
+                "微软启动工具准备完成（100%）。",
+                100,
+                TransferMetricsText: "[✓] 全部启动组件已就绪",
+                ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                Stages: BuildStages(4),
+                IsNetworkDownload: false));
             return postCheck;
         }
         finally
@@ -637,9 +722,13 @@ public sealed class AdkProvisioningService
 
     public static AdkDetectionResult DetectInstalledAdkStatic()
     {
-        string? kitsRoot = TryReadKitsRootFromRegistry()
+        string kitsRoot = TryReadKitsRootFromRegistry()
             ?? @"C:\Program Files (x86)\Windows Kits\10\";
+        return DetectInstalledAdkFromKitsRoot(kitsRoot, allowRegistryVersionFallback: true);
+    }
 
+    public static AdkDetectionResult DetectInstalledAdkFromKitsRoot(string kitsRoot, bool allowRegistryVersionFallback = false)
+    {
         string adkRoot = Path.Combine(kitsRoot, "Assessment and Deployment Kit");
         string deployRoot = Path.Combine(adkRoot, "Deployment Tools");
         string winPeRoot = Path.Combine(adkRoot, "Windows Preinstallation Environment");
@@ -658,7 +747,7 @@ public sealed class AdkProvisioningService
                 null,
                 null,
                 null,
-                "本机尚未安装微软启动工具（部署组件）。");
+                "本机尚未安装微软启动工具。");
         }
 
         if (!File.Exists(copypeCmd) || !File.Exists(baseWim) || !Directory.Exists(ocsDir))
@@ -669,7 +758,7 @@ public sealed class AdkProvisioningService
                 null,
                 TryGetProductBuildVersion(dismExe),
                 null,
-                "已检测到部分部署工具，但尚未安装配套的救援启动环境附加组件。");
+                "已找到部署组件，但尚未安装配套的救援启动环境组件。");
         }
 
         foreach (string cab in RequiredOcCabs)
@@ -682,7 +771,7 @@ public sealed class AdkProvisioningService
                     winPeRoot,
                     null,
                     null,
-                    "本机微软启动工具缺少必需的存储或加密支撑组件包。");
+                    "本机微软启动工具缺少必需的存储或加密组件包。");
             }
         }
 
@@ -694,13 +783,21 @@ public sealed class AdkProvisioningService
                 winPeRoot,
                 null,
                 null,
-                "本机微软启动工具缺少简体中文界面语言支撑包。");
+                "本机微软启动工具缺少简体中文语言包。");
         }
 
         string? dismVer = TryGetFileBuildNumber(dismExe, out int dismBuild);
-        string? peSetenv = Path.Combine(deployRoot, "DandISetEnv.bat");
-        int peBuild = TryDetectWinPeBuildNumber(winPeRoot) ?? dismBuild;
-        string peVerText = $"{10}.{1}.{peBuild}";
+
+        // Read the authoritative WinPE OS build directly from winpe.wim's WIM XML header (<VERSION><BUILD>26100</BUILD>)
+        // (matching SysBack.PeBuild.psm1; NEVER use bootx64.efi FileBuildPart because Microsoft ships serviced 28000 bootx64.efi inside 26100 ADK!)
+        int? wimBuild = TryDetectWinPeWimBuildNumber(baseWim);
+        if (wimBuild is null && allowRegistryVersionFallback)
+        {
+            wimBuild = TryReadInstalledWinPeKitBuildFromRegistry();
+        }
+
+        int peBuild = wimBuild ?? dismBuild;
+        string peVerText = $"10.1.{peBuild}";
 
         if (dismBuild > 0 && peBuild > 0 && dismBuild != peBuild)
         {
@@ -710,17 +807,283 @@ public sealed class AdkProvisioningService
                 winPeRoot,
                 dismVer,
                 peVerText,
-                $"本机部署工具（版本 {dismBuild}）与启动环境附加组件（版本 {peBuild}）版本不配套，需要安装相同版本。");
+                $"本机部署工具（版本 {dismBuild}）与启动环境附加组件（版本 {peBuild}）版本不一致，请安装配套版本。");
         }
 
-        _ = peSetenv;
         return new AdkDetectionResult(
             true,
             adkRoot,
             winPeRoot,
             dismVer ?? "10.1.26100",
             peVerText,
-            "已在本机找到配套版本的微软启动工具，可直接生成救援启动文件。");
+            "本机微软启动工具已就绪，可直接生成救援启动文件。");
+    }
+
+    private static int? TryDetectWinPeWimBuildNumber(string winPeWimPath)
+    {
+        try
+        {
+            using FileStream fs = File.OpenRead(winPeWimPath);
+            if (fs.Length < 208)
+            {
+                return null;
+            }
+
+            Span<byte> header = stackalloc byte[208];
+            fs.ReadExactly(header);
+
+            // Verify "MSWIM\0\0\0" magic
+            if (header[0] != (byte)'M' || header[1] != (byte)'S' || header[2] != (byte)'W' ||
+                header[3] != (byte)'I' || header[4] != (byte)'M')
+            {
+                return null;
+            }
+
+            // RESHDR_DISK_SHORT for XML metadata sits at offset 72 in WIMHEADER_V1_PACKED:
+            // bytes 72..79: 7-byte size + 1-byte flags; bytes 80..87: 8-byte file offset.
+            long xmlByteLength = BitConverter.ToInt64(header[72..80]) & 0x00FFFFFFFFFFFFFFL;
+            long xmlOffset = BitConverter.ToInt64(header[80..88]);
+
+            if (xmlByteLength <= 0 || xmlByteLength > 4 * 1024 * 1024 || xmlOffset <= 0 || xmlOffset + xmlByteLength > fs.Length)
+            {
+                return null;
+            }
+
+            byte[] xmlBytes = new byte[xmlByteLength];
+            fs.Position = xmlOffset;
+            fs.ReadExactly(xmlBytes);
+
+            string xmlText = Encoding.Unicode.GetString(xmlBytes).TrimStart('\uFEFF').TrimEnd('\0');
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = 262_144,
+                MaxCharactersFromEntities = 1024,
+            };
+
+            using var stringReader = new StringReader(xmlText);
+            using var xmlReader = XmlReader.Create(stringReader, settings);
+            var doc = XDocument.Load(xmlReader, LoadOptions.None);
+            string? buildStr = doc.Root?
+                .Element("IMAGE")?
+                .Element("WINDOWS")?
+                .Element("VERSION")?
+                .Element("BUILD")?
+                .Value;
+
+            return int.TryParse(buildStr?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int build) && build > 0
+                ? build
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static int? TryReadInstalledWinPeKitBuildFromRegistry()
+    {
+        try
+        {
+            using RegistryKey? uninstRoot = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall");
+            if (uninstRoot is null)
+            {
+                return null;
+            }
+
+            foreach (string subName in uninstRoot.GetSubKeyNames())
+            {
+                using RegistryKey? sub = uninstRoot.OpenSubKey(subName);
+                string? displayName = sub?.GetValue("DisplayName") as string;
+                if (string.Equals(displayName, "Windows PE wims (DesktopEditions)", StringComparison.OrdinalIgnoreCase) &&
+                    sub?.GetValue("DisplayVersion") is string verStr &&
+                    Version.TryParse(verStr.Trim(), out Version? parsedVer) &&
+                    parsedVer.Build > 0)
+                {
+                    return parsedVer.Build;
+                }
+            }
+        }
+        catch
+        {
+            // ignore registry errors
+        }
+
+        return null;
+    }
+
+    private static async Task<int> RunInstallerWithLiveByteProgressAsync(
+        Func<Task<int>> installerTaskFactory,
+        string phaseLabel,
+        long expectedTotalBytes,
+        int percentStart,
+        int percentEnd,
+        DateTimeOffset overallStartUtc,
+        IReadOnlyList<ProgressStageBadge> stages,
+        IProgress<MediaPreparationProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        string kitsDir = Path.Combine(
+            TryReadKitsRootFromRegistry() ?? @"C:\Program Files (x86)\Windows Kits\10\",
+            "Assessment and Deployment Kit");
+        string packageCacheDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Package Cache");
+
+        long baselineBytes = SafeSumDirectoryBytes(kitsDir) + SafeSumDirectoryBytes(packageCacheDir);
+        long highWaterDeltaBytes = 0;
+        long previousSampleDelta = 0;
+        DateTimeOffset previousSampleUtc = DateTimeOffset.UtcNow;
+
+        progress?.Report(new MediaPreparationProgress(
+            $"正在下载并安装{phaseLabel}（{percentStart}%）…",
+            percentStart,
+            TransferMetricsText: $"准备下载（预计约 {FormatMegabytes(expectedTotalBytes)}）",
+            ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+            Stages: stages,
+            IsNetworkDownload: true));
+
+        Task<int> installTask = installerTaskFactory();
+        using var monitorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        Task monitorTask = Task.Run(async () =>
+        {
+            int tick = 0;
+            while (!installTask.IsCompleted && !monitorCts.Token.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(500, monitorCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                if (installTask.IsCompleted)
+                {
+                    break;
+                }
+
+                tick++;
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                long currentTotal = SafeSumDirectoryBytes(kitsDir) + SafeSumDirectoryBytes(packageCacheDir);
+                long rawDelta = Math.Max(0, currentTotal - baselineBytes);
+                if (rawDelta > highWaterDeltaBytes)
+                {
+                    highWaterDeltaBytes = rawDelta;
+                }
+
+                double sec = Math.Max(0.2, (now - previousSampleUtc).TotalSeconds);
+                double speedBytesPerSec = Math.Max(0, highWaterDeltaBytes - previousSampleDelta) / sec;
+                previousSampleDelta = highWaterDeltaBytes;
+                previousSampleUtc = now;
+
+                double byteFraction = expectedTotalBytes > 0
+                    ? Math.Clamp((double)highWaterDeltaBytes / expectedTotalBytes, 0.0, 0.97)
+                    : 0.0;
+
+                // Even while waiting on MSI registration / initial connection, gently advance up to 15% of the span so users see live progress
+                double timeFloorFraction = Math.Min(0.15, tick * 0.008);
+                double effectiveFraction = Math.Max(byteFraction, timeFloorFraction);
+
+                int mappedPct = percentStart + (int)Math.Round(effectiveFraction * (percentEnd - percentStart));
+                mappedPct = Math.Clamp(mappedPct, percentStart, percentEnd);
+
+                string transferInfo = highWaterDeltaBytes > 512 * 1024
+                    ? (speedBytesPerSec > 100 * 1024
+                        ? $"已下载并写入 {FormatMegabytes(highWaterDeltaBytes)} / 约 {FormatMegabytes(expectedTotalBytes)} · {FormatMegabytes((long)speedBytesPerSec)}/s"
+                        : $"已下载并写入 {FormatMegabytes(highWaterDeltaBytes)} / 约 {FormatMegabytes(expectedTotalBytes)}")
+                    : $"正在从微软服务器获取安装包（预计约 {FormatMegabytes(expectedTotalBytes)}）";
+
+                progress?.Report(new MediaPreparationProgress(
+                    $"正在下载并安装{phaseLabel}（{mappedPct}%）…",
+                    mappedPct,
+                    TransferMetricsText: transferInfo,
+                    ElapsedOrEtaText: FormatElapsed(overallStartUtc),
+                    Stages: stages,
+                    IsNetworkDownload: true));
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            return await installTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            await monitorCts.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await monitorTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // ignore monitor shutdown
+            }
+        }
+    }
+
+    private static long SafeSumDirectoryBytes(string directoryPath)
+    {
+        try
+        {
+            if (!Directory.Exists(directoryPath))
+            {
+                return 0;
+            }
+
+            long total = 0;
+            var opts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+
+            foreach (string file in Directory.EnumerateFiles(directoryPath, "*", opts))
+            {
+                try
+                {
+                    total += new FileInfo(file).Length;
+                }
+                catch
+                {
+                    // file in transient state
+                }
+            }
+
+            return total;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static string FormatMegabytes(long bytes)
+    {
+        double mb = bytes / (1024.0 * 1024.0);
+        return mb >= 100
+            ? string.Create(CultureInfo.InvariantCulture, $"{mb:N0} MB")
+            : string.Create(CultureInfo.InvariantCulture, $"{mb:F1} MB");
+    }
+
+    private static string FormatElapsed(DateTimeOffset startUtc)
+    {
+        TimeSpan elapsed = DateTimeOffset.UtcNow - startUtc;
+        if (elapsed < TimeSpan.Zero)
+        {
+            elapsed = TimeSpan.Zero;
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"已用时 {(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}");
+    }
+
+    private sealed class SynchronousForwardingProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 
     private static string? TryReadKitsRootFromRegistry()

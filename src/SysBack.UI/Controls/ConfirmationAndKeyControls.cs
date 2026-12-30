@@ -26,13 +26,14 @@ public sealed class FourDigitConfirmControl : UserControl
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         BorderStyle = BorderStyle.FixedSingle;
-        Padding = new Padding(12, 10, 12, 10);
+        BackColor = UiTheme.CardBack;
+        Padding = new Padding(14, 12, 14, 12);
 
         _expectedCode = NormalizeOrGenerateCode(expectedCode);
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
@@ -40,11 +41,15 @@ public sealed class FourDigitConfirmControl : UserControl
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _targetDiskLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = $"目标设备：{targetDiskSummary}",
             Margin = new Padding(0, 0, 0, 6),
         };
@@ -52,7 +57,8 @@ public sealed class FourDigitConfirmControl : UserControl
         _promptAndCodeLabel = new Label
         {
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.1f, FontStyle.Bold),
+            Font = new Font(Font.FontFamily, Font.Size * 1.08f, FontStyle.Bold),
+            ForeColor = UiTheme.DangerBannerFore,
             Margin = new Padding(0, 4, 12, 4),
         };
 
@@ -123,6 +129,15 @@ public sealed class FourDigitConfirmControl : UserControl
         _digitInputBox.Text = sb.ToString();
     }
 
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (Width > 40)
+        {
+            UiLayoutHelper.SyncWrappingTextWidths(this, Width);
+        }
+    }
+
     private void SanitizeInputAndNotify()
     {
         var sb = new StringBuilder(4);
@@ -149,10 +164,11 @@ public sealed class FourDigitConfirmControl : UserControl
     private void RefreshCodeDisplay()
     {
         string spacedCode = string.Join(" ", _expectedCode.ToCharArray());
-        _promptAndCodeLabel.Text = $"请输入右侧显示的 4 位确认数字：【 {spacedCode} 】";
+        _promptAndCodeLabel.Text = $"确认设备无误后，请输入右侧 4 位数字：【 {spacedCode} 】";
         _matchStatusLabel.Text = IsCodeMatched
-            ? "[✓] 4 位确认数字已核对一致"
-            : "[!] 尚未输入匹配的 4 位确认数字";
+            ? "[✓] 数字核对一致，可以继续"
+            : "[!] 请输入上方 4 位数字以解锁执行按钮";
+        _matchStatusLabel.ForeColor = IsCodeMatched ? UiTheme.SafeBannerFore : UiTheme.TextSecondary;
     }
 
     private static string NormalizeOrGenerateCode(string? candidate)
@@ -184,7 +200,8 @@ public sealed class RecoveryKeyInputControl : UserControl
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         BorderStyle = BorderStyle.FixedSingle;
-        Padding = new Padding(12, 10, 12, 10);
+        BackColor = UiTheme.CardBack;
+        Padding = new Padding(14, 12, 14, 12);
 
         string safeKeyPrefix = string.IsNullOrWhiteSpace(keyIdPrefix8)
             ? "未知"
@@ -192,24 +209,29 @@ public sealed class RecoveryKeyInputControl : UserControl
 
         var rootLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             RowCount = 3,
         };
         rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _guidanceLabel = new Label
         {
             AutoSize = true,
-            Text = $"此分区已开启硬盘加密。请输入密钥 ID 前 8 位为【{safeKeyPrefix}】的 48 位 BitLocker 恢复密钥。\n" +
-                   "您可以在手机或另一台电脑浏览器访问 https://aka.ms/myrecoverykey 登录查找对应数字。",
+            ForeColor = UiTheme.TextPrimary,
+            Text = $"此分区已开启加密。请输入密钥 ID 前 8 位为【{safeKeyPrefix}】的 48 位 BitLocker 恢复密钥。\n" +
+                   "可在手机浏览器打开 https://aka.ms/myrecoverykey 登录查询。",
             Margin = new Padding(0, 0, 0, 8),
         };
 
         var groupsPanel = new FlowLayoutPanel
         {
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
@@ -254,6 +276,7 @@ public sealed class RecoveryKeyInputControl : UserControl
         _validationStatusLabel = new Label
         {
             AutoSize = true,
+            ForeColor = UiTheme.TextSecondary,
             Text = "[!] 请输入完整的 8 组（共 48 位）恢复密钥数字",
             Margin = Padding.Empty,
         };
@@ -331,6 +354,15 @@ public sealed class RecoveryKeyInputControl : UserControl
         UpdateValidationState();
     }
 
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (Width > 40)
+        {
+            UiLayoutHelper.SyncWrappingTextWidths(this, Width);
+        }
+    }
+
     private void OnGroupBoxTextChanged(int groupIndex)
     {
         if (_suppressEvents)
@@ -378,14 +410,17 @@ public sealed class RecoveryKeyInputControl : UserControl
         {
             string joined = string.Join("、", wrongCompletedGroups.Select(n => $"第 {n} 组"));
             _validationStatusLabel.Text = $"[!] {joined} 数字有误，请核对是否抄错";
+            _validationStatusLabel.ForeColor = UiTheme.DangerBannerFore;
         }
         else if (completedCount == BitLockerKeyValidator.GroupCount)
         {
             _validationStatusLabel.Text = "[✓] 8 组恢复密钥数字格式校验通过";
+            _validationStatusLabel.ForeColor = UiTheme.SafeBannerFore;
         }
         else
         {
-            _validationStatusLabel.Text = $"[!] 已输入 {completedCount} / 8 组数字，请继续输入完整密钥";
+            _validationStatusLabel.Text = $"[!] 已输入 {completedCount} / 8 组数字";
+            _validationStatusLabel.ForeColor = UiTheme.TextSecondary;
         }
 
         ValidationChanged?.Invoke(this, EventArgs.Empty);

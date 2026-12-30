@@ -209,7 +209,7 @@ public sealed class RecoveryWizardView : UserControl
 
         CurrentStep = RecoveryWizardStep.SelectBackup;
         Shell.HeaderTitle = UiTerminologyCatalog.ReHomeEntryRestore;
-        Shell.StepText = "第 1 步（共 4 步）：选择一份要恢复的系统备份（默认不预先选中）";
+        Shell.StepText = "第 1 / 4 步：选择要恢复的系统备份";
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = true;
         Shell.NextButton.Text = "下一步(&N)";
@@ -230,9 +230,10 @@ public sealed class RecoveryWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = _discovery.ValidBackups.Count > 0
-                ? "自动在已连接的硬盘上找到以下系统备份（请点击或按空格键选择一项）："
-                : "尚未在已解锁硬盘的默认目录中找到系统备份。您可以先解锁加密分区、浏览其他中文文件夹或加载硬盘控制器驱动：",
+                ? "请点选一份要恢复的系统备份："
+                : "暂未找到备份。若硬盘已加密或看不到内置硬盘，请先点击下方按钮解锁或加载驱动：",
             Margin = new Padding(0, 0, 0, 8)
         });
 
@@ -340,7 +341,7 @@ public sealed class RecoveryWizardView : UserControl
         ActiveFourDigitConfirm = null;
 
         CurrentStep = RecoveryWizardStep.SelectTargetAndMode;
-        Shell.StepText = "第 2 步（共 4 步）：选择恢复方式与目标硬盘（所有项目均不默认勾选，请主动点击选择）";
+        Shell.StepText = "第 2 / 4 步：选择恢复方式与目标硬盘";
         Shell.BackButton.Visible = true;
         Shell.BackButton.Enabled = true;
         Shell.NextButton.Visible = true;
@@ -372,8 +373,8 @@ public sealed class RecoveryWizardView : UserControl
             {
                 Dock = DockStyle.Top,
                 PlanTitle = $"[推荐方案] {UiTerminologyCatalog.ModeADisplayName}",
-                MatchExplanation = $"已确认这是备份原来的那块硬盘（{RePlanningHelper.DescribeDiskPlainTitle(matchedDisk)}）。",
-                ImpactSummary = "• 将覆盖：原 Windows 系统分区，并更新对应的启动分区\n• 将保留：同一硬盘上的其他个人资料分区保持原样不动"
+                MatchExplanation = $"已识别到备份原来的硬盘（{RePlanningHelper.DescribeDiskPlainTitle(matchedDisk)}）",
+                ImpactSummary = "• 会重装：原 Windows 系统分区（并更新启动分区）\n• 会保留：同盘其他个人资料分区原封不动"
             };
 
             var manualRadio = new RadioButton
@@ -381,7 +382,7 @@ public sealed class RecoveryWizardView : UserControl
                 AutoSize = true,
                 Checked = false,
                 Font = new Font(Font, FontStyle.Bold),
-                Text = "手动选择其他恢复方式或换到另一块新硬盘（包含“清空整块硬盘并恢复”）(&M)",
+                Text = "手动改选其他恢复方式，或恢复到另一块新硬盘(&M)",
                 UseMnemonic = true,
                 Margin = new Padding(0, 4, 0, 8)
             };
@@ -449,7 +450,7 @@ public sealed class RecoveryWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "1. 请选择要把系统恢复到哪块硬盘（救援启动盘与外置备份硬盘已自动保护排除）：",
+            Text = "1. 恢复到哪块硬盘（救援盘与备份硬盘已自动保护）：",
             Margin = new Padding(0, 0, 0, 6)
         });
 
@@ -512,7 +513,7 @@ public sealed class RecoveryWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "2. 请选择恢复方式（均不默认勾选）：",
+            Text = "2. 选择恢复方式：",
             Margin = new Padding(0, 8, 0, 6)
         });
 
@@ -520,7 +521,7 @@ public sealed class RecoveryWizardView : UserControl
         {
             AutoSize = true,
             Checked = false,
-            Text = $"{UiTerminologyCatalog.ModeADisplayName} —— 仅覆盖指定的 Windows 系统分区，保留同盘其他分区",
+            Text = $"{UiTerminologyCatalog.ModeADisplayName} —— 只重装系统分区，保留其他资料分区",
             Margin = new Padding(0, 2, 0, 4)
         };
 
@@ -528,7 +529,8 @@ public sealed class RecoveryWizardView : UserControl
         {
             AutoSize = true,
             Checked = false,
-            Text = $"{UiTerminologyCatalog.ModeBDisplayName} —— 永久删除目标硬盘上的全部分区与全部数据并重建系统",
+            ForeColor = UiTheme.DangerBannerFore,
+            Text = $"{UiTerminologyCatalog.ModeBDisplayName} —— 永久删除目标盘上的全部分区与所有文件",
             Margin = new Padding(0, 2, 0, 4)
         };
 

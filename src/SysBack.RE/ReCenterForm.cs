@@ -68,10 +68,12 @@ public sealed class ReCenterForm : Form
 
         Text = "SysBack 系统救援中心";
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(920, 680);
+        MinimumSize = new Size(860, 620);
         Size = new Size(980, 720);
+        BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
         AcceptButton = null;
+        Shown += (_, _) => UiLayoutHelper.ClampFormToWorkingArea(this);
 
         _normalFont = Font;
         _enlargedFont = new Font(Font.FontFamily, Font.Size * 1.2f, Font.Style);
@@ -295,16 +297,18 @@ public sealed class ReCenterForm : Form
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = $"[!] 检测到上次执行的“{modeText}”在完成前中断（例如意外断电、接口松动或主动取消）。",
+            ForeColor = UiTheme.WarnBannerFore,
+            BackColor = UiTheme.WarnBannerBack,
+            Padding = new Padding(12, 8, 12, 8),
+            Text = $"[!] 上次执行的“{modeText}”中途中断，程序不会自动重试。",
             Margin = new Padding(0, 0, 0, 8)
         });
 
         col.Controls.Add(new Label
         {
             AutoSize = true,
-            Text = "上次操作可能已覆盖或改动的范围：\n" + scopesText + "\n\n" +
-                   "为保障数据安全，程序不会自动重试，也不会假设可以自动回退。\n" +
-                   "如需继续恢复系统，请返回救援首页后重新进入“恢复这台电脑”，程序将重新扫描当前硬盘实际布局、重新完整校验系统备份并由您重新确认。",
+            Text = "上次可能已改动的范围：\n" + scopesText + "\n\n" +
+                   "如需继续恢复，请返回首页重新进入“恢复这台电脑”，重新核对硬盘与备份后再开始。",
             Margin = new Padding(0, 0, 0, 10)
         });
 

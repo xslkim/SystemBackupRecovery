@@ -110,7 +110,7 @@ public sealed class DryRunWizardView : UserControl
         ActiveErrorControl = null;
 
         CurrentStep = DryRunWizardStep.SelectBackup;
-        Shell.StepText = "第 1 步（共 3 步）：选择一份要演练检查的系统备份（不会改动任何硬盘）";
+        Shell.StepText = "第 1 / 3 步：选择要测试读取的备份（不会改动任何硬盘）";
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = true;
         Shell.NextButton.Text = "下一步(&N)";
@@ -131,9 +131,10 @@ public sealed class DryRunWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = _discovery.ValidBackups.Count > 0
-                ? "点击或使用键盘方向键与空格键选择一份要测试读取的系统备份（默认不预先选中）："
-                : "暂未在已解锁的硬盘默认文件夹中找到系统备份。您可以先解锁加密分区、加载硬盘控制器驱动或浏览其他中文文件夹：",
+                ? "请点选一份要演练检查的系统备份："
+                : "暂未找到备份。若硬盘已加密或看不到内置硬盘，请先点击下方按钮解锁或加载驱动：",
             Margin = new Padding(0, 0, 0, 8)
         });
 

@@ -53,12 +53,12 @@ public sealed class BackupManagerView : UserControl
         {
             Dock = DockStyle.Fill,
             HeaderTitle = UiTerminologyCatalog.AppHomeEntryManage,
-            StepText = "浏览已保存的系统备份、完整检查备份文件是否完好，或安全清理不再需要的旧备份"
+            StepText = "查看已保存的系统备份、检查文件是否完好，或删除旧备份"
         };
 
         Shell.CancelButton.Text = "返回首页(&H)";
         Shell.CancelButton.Click += (_, _) => HandleReturnOrCancel();
-        Shell.BackButton.Text = "完整检查完整性(&V)";
+        Shell.BackButton.Text = "完整检查(&V)";
         Shell.BackButton.Click += (_, _) => StartFullVerificationSelected();
         Shell.NextButton.Text = "删除所选备份(&D)";
         Shell.NextButton.Click += (_, _) => DeleteSelectedBackup();
@@ -164,15 +164,15 @@ public sealed class BackupManagerView : UserControl
         IsShowingVerificationError = false;
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryManage;
         Shell.StepText = string.IsNullOrWhiteSpace(_explicitCatalogDir)
-            ? "已自动扫描当前连接硬盘上的 SysBack 备份目录（普通权限可直接浏览与完整检查）"
-            : $"当前查看目录：{_explicitCatalogDir}";
+            ? "已扫描已连接硬盘上的备份（无需管理员权限即可浏览与检查）"
+            : $"当前目录：{_explicitCatalogDir}";
 
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
         Shell.CancelButton.Text = "返回首页(&H)";
         Shell.BackButton.Visible = true;
-        Shell.BackButton.Text = "完整检查完整性(&V)";
+        Shell.BackButton.Text = "完整检查(&V)";
         Shell.NextButton.Visible = true;
         Shell.NextButton.Text = "删除所选备份(&D)";
 
@@ -234,7 +234,7 @@ public sealed class BackupManagerView : UserControl
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BorderStyle = BorderStyle.FixedSingle,
-                BackColor = SystemColors.Info,
+                BackColor = statusBanner.Contains('✓') ? UiTheme.SafeBannerBack : UiTheme.WarnBannerBack,
                 Padding = new Padding(12, 8, 12, 8),
                 Margin = new Padding(0, 0, 0, 10)
             };
@@ -242,6 +242,7 @@ public sealed class BackupManagerView : UserControl
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
+                ForeColor = statusBanner.Contains('✓') ? UiTheme.SafeBannerFore : UiTheme.WarnBannerFore,
                 Text = statusBanner
             });
             body.Controls.Add(bannerPanel);
@@ -357,10 +358,11 @@ public sealed class BackupManagerView : UserControl
         {
             if (!IsDisposed)
             {
-                progressCtrl.UpdateProgress(
-                    $"正在完整读取并核对备份文件（已核对 {BackupLocationRecommender.FormatGigabytes(p.HashedBytes)} / {BackupLocationRecommender.FormatGigabytes(p.TotalBytes)}）",
+                progressCtrl.UpdateDetailedProgress(
+                    "正在完整读取并核对备份文件…",
                     p.Percent,
-                    null);
+                    transferMetricsText: $"已核对 {BackupLocationRecommender.FormatGigabytes(p.HashedBytes)} / {BackupLocationRecommender.FormatGigabytes(p.TotalBytes)}",
+                    bannerMode: ProgressBannerMode.ReadOnlyVerification);
             }
         });
 

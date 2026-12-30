@@ -2,12 +2,13 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
 using SysBack.Core.Text;
+using SysBack.UI.Controls;
 
 namespace SysBack.App.Views;
 
 /// <summary>
 /// A0 Windows 端三入口首页（PLAN.md §1.4、§1.5、docs/ux/app-flows-and-wireframes.md）。
-/// 展示一句话准备进度、独立的“救援介质尚未验证”提示卡片，以及三个清晰的操作入口。
+/// 展示一句话准备进度、独立的“救援 U 盘尚未验证”提示卡片，以及三个极简大白话操作入口。
 /// </summary>
 public sealed class HomeView : UserControl
 {
@@ -21,7 +22,9 @@ public sealed class HomeView : UserControl
         AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
         AutoScroll = true;
-        Padding = new Padding(20, 16, 20, 16);
+        BackColor = UiTheme.CanvasBack;
+        Padding = new Padding(22, 18, 22, 18);
+        UiLayoutHelper.AttachAutoScrollReflow(this);
 
         var root = new TableLayoutPanel
         {
@@ -32,11 +35,16 @@ public sealed class HomeView : UserControl
             RowCount = 8
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        for (int i = 0; i < 8; i++)
+        {
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        }
 
         var titleLabel = new Label
         {
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.4f, FontStyle.Bold),
+            Font = new Font(Font.FontFamily, Font.Size * 1.35f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = "SysBack 系统备份与恢复",
             Margin = new Padding(0, 0, 0, 4)
         };
@@ -44,8 +52,8 @@ public sealed class HomeView : UserControl
         var subtitleLabel = new Label
         {
             AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Text = "免费开源的 Windows 系统整机备份与救援恢复工具（无需账号，离线可用）",
+            ForeColor = UiTheme.TextSecondary,
+            Text = "平时把好用的系统备份到移动硬盘，电脑开不了机时插上救援 U 盘一键还原",
             Margin = new Padding(0, 0, 0, 12)
         };
 
@@ -55,47 +63,51 @@ public sealed class HomeView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
+            BackColor = UiTheme.CardBack,
             Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 0, 0, 10)
+            Margin = new Padding(0, 0, 0, 8)
         };
 
         _readinessHeadlineLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = $"当前准备进度：[!] {UiTerminologyCatalog.AppStatusNoBackupNoMedia}"
+            ForeColor = UiTheme.TextPrimary,
+            Text = $"准备进度：[!] {UiTerminologyCatalog.AppStatusNoBackupNoMedia}"
         };
         statusPanel.Controls.Add(_readinessHeadlineLabel);
 
-        // TASKS.md T24 明确要求单独展示“救援介质尚未验证”
+        // TASKS.md T24 明确要求单独展示“救援 U 盘尚未验证”
         var mediaWarningCard = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Info,
+            BackColor = UiTheme.WarnBannerBack,
             Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 12),
             ColumnCount = 1,
             RowCount = 2
         };
         mediaWarningCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        mediaWarningCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        mediaWarningCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _unverifiedMediaTitleLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.WarnBannerFore,
             Text = $"[!] {UiTerminologyCatalog.AppStatusMediaUnverified}",
-            Margin = new Padding(0, 0, 0, 4)
+            Margin = new Padding(0, 0, 0, 2)
         };
 
         _unverifiedMediaBodyLabel = new Label
         {
             AutoSize = true,
-            Dock = DockStyle.Fill,
-            Text = "光有系统备份文件还不够——当电脑系统损坏无法开机时，必须依靠救援 U 盘启动电脑才能把系统恢复回来。建议完成备份后制作一个救援 U 盘，并重启试用一次“先检查，不改动硬盘”。"
+            ForeColor = UiTheme.WarnBannerFore,
+            Text = "电脑开不了机时必须靠救援 U 盘启动恢复。做好 U 盘后，请重启试用一次“先检查，不改动硬盘”。"
         };
 
         mediaWarningCard.Controls.Add(_unverifiedMediaTitleLabel, 0, 0);
@@ -106,6 +118,7 @@ public sealed class HomeView : UserControl
             AutoSize = true,
             Visible = false,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.WarnBannerFore,
             Margin = new Padding(0, 0, 0, 10)
         };
 
@@ -115,13 +128,13 @@ public sealed class HomeView : UserControl
 
         Panel card1 = CreateEntryCard(
             BackupEntryButton,
-            "把当前 Windows 系统完整保存到移动硬盘，不重启电脑，不影响其他独立资料盘。");
+            "把当前 C 盘系统存到移动硬盘，不用重启电脑。");
         Panel card2 = CreateEntryCard(
             MediaEntryButton,
-            "准备一个在电脑打不开系统时也能启动并恢复电脑的专用救援 U 盘。");
+            "准备一只电脑开不了机时用来救系统的启动 U 盘。");
         Panel card3 = CreateEntryCard(
             ManageEntryButton,
-            "查看已保存的系统备份、完整检查备份文件是否完好，或安全删除不再需要的旧备份（普通权限即可浏览）。");
+            "查看已有备份、检查文件是否完好，或删除旧备份。");
 
         var footerBar = new FlowLayoutPanel
         {
@@ -129,15 +142,15 @@ public sealed class HomeView : UserControl
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Margin = new Padding(0, 8, 0, 0)
+            Margin = new Padding(0, 6, 0, 0)
         };
 
         ExitButton = new Button
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(100, 34),
-            Padding = new Padding(10, 4, 10, 4),
+            MinimumSize = new Size(104, 36),
+            Padding = new Padding(12, 4, 12, 4),
             Text = "退出(&X)",
             TabIndex = 3,
             UseMnemonic = true,
@@ -163,6 +176,8 @@ public sealed class HomeView : UserControl
             RowCount = 2
         };
         outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         outer.Controls.Add(root, 0, 0);
         outer.Controls.Add(footerBar, 0, 1);
 
@@ -185,12 +200,12 @@ public sealed class HomeView : UserControl
         DiscoveredBackupCount = Math.Max(0, validBackupCount);
         if (DiscoveredBackupCount == 0)
         {
-            _readinessHeadlineLabel.Text = $"当前准备进度：[!] {UiTerminologyCatalog.AppStatusNoBackupNoMedia}";
+            _readinessHeadlineLabel.Text = $"准备进度：[!] {UiTerminologyCatalog.AppStatusNoBackupNoMedia}";
         }
         else
         {
             _readinessHeadlineLabel.Text =
-                $"当前准备进度：[!] 已找到 {DiscoveredBackupCount} 份系统备份 · {UiTerminologyCatalog.AppStatusHasBackupNoMedia}";
+                $"准备进度：[!] 已有 {DiscoveredBackupCount} 份系统备份 · {UiTerminologyCatalog.AppStatusHasBackupNoMedia}";
         }
     }
 
@@ -213,13 +228,13 @@ public sealed class HomeView : UserControl
         target.Select();
     }
 
-    private static Button CreateEntryButton(string text, int tabIndex) => new()
+    private Button CreateEntryButton(string text, int tabIndex) => new()
     {
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(190, 38),
-        Padding = new Padding(12, 6, 12, 6),
-        Font = new Font(Control.DefaultFont, FontStyle.Bold),
+        MinimumSize = new Size(192, 40),
+        Padding = new Padding(14, 6, 14, 6),
+        Font = new Font(Font, FontStyle.Bold),
         Text = text,
         TabIndex = tabIndex,
         UseMnemonic = true,
@@ -234,8 +249,8 @@ public sealed class HomeView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
-            Padding = new Padding(14, 12, 14, 12),
+            BackColor = UiTheme.CardBack,
+            Padding = new Padding(16, 12, 16, 12),
             Margin = new Padding(0, 0, 0, 10)
         };
 
@@ -249,13 +264,15 @@ public sealed class HomeView : UserControl
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var descLabel = new Label
         {
             AutoSize = true,
             Anchor = AnchorStyles.Left,
+            ForeColor = UiTheme.TextPrimary,
             Text = description,
-            Margin = new Padding(14, 6, 4, 6)
+            Margin = new Padding(16, 8, 4, 8)
         };
 
         layout.Controls.Add(actionButton, 0, 0);

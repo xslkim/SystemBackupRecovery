@@ -13,7 +13,7 @@ public static partial class UiTerminologyCatalog
 
     public const string AppStatusNoBackupNoMedia = "还没有备份这台电脑，也没有准备救援 U 盘";
     public const string AppStatusHasBackupNoMedia = "已有系统备份，还没有制作救援 U 盘";
-    public const string AppStatusMediaUnverified = "救援介质尚未验证（建议重启试用一次“先检查，不改动硬盘”）";
+    public const string AppStatusMediaUnverified = "救援 U 盘尚未验证";
 
     public const string ReHomeEntryRestore = "恢复这台电脑";
     public const string ReHomeEntryDryRun = "先检查，不改动硬盘";
@@ -38,8 +38,8 @@ public static partial class UiTerminologyCatalog
     public const string RestoreWriteCompletedPendingFirstBootTitle = "恢复写入完成，待首次启动确认";
     public const string DryRunCompletedTitle = "演练检查已完成（未对任何硬盘做改动）";
     public const string ProgressIndeterminateText = "正在处理文件，仍在进行中…";
-    public const string PowerDoNotInterruptWarning = "正在读写磁盘，请勿断电、关机或拔下移动硬盘与救援 U 盘；笔记本电脑请保持接通电源适配器。";
-    public const string JournalDegradedBanner = "当前无法写入日志文件，本次操作记录已保留在内存与屏幕中；退出或重启前请先查看。";
+    public const string PowerDoNotInterruptWarning = "正在读写磁盘，请勿断电、关机或拔下硬盘与 U 盘（笔记本请接好电源）。";
+    public const string JournalDegradedBanner = "当前无可写日志盘，本次记录暂存在内存与屏幕中（关闭前请先查看）。";
 
     public static IReadOnlyList<string> ForbiddenMainUiTerms { get; } =
     [

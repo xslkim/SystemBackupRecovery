@@ -59,8 +59,9 @@ public sealed class MainForm : Form
             : "SysBack 系统备份与恢复";
 
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(920, 680);
+        MinimumSize = new Size(860, 620);
         Size = new Size(980, 720);
+        BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
 
         _contentHost = new Panel
@@ -87,6 +88,7 @@ public sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        UiLayoutHelper.ClampFormToWorkingArea(this);
         if (_initialRouteApplied)
         {
             return;
@@ -249,8 +251,8 @@ public sealed class MainForm : Form
     {
         DialogResult result = MessageBox.Show(
             this,
-            $"接下来执行“{actionTitle}”需要获取 Windows 管理员权限。\n\n点击“确定”后将弹出系统授权提示，并在新的管理员窗口第 1 步重新扫描电脑硬盘，由您确认后再开始操作。",
-            "需要 Windows 管理员权限",
+            $"执行“{actionTitle}”需要 Windows 管理员权限。\n\n点击“确定”后将打开管理员窗口并重新扫描硬盘，由您确认后才开始。",
+            "需要管理员权限",
             MessageBoxButtons.OKCancel,
             MessageBoxIcon.Information,
             MessageBoxDefaultButton.Button2);

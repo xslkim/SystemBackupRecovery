@@ -53,6 +53,7 @@ public sealed class MediaMakerWizardView : UserControl
     private RadioButton? _localBuildModeRadio;
     private RadioButton? _importPayloadModeRadio;
     private CheckBox? _consentCheckBox;
+    private TableLayoutPanel? _importFieldsContainer;
     private TextBox? _importDirBox;
     private TextBox? _importDigestBox;
     private Label? _step1StatusNoticeLabel;
@@ -113,6 +114,11 @@ public sealed class MediaMakerWizardView : UserControl
         if (_importPayloadModeRadio is not null)
         {
             _importPayloadModeRadio.Checked = true;
+        }
+
+        if (_importFieldsContainer is not null)
+        {
+            _importFieldsContainer.Visible = true;
         }
 
         UpdateStep1NextButtonState();
@@ -331,7 +337,7 @@ public sealed class MediaMakerWizardView : UserControl
         ActiveErrorControl = null;
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
-        Shell.StepText = "第 1 步（共 3 步）：准备救援启动文件";
+        Shell.StepText = "第 1 / 3 步：准备救援启动文件";
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
@@ -358,30 +364,46 @@ public sealed class MediaMakerWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "救援 U 盘需要一套“微软启动工具”来生成电脑无法开机时的独立救援环境。请选择准备方式：",
+            ForeColor = UiTheme.TextPrimary,
+            Text = "请选择救援启动文件的准备方式：",
             Margin = new Padding(0, 0, 0, 10)
         });
 
-        // Card 1: Local Microsoft Startup Tools (ready or download+verify+install)
+        // Card 1: Local Microsoft Startup Tools
         var localCard = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 10, 12, 10),
+            BackColor = !_useImportPayloadMode ? UiTheme.CardSelectedBack : UiTheme.CardBack,
+            Padding = new Padding(14, 12, 14, 12),
             Margin = new Padding(0, 0, 0, 10),
             ColumnCount = 1
         };
         localCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
+        var importCard = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = _useImportPayloadMode ? UiTheme.CardSelectedBack : UiTheme.CardBack,
+            Padding = new Padding(14, 12, 14, 12),
+            Margin = new Padding(0, 0, 0, 10),
+            ColumnCount = 1
+        };
+        importCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
         _localBuildModeRadio = new RadioButton
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = _adkState.IsReady
-                ? "使用本机已安装的微软启动工具直接生成救援启动文件（推荐）"
-                : "从微软官方地址自动下载并安装所需的微软启动工具",
+                ? "使用本机已就绪的微软启动工具（推荐）"
+                : "从微软官方地址自动下载并安装启动工具（推荐）",
             Checked = !_useImportPayloadMode,
             Margin = new Padding(0, 0, 0, 6)
         };
@@ -390,6 +412,13 @@ public sealed class MediaMakerWizardView : UserControl
             if (_localBuildModeRadio.Checked)
             {
                 _useImportPayloadMode = false;
+                localCard.BackColor = UiTheme.CardSelectedBack;
+                importCard.BackColor = UiTheme.CardBack;
+                if (_importFieldsContainer is not null)
+                {
+                    _importFieldsContainer.Visible = false;
+                }
+
                 UpdateStep1NextButtonState();
             }
         };
@@ -400,8 +429,9 @@ public sealed class MediaMakerWizardView : UserControl
             localCard.Controls.Add(new Label
             {
                 AutoSize = true,
-                Text = $"[✓] {_adkState.SummaryText}\n    无需联网下载，点击“下一步”即可选择 U 盘。",
-                Margin = new Padding(20, 0, 0, 2)
+                ForeColor = UiTheme.SafeBannerFore,
+                Text = "[✓] 启动工具已就绪，无需联网下载，点“下一步”选 U 盘即可。",
+                Margin = new Padding(22, 0, 0, 2)
             });
         }
         else
@@ -409,19 +439,18 @@ public sealed class MediaMakerWizardView : UserControl
             localCard.Controls.Add(new Label
             {
                 AutoSize = true,
-                Text = $"[!] {_adkState.SummaryText}\n" +
-                       "    • 预计下载大小：约 1.8 GB，安装所需系统盘空间：约 4.5 GB\n" +
-                       "    • 下载完成后会先自动核对微软公司官方数字签名，不符或中断时绝不运行安装程序\n" +
-                       "    • 仅安装生成救援盘所需的两项基础组件，安装期间不会自动重启您的电脑",
-                Margin = new Padding(20, 0, 0, 8)
+                ForeColor = UiTheme.TextSecondary,
+                Text = "• 约需下载 1.8 GB（占用系统盘约 4.5 GB），自动核对微软官方签名，不会重启电脑。",
+                Margin = new Padding(22, 0, 0, 8)
             });
 
             _consentCheckBox = new CheckBox
             {
                 AutoSize = true,
-                Text = "我已阅读并同意微软启动工具的许可条款，授权从微软官方地址下载并安装(&L)",
+                Font = new Font(Font, FontStyle.Bold),
+                Text = "我同意微软启动工具许可条款，允许下载并安装(&L)",
                 Checked = _licenseConsentChecked,
-                Margin = new Padding(20, 0, 0, 6)
+                Margin = new Padding(22, 0, 0, 6)
             };
             _consentCheckBox.CheckedChanged += (_, _) =>
             {
@@ -434,9 +463,9 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(8, 2, 8, 2),
-                Margin = new Padding(20, 0, 0, 2),
-                Text = "查看微软官方下载说明与离线手动准备步骤(&G)",
+                Padding = new Padding(10, 3, 10, 3),
+                Margin = new Padding(22, 0, 0, 2),
+                Text = "查看离线手动准备说明(&G)",
                 UseMnemonic = true
             };
             manualStepsBtn.Click += (_, _) => ShowManualAdkInstructionsDialog();
@@ -445,32 +474,37 @@ public sealed class MediaMakerWizardView : UserControl
 
         body.Controls.Add(localCard);
 
-        // Card 2: Import pre-built verified payload directory (works completely offline without ADK!)
-        var importCard = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 10, 12, 10),
-            Margin = new Padding(0, 0, 0, 10),
-            ColumnCount = 1
-        };
-        importCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-
+        // Card 2: Import pre-built verified payload directory (fields collapsed until chosen so beginners aren't overwhelmed!)
         _importPayloadModeRadio = new RadioButton
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "导入另一台电脑已经生成的“救援启动文件目录”（本机无需安装微软启动工具，可完全离线使用）",
+            ForeColor = UiTheme.TextPrimary,
+            Text = "导入另一台电脑已生成的救援文件目录（本机免下载）",
             Checked = _useImportPayloadMode,
-            Margin = new Padding(0, 0, 0, 6)
+            Margin = new Padding(0, 0, 0, 4)
         };
+
+        _importFieldsContainer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            Visible = _useImportPayloadMode,
+            Margin = new Padding(0, 4, 0, 0)
+        };
+        _importFieldsContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
         _importPayloadModeRadio.CheckedChanged += (_, _) =>
         {
             if (_importPayloadModeRadio.Checked)
             {
                 _useImportPayloadMode = true;
+                localCard.BackColor = UiTheme.CardBack;
+                importCard.BackColor = UiTheme.CardSelectedBack;
+                _importFieldsContainer.Visible = true;
+                Shell.BodyPanel.PerformLayout();
                 UpdateStep1NextButtonState();
             }
         };
@@ -520,13 +554,13 @@ public sealed class MediaMakerWizardView : UserControl
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8, 2, 8, 2),
-            Text = "浏览文件夹(&F)...",
+            Padding = new Padding(10, 3, 10, 3),
+            Text = "浏览(&F)...",
             UseMnemonic = true
         };
         browsePayloadBtn.Click += (_, _) => BrowseForImportPayloadDirectory();
         dirRow.Controls.Add(browsePayloadBtn, 2, 0);
-        importCard.Controls.Add(dirRow);
+        _importFieldsContainer.Controls.Add(dirRow);
 
         var digestRow = new TableLayoutPanel
         {
@@ -542,7 +576,7 @@ public sealed class MediaMakerWizardView : UserControl
         digestRow.Controls.Add(new Label
         {
             AutoSize = true,
-            Text = "64 位独立校验码：",
+            Text = "64 位校验码：",
             Anchor = AnchorStyles.Left,
             Margin = new Padding(0, 6, 6, 0)
         }, 0, 0);
@@ -568,7 +602,8 @@ public sealed class MediaMakerWizardView : UserControl
             UpdateStep1NextButtonState();
         };
         digestRow.Controls.Add(_importDigestBox, 1, 0);
-        importCard.Controls.Add(digestRow);
+        _importFieldsContainer.Controls.Add(digestRow);
+        importCard.Controls.Add(_importFieldsContainer);
 
         body.Controls.Add(importCard);
 
@@ -598,7 +633,7 @@ public sealed class MediaMakerWizardView : UserControl
         _currentUsbScan ??= _backend.ScanUsbCandidates(_activeVerifiedPayload?.PayloadRootDirectory);
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
-        Shell.StepText = "第 2 步（共 3 步）：选择要制作成救援盘的 U 盘";
+        Shell.StepText = "第 2 / 3 步：选择要制作成救援盘的 U 盘";
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
@@ -628,6 +663,9 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
+                ForeColor = UiTheme.WarnBannerFore,
+                BackColor = UiTheme.WarnBannerBack,
+                Padding = new Padding(10, 8, 10, 8),
                 Text = $"[!] {bannerNotice}",
                 Margin = new Padding(0, 0, 0, 8)
             };
@@ -638,7 +676,8 @@ public sealed class MediaMakerWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "请主动点选一个空闲 U 盘（建议容量 8 GB 以上；为防止误清空，每次进入或刷新后默认不选任何设备）：",
+            ForeColor = UiTheme.TextPrimary,
+            Text = "请点选一只空闲 U 盘（8 GB 以上，盘内原有文件将被清空）：",
             Margin = new Padding(0, 0, 0, 8)
         });
 
@@ -648,8 +687,9 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 BorderStyle = BorderStyle.FixedSingle,
-                Padding = new Padding(12, 10, 12, 10),
-                Text = "[!] 当前未检测到可用的外接 U 盘。请插入一个空闲 U 盘后点击下方“刷新设备列表”。",
+                BackColor = UiTheme.CardBack,
+                Padding = new Padding(14, 10, 14, 10),
+                Text = "[!] 未检测到外接 U 盘。请插入一只空闲 U 盘后点击“刷新列表”。",
                 Margin = new Padding(0, 0, 0, 8)
             });
         }
@@ -714,7 +754,7 @@ public sealed class MediaMakerWizardView : UserControl
         ActiveErrorControl = null;
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryMedia;
-        Shell.StepText = "第 3 步（共 3 步）：确认清空所选 U 盘";
+        Shell.StepText = "第 3 / 3 步：确认清空所选 U 盘";
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Enabled = true;
@@ -742,11 +782,12 @@ public sealed class MediaMakerWizardView : UserControl
         {
             AutoSize = true,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Info,
-            Padding = new Padding(12, 10, 12, 10),
+            BackColor = UiTheme.DangerBannerBack,
+            ForeColor = UiTheme.DangerBannerFore,
+            Padding = new Padding(14, 10, 14, 10),
             Font = new Font(Font, FontStyle.Bold),
-            Text = "[!] 警告：所选 U 盘上的所有分区和全部个人文件将被永久清空，无法找回！\n" +
-                   "    （自动检查只能排除本工具的系统备份，无法替您识别其他有价值的重要文档、照片或工作资料，请务必先确认盘内无重要文件。）",
+            Text = "[!] 警告：所选 U 盘上的所有分区和全部文件将被永久清空！\n" +
+                   "自动检查仅能排除本工具备份，请先确认盘内没有照片、文档等重要个人资料。",
             Margin = new Padding(0, 0, 0, 10)
         });
 
@@ -829,8 +870,8 @@ public sealed class MediaMakerWizardView : UserControl
         ActiveFourDigitConfirm = null;
         ActiveErrorControl = null;
 
-        Shell.HeaderTitle = "[✓] 救援 U 盘制作完成，并已通过读回完整性核对";
-        Shell.StepText = "救援 U 盘已准备就绪";
+        Shell.HeaderTitle = "[✓] 救援 U 盘制作完成";
+        Shell.StepText = "已写入并完成整盘读回核对";
         Shell.FooterPanel.Visible = true;
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = false;
@@ -853,21 +894,24 @@ public sealed class MediaMakerWizardView : UserControl
         body.Controls.Add(new Label
         {
             AutoSize = true,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = UiTheme.SafeBannerBack,
+            ForeColor = UiTheme.SafeBannerFore,
+            Padding = new Padding(14, 10, 14, 10),
             Font = new Font(Font, FontStyle.Bold),
-            Text = $"已制作设备：{usbSummary.DisplayTitle}（序列号 {usbSummary.SerialSummary}）\n" +
-                   "完整性核对：已重新打开 U 盘并逐个核对全部救援启动文件与启动配置。",
-            Margin = new Padding(0, 0, 0, 12)
+            Text = $"[✓] 已制作并通过完整读回核对：{usbSummary.DisplayTitle}（序列号 {usbSummary.SerialSummary}）",
+            Margin = new Padding(0, 0, 0, 10)
         });
 
         body.Controls.Add(new Label
         {
             AutoSize = true,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Info,
-            Padding = new Padding(12, 10, 12, 10),
-            Text = "[!] 强烈建议现在试启动一次：\n" +
-                   "    不同品牌的电脑开机菜单按键或安全启动设置可能有所不同。趁现在电脑完好，重启进入救援 U 盘点一次“先检查，不改动硬盘”，\n" +
-                   "    就能百分之百确认将来紧急时刻这块 U 盘一定能启动您的电脑并读出系统备份。",
+            BackColor = UiTheme.WarnBannerBack,
+            ForeColor = UiTheme.WarnBannerFore,
+            Padding = new Padding(14, 10, 14, 10),
+            Text = "[!] 建议现在重启试用一次：\n" +
+                   "趁电脑完好，重启进 U 盘点一次“先检查，不改动硬盘”，确认关键时刻一定能启动。",
             Margin = new Padding(0, 0, 0, 12)
         });
 
@@ -968,13 +1012,19 @@ public sealed class MediaMakerWizardView : UserControl
 
     private Control CreateUsbCandidateCard(MediaUsbCandidateViewModel candidate)
     {
+        bool isSelected = _selectedUsbDiskNumber == candidate.DiskNumber;
         var card = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 8, 12, 8),
+            BackColor = !candidate.IsEligible
+                ? UiTheme.CardDisabledBack
+                : isSelected
+                    ? UiTheme.CardSelectedBack
+                    : UiTheme.CardBack,
+            Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 8),
             ColumnCount = 1
         };
@@ -986,38 +1036,41 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
+                ForeColor = UiTheme.TextPrimary,
                 Text = $"{candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）",
-                Checked = _selectedUsbDiskNumber == candidate.DiskNumber
+                Checked = isSelected
             };
             radio.CheckedChanged += (_, _) =>
             {
-                if (radio.Checked)
+                if (radio.Checked && _selectedUsbDiskNumber != candidate.DiskNumber)
                 {
                     _selectedUsbDiskNumber = candidate.DiskNumber;
-                    Shell.NextButton.Enabled = !IsBusy;
+                    RenderStep2SelectUsb();
                 }
             };
             card.Controls.Add(radio);
             card.Controls.Add(new Label
             {
                 AutoSize = true,
-                Text = $"现有分区：{candidate.ExistingPartitionsSummary}",
+                ForeColor = UiTheme.TextSecondary,
+                Text = $"当前分区：{candidate.ExistingPartitionsSummary}",
                 Margin = new Padding(22, 2, 0, 0)
             });
         }
         else
         {
-            card.BackColor = SystemColors.ControlLight;
             card.Controls.Add(new Label
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
+                ForeColor = UiTheme.TextSecondary,
                 Text = $"[已保护，不可选] {candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）"
             });
             card.Controls.Add(new Label
             {
                 AutoSize = true,
-                Text = $"原因：{SanitizeUiText(candidate.RejectionReason) ?? "该设备包含受保护内容或无法安全核实，已禁止清空。"}",
+                ForeColor = UiTheme.TextSecondary,
+                Text = $"原因：{SanitizeUiText(candidate.RejectionReason) ?? "该设备包含受保护内容，已自动拦截清空。"}",
                 Margin = new Padding(16, 2, 0, 0)
             });
         }
@@ -1212,10 +1265,13 @@ public sealed class MediaMakerWizardView : UserControl
             if (_useImportPayloadMode)
             {
                 OperationProgressControl progCtrl = RenderExecutingScreen(
-                    "正在核对导入的救援启动文件目录",
-                    "正在按 64 位独立校验码逐个核对救援启动文件完整性…",
+                    "正在核对导入的救援启动文件",
+                    "正在按 64 位校验码逐个核对文件完整性…",
                     allowCancel: true);
-                _ = progCtrl;
+                progCtrl.UpdateDetailedProgress(
+                    "正在逐个核对导入的救援启动文件…",
+                    percent: 35,
+                    bannerMode: ProgressBannerMode.ReadOnlyVerification);
 
                 string cleanDigest = _importManifestDigest.Trim().ToLowerInvariant();
                 _activeVerifiedPayload = await _backend
@@ -1227,11 +1283,24 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 OperationProgressControl progCtrl = RenderExecutingScreen(
                     "正在下载并安装微软启动工具",
-                    "正在连接微软官方地址并核对数字签名…",
+                    "正在连接微软官方地址（0%）…",
                     allowCancel: true);
+                progCtrl.UpdateDetailedProgress(
+                    "正在连接微软官方地址（0%）…",
+                    percent: 0,
+                    transferMetricsText: "准备建立加密连接",
+                    bannerMode: ProgressBannerMode.NetworkDownload);
 
                 var progress = new Progress<MediaPreparationProgress>(p =>
-                    progCtrl.UpdateProgress(p.StageText, p.Percent, remainingEstimateText: null));
+                    progCtrl.UpdateDetailedProgress(
+                        p.StageText,
+                        p.Percent,
+                        transferMetricsText: p.TransferMetricsText,
+                        timeEstimateOrElapsed: p.ElapsedOrEtaText,
+                        stages: p.Stages,
+                        bannerMode: p.IsNetworkDownload
+                            ? ProgressBannerMode.NetworkDownload
+                            : ProgressBannerMode.ReadOnlyVerification));
 
                 _adkState = await _backend
                     .ProvisionAdkAsync(_licenseConsentChecked, progress, _activeCts.Token)
@@ -1295,11 +1364,17 @@ public sealed class MediaMakerWizardView : UserControl
                 {
                     OperationProgressControl progCtrl = RenderExecutingScreen(
                         "正在生成本机救援启动文件",
-                        "正在打包救援启动环境并生成文件校验清单…",
+                        "正在打包救援启动环境（15%）…",
                         allowCancel: true);
 
                     var progress = new Progress<MediaPreparationProgress>(p =>
-                        progCtrl.UpdateProgress(p.StageText, p.Percent, remainingEstimateText: null));
+                        progCtrl.UpdateDetailedProgress(
+                            p.StageText,
+                            p.Percent,
+                            transferMetricsText: p.TransferMetricsText,
+                            timeEstimateOrElapsed: p.ElapsedOrEtaText,
+                            stages: p.Stages,
+                            bannerMode: ProgressBannerMode.ReadOnlyVerification));
 
                     _activeVerifiedPayload = await _backend
                         .BuildLocalPayloadAsync(

@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using SysBack.Core.Text;
+using SysBack.UI.Controls;
 using SysBack.Windows.Volumes;
 
 namespace SysBack.RE.Shell;
@@ -23,7 +24,9 @@ public sealed class ReHomeView : UserControl
         AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
         AutoScroll = true;
-        Padding = new Padding(20, 16, 20, 16);
+        BackColor = UiTheme.CanvasBack;
+        Padding = new Padding(22, 18, 22, 18);
+        UiLayoutHelper.AttachAutoScrollReflow(this);
 
         var root = new TableLayoutPanel
         {
@@ -34,11 +37,16 @@ public sealed class ReHomeView : UserControl
             RowCount = 8
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        for (int i = 0; i < 8; i++)
+        {
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        }
 
         root.Controls.Add(new Label
         {
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.4f, FontStyle.Bold),
+            Font = new Font(Font.FontFamily, Font.Size * 1.35f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = "SysBack 系统救援中心",
             Margin = new Padding(0, 0, 0, 4)
         }, 0, 0);
@@ -46,9 +54,9 @@ public sealed class ReHomeView : UserControl
         root.Controls.Add(new Label
         {
             AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Text = "离线恢复 Windows 系统、无损演练检查、解锁加密分区与加载硬盘驱动",
-            Margin = new Padding(0, 0, 0, 10)
+            ForeColor = UiTheme.TextSecondary,
+            Text = "从备份恢复 Windows 系统，或先做一次不改动硬盘的安全检查",
+            Margin = new Padding(0, 0, 0, 12)
         }, 0, 1);
 
         var bootStatusCard = new Panel
@@ -57,15 +65,15 @@ public sealed class ReHomeView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
+            BackColor = UiTheme.CardBack,
             Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 0, 0, 10)
+            Margin = new Padding(0, 0, 0, 8)
         };
         _bootSourceStatusLabel = new Label
         {
             AutoSize = true,
-            Dock = DockStyle.Fill,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = startupReport.ProtectedBootSourceSummary
         };
         bootStatusCard.Controls.Add(_bootSourceStatusLabel);
@@ -77,7 +85,7 @@ public sealed class ReHomeView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Info,
+            BackColor = UiTheme.WarnBannerBack,
             Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 12),
             Visible = !startupReport.CanExecuteRecoveryWrites
@@ -85,8 +93,8 @@ public sealed class ReHomeView : UserControl
         _writeDisabledReasonLabel = new Label
         {
             AutoSize = true,
-            Dock = DockStyle.Fill,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.WarnBannerFore,
             Text = string.IsNullOrWhiteSpace(startupReport.WriteDisabledUserReason)
                 ? string.Empty
                 : $"[!] {startupReport.WriteDisabledUserReason}"
@@ -102,15 +110,15 @@ public sealed class ReHomeView : UserControl
 
         root.Controls.Add(CreateEntryCard(
             RestoreEntryButton,
-            "把之前保存的 Windows 系统备份恢复到这台电脑的硬盘上（支持只恢复系统分区或清空整盘重建）。"), 0, 4);
+            "把之前保存的 Windows 系统备份装回电脑硬盘。"), 0, 4);
 
         root.Controls.Add(CreateEntryCard(
             DryRunEntryButton,
-            "试着读取系统备份、检查硬盘与驱动是否正常，展示恢复范围预览后安全退出，绝不改动任何硬盘。"), 0, 5);
+            "试着读取备份并检查硬盘，绝不改写任何数据。"), 0, 5);
 
         root.Controls.Add(CreateEntryCard(
             MoreToolsEntryButton,
-            "浏览硬盘与中文文件夹、解锁加密分区、加载硬盘控制器驱动、离线备份现有系统或查看诊断记录。"), 0, 6);
+            "备份现有系统、修复开机启动、解锁加密盘、加载驱动或导出诊断。"), 0, 6);
 
         var bottomBar = new TableLayoutPanel
         {
@@ -125,6 +133,7 @@ public sealed class ReHomeView : UserControl
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bottomBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         RebootButton = CreateFooterButton("重启电脑(&R)", tabIndex: 3);
         FontScaleToggleButton = CreateFooterButton("放大字号(&Z)", tabIndex: 4);
@@ -151,13 +160,13 @@ public sealed class ReHomeView : UserControl
 
     public Button ShutdownButton { get; }
 
-    private static Button CreatePrimaryButton(string text, int tabIndex) => new()
+    private Button CreatePrimaryButton(string text, int tabIndex) => new()
     {
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(200, 38),
-        Padding = new Padding(12, 6, 12, 6),
-        Font = new Font(Control.DefaultFont, FontStyle.Bold),
+        MinimumSize = new Size(196, 40),
+        Padding = new Padding(14, 6, 14, 6),
+        Font = new Font(Font, FontStyle.Bold),
         Text = text,
         TabIndex = tabIndex,
         UseMnemonic = true,
@@ -168,8 +177,8 @@ public sealed class ReHomeView : UserControl
     {
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(116, 34),
-        Padding = new Padding(10, 4, 10, 4),
+        MinimumSize = new Size(116, 36),
+        Padding = new Padding(12, 5, 12, 5),
         Margin = new Padding(0, 0, 8, 0),
         Text = text,
         TabIndex = tabIndex,
@@ -185,8 +194,8 @@ public sealed class ReHomeView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
-            Padding = new Padding(14, 12, 14, 12),
+            BackColor = UiTheme.CardBack,
+            Padding = new Padding(16, 12, 16, 12),
             Margin = new Padding(0, 0, 0, 10)
         };
 
@@ -200,15 +209,16 @@ public sealed class ReHomeView : UserControl
         };
         inner.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         inner.Controls.Add(btn, 0, 0);
         inner.Controls.Add(new Label
         {
             AutoSize = true,
-            Dock = DockStyle.Fill,
             Anchor = AnchorStyles.Left,
+            ForeColor = UiTheme.TextPrimary,
             Text = desc,
-            Margin = new Padding(14, 6, 4, 6)
+            Margin = new Padding(16, 8, 4, 8)
         }, 1, 0);
 
         card.Controls.Add(inner);

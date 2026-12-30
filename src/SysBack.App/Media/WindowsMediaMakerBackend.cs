@@ -68,7 +68,12 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         string digestPath = Path.Combine(outputRoot, "payload.sha256");
 
         Directory.CreateDirectory(outputRoot);
-        progress?.Report(new MediaPreparationProgress("正在调用本机微软启动工具生成救援启动文件（首次生成约需 1～3 分钟）…", 20));
+        DateTimeOffset buildStartUtc = DateTimeOffset.UtcNow;
+        progress?.Report(new MediaPreparationProgress(
+            "正在调用本机启动工具封装救援环境（15%）…",
+            15,
+            TransferMetricsText: "正在建立干净构建目录与基础映像",
+            ElapsedOrEtaText: "已用时 00:00"));
 
         string psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var psi = new ProcessStartInfo
@@ -121,7 +126,35 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
 
         Task<string> stdOutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
         Task<string> stdErrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
-        await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        Task waitTask = proc.WaitForExitAsync(cancellationToken);
+
+        while (!waitTask.IsCompleted)
+        {
+            Task finished = await Task.WhenAny(waitTask, Task.Delay(1000, cancellationToken)).ConfigureAwait(false);
+            if (finished == waitTask)
+            {
+                break;
+            }
+
+            TimeSpan elapsed = DateTimeOffset.UtcNow - buildStartUtc;
+            // Smoothly advance 18% -> 85% over ~95s typical local WinPE customize time while updating elapsed clock every second
+            int pct = Math.Clamp(18 + (int)Math.Round(67.0 * (1.0 - Math.Exp(-elapsed.TotalSeconds / 42.0))), 18, 85);
+            string phaseHint = pct switch
+            {
+                < 35 => "正在挂载基础启动映像并配置中文语言包",
+                < 65 => "正在注入硬盘存储、加密解锁与中文显示组件",
+                < 80 => "正在打包救援中心与恢复后检查程序",
+                _ => "正在封装启动文件并检查配置可移植性"
+            };
+
+            progress?.Report(new MediaPreparationProgress(
+                $"正在生成本机救援启动文件（{pct}%）…",
+                pct,
+                TransferMetricsText: phaseHint,
+                ElapsedOrEtaText: string.Create(CultureInfo.InvariantCulture, $"已用时 {(int)elapsed.TotalMinutes:D2}:{elapsed.Seconds:D2}")));
+        }
+
+        await waitTask.ConfigureAwait(false);
         string stdErr = await stdErrTask.ConfigureAwait(false);
         _ = await stdOutTask.ConfigureAwait(false);
 

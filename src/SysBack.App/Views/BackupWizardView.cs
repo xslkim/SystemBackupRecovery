@@ -214,7 +214,7 @@ public sealed class BackupWizardView : UserControl
     {
         CurrentStep = BackupWizardStep.SelectLocation;
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
-        Shell.StepText = "第 1 步（共 3 步）：选择把系统备份保存到哪里";
+        Shell.StepText = "第 1 / 3 步：选择备份保存位置";
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Text = "取消(&C)";
@@ -240,7 +240,8 @@ public sealed class BackupWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "推荐把系统备份保存到独立的外置移动硬盘（当电脑内置硬盘损坏时，备份依然安全可用）：",
+            ForeColor = UiTheme.TextPrimary,
+            Text = "建议保存到外置移动硬盘（电脑硬盘损坏时，备份依然安全）：",
             Margin = new Padding(0, 0, 0, 8)
         });
 
@@ -255,7 +256,10 @@ public sealed class BackupWizardView : UserControl
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
-                Text = "[!] 当前没有检测到可直接写入备份的可用移动硬盘或数据分区。请插上空间充足的移动硬盘后点击下方“重新扫描硬盘”。",
+                ForeColor = UiTheme.WarnBannerFore,
+                BackColor = UiTheme.WarnBannerBack,
+                Padding = new Padding(12, 8, 12, 8),
+                Text = "[!] 未检测到可用的移动硬盘或分区。请插上移动硬盘后点击“重新扫描”。",
                 Margin = new Padding(0, 4, 0, 8)
             });
         }
@@ -266,16 +270,17 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
-            Margin = new Padding(0, 6, 0, 6)
+            Margin = new Padding(0, 4, 0, 6)
         };
 
         _targetFolderValueLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = string.IsNullOrWhiteSpace(_selectedTargetDirectory)
-                ? "保存总文件夹：（尚未选择可用位置）"
-                : $"保存总文件夹：{_selectedTargetDirectory}（程序会自动在此目录下新建带时间戳的专属子文件夹）",
+                ? "保存到：（尚未选择位置）"
+                : $"保存到：{_selectedTargetDirectory}",
             Margin = new Padding(0, 8, 12, 6)
         };
 
@@ -283,9 +288,9 @@ public sealed class BackupWizardView : UserControl
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(140, 32),
-            Padding = new Padding(8, 3, 8, 3),
-            Text = "浏览其他文件夹(&R)...",
+            MinimumSize = new Size(124, 34),
+            Padding = new Padding(10, 4, 10, 4),
+            Text = "浏览文件夹(&R)...",
             UseMnemonic = true,
             UseVisualStyleBackColor = true
         };
@@ -295,9 +300,9 @@ public sealed class BackupWizardView : UserControl
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(120, 32),
-            Padding = new Padding(8, 3, 8, 3),
-            Text = "重新扫描硬盘(&F)",
+            MinimumSize = new Size(108, 34),
+            Padding = new Padding(10, 4, 10, 4),
+            Text = "重新扫描(&F)",
             UseMnemonic = true,
             UseVisualStyleBackColor = true
         };
@@ -316,7 +321,7 @@ public sealed class BackupWizardView : UserControl
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BorderStyle = BorderStyle.FixedSingle,
-                BackColor = SystemColors.Info,
+                BackColor = UiTheme.WarnBannerBack,
                 Padding = new Padding(12, 8, 12, 8),
                 Margin = new Padding(0, 4, 0, 8)
             };
@@ -326,7 +331,8 @@ public sealed class BackupWizardView : UserControl
                 AutoSize = true,
                 Checked = _acknowledgeSameDiskRisk,
                 Font = new Font(Font, FontStyle.Bold),
-                Text = "我知道该备份与当前系统在同一块物理硬盘上（整盘损坏会同时丢失），建议之后另存一份到移动硬盘(&K)",
+                ForeColor = UiTheme.WarnBannerFore,
+                Text = "我知道备份与系统在同一块硬盘上（硬盘坏了会同时丢失），事后会另存到移动硬盘(&K)",
                 UseMnemonic = true
             };
             _sameDiskRiskCheckBox.CheckedChanged += (_, _) =>
@@ -400,8 +406,12 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = selected ? SystemColors.Info : SystemColors.Window,
-            Padding = new Padding(12, 10, 12, 10),
+            BackColor = !candidate.IsSelectable
+                ? UiTheme.CardDisabledBack
+                : selected
+                    ? UiTheme.CardSelectedBack
+                    : UiTheme.CardBack,
+            Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 8)
         };
 
@@ -474,7 +484,8 @@ public sealed class BackupWizardView : UserControl
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Text = "展开高级选项(&A)（默认已自动包含 Windows 自带的恢复功能）",
+            Padding = new Padding(10, 3, 10, 3),
+            Text = "▶ 高级选项(&A)",
             UseMnemonic = true,
             UseVisualStyleBackColor = true
         };
@@ -539,8 +550,8 @@ public sealed class BackupWizardView : UserControl
         {
             detailPanel.Visible = !detailPanel.Visible;
             toggleBtn.Text = detailPanel.Visible
-                ? "收起高级选项(&A)"
-                : "展开高级选项(&A)（默认已自动包含 Windows 自带的恢复功能）";
+                ? "▼ 收起高级选项(&A)"
+                : "▶ 高级选项(&A)";
         };
 
         container.Controls.Add(toggleBtn, 0, 0);
@@ -652,7 +663,7 @@ public sealed class BackupWizardView : UserControl
         BackupPreflightReport report = inspection.Report;
 
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryBackup;
-        Shell.StepText = "第 2 步（共 3 步）：确认备份内容、缺失范围与注意事项";
+        Shell.StepText = "第 2 / 3 步：确认备份范围";
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
         Shell.CancelButton.Text = "取消(&C)";
@@ -681,28 +692,28 @@ public sealed class BackupWizardView : UserControl
         if (blockedByBattery)
         {
             body.Controls.Add(CreateHighlightBox(
-                "[!] 请先接通笔记本电源适配器",
-                "检测到当前使用电池供电且剩余电量较低。系统备份耗时较长，中途没电关机会中断备份。请接通电源适配器后点击下方“重新检查环境”。"));
+                "[!] 请先接通笔记本电源",
+                "当前电量较低，中途断电会中断备份。请接好充电器后点击“重新检查”。"));
         }
 
         if (blockedBySpace)
         {
             body.Controls.Add(CreateHighlightBox(
-                "[!] 所选保存位置剩余空间不足",
-                $"冲突对象：{_selectedTargetDirectory}。原因：当前可用 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TargetAvailableFreeBytes)}，本次备份预计至少需要 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}（还差 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.DeficitBytes)}）。下一步：请点击“上一步”更换容量更大的移动硬盘，或清理无关大文件后重新检查。"));
+                "[!] 保存位置剩余空间不够",
+                $"当前可用 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TargetAvailableFreeBytes)}，至少需要 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}。请点“上一步”换更大移动硬盘。"));
         }
 
         if (blockedByEfs)
         {
-            string samplePaths = string.Join(Environment.NewLine, inspection.EncryptedFilePaths.Take(12).Select(p => "  • " + p));
-            if (inspection.EncryptedFilePaths.Count > 12)
+            string samplePaths = string.Join(Environment.NewLine, inspection.EncryptedFilePaths.Take(10).Select(p => "  • " + p));
+            if (inspection.EncryptedFilePaths.Count > 10)
             {
-                samplePaths += $"{Environment.NewLine}  • …等共 {inspection.EncryptedFilePaths.Count} 个单文件加密条目";
+                samplePaths += $"{Environment.NewLine}  • …等共 {inspection.EncryptedFilePaths.Count} 个加密文件";
             }
 
             body.Controls.Add(CreateHighlightBox(
-                $"[!] 发现 {inspection.EncryptedFilePaths.Count} 个开启了“Windows 单文件加密”的文件，已暂停开始备份",
-                "原因：这类单文件加密绑定在原系统账户证书上，重装或换盘恢复后可能无法打开。下一步：请在资源管理器中右键这些文件 → 属性 → 高级 → 取消勾选“加密内容以便保护数据”，或将其移到其他资料分区后点击下方“重新检查环境”：" +
+                $"[!] 发现 {inspection.EncryptedFilePaths.Count} 个“Windows 单文件加密”文件，已暂停",
+                "请在这些文件的“右键 → 属性 → 高级”中取消“加密内容以便保护数据”（或移出系统盘），再点击“重新检查”：" +
                 Environment.NewLine + samplePaths));
         }
 
@@ -710,72 +721,78 @@ public sealed class BackupWizardView : UserControl
         string usedText = BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.SelectedSourceUsedBytes);
         var includedLines = new List<string>
         {
-            $"• {UiTerminologyCatalog.PartitionWindowsDisplayName} ({winLetter} · 当前已用约 {usedText})"
+            $"• {winLetter} {UiTerminologyCatalog.PartitionWindowsDisplayName}（已用约 {usedText}）"
         };
-        if (_includeWinRe && report.SourceWinRePartition is not null)
+        if (_includeWinRe)
         {
-            includedLines.Add($"• {UiTerminologyCatalog.PartitionWinReDisplayName}（独立恢复小分区）");
-        }
-        else if (_includeWinRe)
-        {
-            includedLines.Add($"• 系统内置的“{UiTerminologyCatalog.PartitionWinReDisplayName}”组件");
+            includedLines.Add($"• {UiTerminologyCatalog.PartitionWinReDisplayName}");
         }
 
         if (_includeEspArchive && report.SourceEspPartition is not null)
         {
-            includedLines.Add($"• 当前“{UiTerminologyCatalog.PartitionBootDisplayName}”文件留档");
+            includedLines.Add($"• {UiTerminologyCatalog.PartitionBootDisplayName}原始文件留档");
         }
 
         body.Controls.Add(CreateSectionCard(
-            "[✓] 将会包含在本次备份中：",
+            "[✓] 本次会备份：",
             string.Join(Environment.NewLine, includedLines)));
 
         string excludedDataText = inspection.OtherLocalDataVolumeDescriptions.Count > 0
-            ? $"• 其他独立分区（{string.Join("、", inspection.OtherLocalDataVolumeDescriptions)}）中的个人文件不会进入系统备份，请单独保管或备份重要资料。"
-            : "• 系统分区以外的其他独立硬盘或资料分区不会进入系统备份，请单独保管重要个人文件。";
+            ? $"• 其他分区（{string.Join("、", inspection.OtherLocalDataVolumeDescriptions)}）里的个人文件不会进入系统备份，请另行保管。"
+            : "• 系统盘以外的其他分区或硬盘文件不会进入系统备份，请另行保管。";
 
-        string excludedBody = string.Join(Environment.NewLine,
-        [
-            excludedDataText,
-            "• 休眠临时文件、虚拟内存交换文件与系统垃圾回收临时缓存会自动跳过以节省空间。",
-            "• 旧版 WSL 1 子系统的特殊扩展属性文件不会保留（新版 WSL 2 虚拟磁盘文件不受影响）。"
-        ]);
         body.Controls.Add(CreateSectionCard(
-            "[!] 不会包含在本次备份中（重要提示）：",
-            excludedBody));
+            "[!] 不会备份（重要资料请另存）：",
+            excludedDataText));
 
-        var reminderLines = new List<string>();
         if (report.SourceEncryption == SourceEncryptionState.UnlockedCaptured)
         {
-            reminderLines.Add(
-                $"• 加密提醒：当前 {winLetter} 开启了 BitLocker 硬盘加密且处于已解锁状态，本次备份文件将以未加密明文形式写入目标硬盘。请妥善保管备份移动硬盘（建议为移动硬盘本身也开启加密），并务必提前把 48 位 BitLocker 恢复密钥抄写或保存到手机与另一台设备（可访问 https://aka.ms/myrecoverykey 查询）。");
-        }
-        else
-        {
-            reminderLines.Add("• 当前系统分区未开启 BitLocker 硬盘加密，备份完成后建议妥善保管存放备份的移动硬盘。");
+            body.Controls.Add(CreateHighlightBox(
+                "[!] 硬盘加密提醒",
+                $"当前 {winLetter} 开启了 BitLocker 加密，本次备份将以未加密形式保存。请保管好移动硬盘，并提前存好 48 位恢复密钥（可在 https://aka.ms/myrecoverykey 查询）。"));
         }
 
         if (report.IsSamePhysicalDiskAsSource)
         {
-            reminderLines.Add("• 同盘风险提醒：您选择的保存位置与当前 Windows 在同一块物理硬盘上；备份完成后，强烈建议把生成的备份文件夹再复制一份到外置移动硬盘。");
+            body.Controls.Add(CreateHighlightBox(
+                "[!] 同盘存放提醒",
+                "备份与当前系统在同一块硬盘上；备份完成后建议再复制一份到外置移动硬盘。"));
         }
 
-        reminderLines.Add("• 电源与连接提醒：备份期间程序会自动阻止电脑进入睡眠，请保持接通电源适配器，不要关闭电脑或拔下备份硬盘。");
-
-        body.Controls.Add(CreateSectionCard(
-            "[!] 加密、同盘风险与电源提醒：",
-            string.Join(Environment.NewLine, reminderLines)));
-
         string summaryLine =
-            $"保存位置：{_selectedTargetDirectory}　｜　预计占用空间上限：约 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}" +
+            $"保存到：{_selectedTargetDirectory}　｜　预计约需：{BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}" +
             (string.IsNullOrWhiteSpace(_userNote) ? string.Empty : $"　｜　备注：{BackupNoteStore.SanitizeNote(_userNote)}");
         body.Controls.Add(new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Text = summaryLine,
             Margin = new Padding(0, 4, 0, 8)
         });
+
+        var moreNotesBtn = new Button
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(10, 3, 10, 3),
+            Text = "▶ 查看更多备份说明(&I)",
+            UseMnemonic = true,
+            Margin = new Padding(0, 0, 0, 6)
+        };
+        var moreNotesPanel = CreateSectionCard(
+            "补充说明：",
+            "• 休眠与虚拟内存临时文件会自动跳过以节省空间。\n" +
+            "• 旧版 WSL 1 子系统的特殊扩展属性不保留（主流 WSL 2 不受影响）。\n" +
+            "• 备份期间会自动阻止电脑睡眠，请勿关机或拔下硬盘。");
+        moreNotesPanel.Visible = false;
+        moreNotesBtn.Click += (_, _) =>
+        {
+            moreNotesPanel.Visible = !moreNotesPanel.Visible;
+            moreNotesBtn.Text = moreNotesPanel.Visible ? "▼ 收起备份说明(&I)" : "▶ 查看更多备份说明(&I)";
+        };
+        body.Controls.Add(moreNotesBtn);
+        body.Controls.Add(moreNotesPanel);
 
         if (blockedByEfs || blockedByBattery || blockedBySpace)
         {
@@ -783,9 +800,9 @@ public sealed class BackupWizardView : UserControl
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(140, 34),
-                Padding = new Padding(10, 4, 10, 4),
-                Text = "处理后重新检查环境(&R)",
+                MinimumSize = new Size(136, 36),
+                Padding = new Padding(12, 4, 12, 4),
+                Text = "重新检查(&R)",
                 UseMnemonic = true,
                 UseVisualStyleBackColor = true
             };
@@ -1258,8 +1275,8 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = SystemColors.Window,
-            Padding = new Padding(12, 10, 12, 10),
+            BackColor = UiTheme.CardBack,
+            Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 8)
         };
 
@@ -1294,7 +1311,7 @@ public sealed class BackupWizardView : UserControl
     private static Panel CreateHighlightBox(string heading, string bodyText)
     {
         Panel panel = CreateSectionCard(heading, bodyText);
-        panel.BackColor = SystemColors.Info;
+        panel.BackColor = UiTheme.WarnBannerBack;
         return panel;
     }
 

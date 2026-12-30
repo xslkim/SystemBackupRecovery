@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
+using SysBack.UI.Controls;
 using SysBack.Windows.Boot;
 
 namespace SysBack.App.PostRestore;
@@ -27,8 +28,9 @@ public sealed class PostRestoreCheckForm : Form
 
         Text = "SysBack 恢复后检查";
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(860, 620);
-        Size = new Size(940, 700);
+        MinimumSize = new Size(820, 580);
+        Size = new Size(920, 680);
+        BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
         AcceptButton = null;
 
@@ -73,8 +75,10 @@ public sealed class PostRestoreCheckForm : Form
         _cardsHost = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = true
+            AutoScroll = true,
+            BackColor = UiTheme.CanvasBack
         };
+        SysBack.UI.Controls.UiLayoutHelper.AttachAutoScrollReflow(_cardsHost);
         root.Controls.Add(_cardsHost, 0, 1);
 
         _actionNoticeLabel = new Label
@@ -173,7 +177,11 @@ public sealed class PostRestoreCheckForm : Form
         LatestReport = _inspector.Inspect();
         RenderReport(LatestReport);
 
-        Shown += (_, _) => FocusSafeCloseButton();
+        Shown += (_, _) =>
+        {
+            SysBack.UI.Controls.UiLayoutHelper.ClampFormToWorkingArea(this);
+            FocusSafeCloseButton();
+        };
         FocusSafeCloseButton();
     }
 
@@ -241,8 +249,12 @@ public sealed class PostRestoreCheckForm : Form
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = card.Severity == PostRestoreCardSeverity.Healthy ? SystemColors.Window : SystemColors.Info,
-            Padding = new Padding(12, 10, 12, 10),
+            BackColor = card.Severity == PostRestoreCardSeverity.Healthy
+                ? SysBack.UI.Controls.UiTheme.CardBack
+                : card.Severity == PostRestoreCardSeverity.ActionNeeded
+                    ? SysBack.UI.Controls.UiTheme.DangerBannerBack
+                    : SysBack.UI.Controls.UiTheme.WarnBannerBack,
+            Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0, 0, 0, 8),
             ColumnCount = 1
         };

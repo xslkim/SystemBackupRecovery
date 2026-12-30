@@ -176,7 +176,7 @@ public sealed class DiskLayoutBarControl : Control
         string summary = SelectedSegmentSummaryText;
         TextRenderer.DrawText(
             g,
-            $"当前查看分区（可用左右方向键切换）：{summary}",
+            $"当前分区（←/→ 键切换）：{summary}",
             Font,
             new Rectangle(pad, detailTop, barWidth, lineHeight * 2),
             ForeColor,

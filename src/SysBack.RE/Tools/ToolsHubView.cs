@@ -52,7 +52,7 @@ public sealed class ToolsHubView : UserControl
         {
             Dock = DockStyle.Fill,
             HeaderTitle = UiTerminologyCatalog.ReHomeEntryMoreTools,
-            StepText = "离线备份现有系统、修复无法启动的电脑、解锁加密分区、加载硬盘控制器驱动与导出脱敏诊断信息"
+            StepText = "系统离线备份、开机启动修复、加密盘解锁、驱动加载与脱敏诊断"
         };
 
         Shell.BackButton.Visible = false;
@@ -306,7 +306,7 @@ public sealed class ToolsHubView : UserControl
         DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: false);
 
         _deviceSummaryLabel.Text =
-            $"当前已识别：{snap.Disks.Count} 块物理硬盘、{snap.Volumes.Count} 个分区卷（其中 {locked.Count} 个处于加密锁定状态） · 硬件扫描代次 #{_workspace.HardwareEpoch}";
+            $"当前已识别：{snap.Disks.Count} 块硬盘、{snap.Volumes.Count} 个分区（其中 {locked.Count} 个已加密锁定）";
 
         _journalStatusLabel.Text = string.IsNullOrWhiteSpace(_workspace.Journal.Location)
             ? $"[!] {UiTerminologyCatalog.JournalDegradedBanner}"

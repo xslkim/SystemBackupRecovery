@@ -13,6 +13,7 @@ public sealed class BackupSummaryCardControl : UserControl
     private readonly Label _badgeLabel;
     private readonly Label _metaLabel;
     private readonly Label _noteLabel;
+    private string _rawTitle = string.Empty;
     private bool _isSelected;
 
     public BackupSummaryCardControl()
@@ -21,14 +22,14 @@ public sealed class BackupSummaryCardControl : UserControl
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         BorderStyle = BorderStyle.FixedSingle;
-        Padding = new Padding(12, 10, 12, 10);
+        Padding = new Padding(14, 10, 14, 10);
         Margin = new Padding(0, 0, 0, 8);
         TabStop = true;
-        BackColor = SystemColors.Window;
+        BackColor = UiTheme.CardBack;
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
@@ -36,11 +37,15 @@ public sealed class BackupSummaryCardControl : UserControl
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _titleLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Margin = new Padding(0, 0, 8, 4),
         };
 
@@ -48,19 +53,21 @@ public sealed class BackupSummaryCardControl : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.BrandAccent,
             Margin = new Padding(8, 0, 0, 4),
         };
 
         _metaLabel = new Label
         {
             AutoSize = true,
+            ForeColor = UiTheme.TextPrimary,
             Margin = new Padding(0, 0, 0, 4),
         };
 
         _noteLabel = new Label
         {
             AutoSize = true,
-            ForeColor = SystemColors.GrayText,
+            ForeColor = UiTheme.TextSecondary,
             Margin = Padding.Empty,
         };
 
@@ -72,6 +79,7 @@ public sealed class BackupSummaryCardControl : UserControl
         layout.SetColumnSpan(_noteLabel, 2);
 
         Controls.Add(layout);
+        UpdateVisualState();
         WireClickSelection(this);
     }
 
@@ -86,7 +94,7 @@ public sealed class BackupSummaryCardControl : UserControl
             if (_isSelected != value)
             {
                 _isSelected = value;
-                BackColor = _isSelected ? SystemColors.Info : SystemColors.Window;
+                UpdateVisualState();
                 SelectedChanged?.Invoke(this, EventArgs.Empty);
                 Invalidate();
             }
@@ -96,15 +104,25 @@ public sealed class BackupSummaryCardControl : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string BackupTitle
     {
-        get => _titleLabel.Text;
-        set => _titleLabel.Text = value ?? string.Empty;
+        get => _rawTitle;
+        set
+        {
+            _rawTitle = value ?? string.Empty;
+            UpdateVisualState();
+        }
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string VerificationBadge
     {
         get => _badgeLabel.Text;
-        set => _badgeLabel.Text = value ?? string.Empty;
+        set
+        {
+            _badgeLabel.Text = value ?? string.Empty;
+            _badgeLabel.ForeColor = _badgeLabel.Text.Contains('✓')
+                ? UiTheme.SafeBannerFore
+                : UiTheme.TextSecondary;
+        }
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -118,7 +136,20 @@ public sealed class BackupSummaryCardControl : UserControl
     public string UserNote
     {
         get => _noteLabel.Text;
-        set => _noteLabel.Text = string.IsNullOrWhiteSpace(value) ? "备注：无" : $"备注：{value}";
+        set
+        {
+            _noteLabel.Text = string.IsNullOrWhiteSpace(value) ? "备注：无" : $"备注：{value}";
+            _noteLabel.Visible = !string.IsNullOrWhiteSpace(value);
+        }
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (Width > 40)
+        {
+            UiLayoutHelper.SyncWrappingTextWidths(this, Width);
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -129,6 +160,13 @@ public sealed class BackupSummaryCardControl : UserControl
             IsSelected = true;
             e.Handled = true;
         }
+    }
+
+    private void UpdateVisualState()
+    {
+        string prefix = _isSelected ? "(●) " : "( ) ";
+        _titleLabel.Text = string.IsNullOrEmpty(_rawTitle) ? string.Empty : prefix + _rawTitle;
+        BackColor = _isSelected ? UiTheme.CardSelectedBack : UiTheme.CardBack;
     }
 
     private void WireClickSelection(Control root)
@@ -167,23 +205,28 @@ public sealed class RecommendationCardControl : UserControl
         Padding = new Padding(14, 12, 14, 12);
         Margin = new Padding(0, 0, 0, 10);
         TabStop = true;
-        BackColor = SystemColors.Window;
+        BackColor = UiTheme.CardBack;
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             RowCount = 4,
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        for (int i = 0; i < 4; i++)
+        {
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        }
 
         _selectionStateLabel = new Label
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "( ) [推荐方案 · 请点击或按空格键选择]",
+            ForeColor = UiTheme.BrandAccent,
+            Text = "( ) [推荐方案] 请点击选择",
             Margin = new Padding(0, 0, 0, 4),
         };
 
@@ -191,18 +234,21 @@ public sealed class RecommendationCardControl : UserControl
         {
             AutoSize = true,
             Font = new Font(Font.FontFamily, Font.Size * 1.1f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
             Margin = new Padding(0, 0, 0, 4),
         };
 
         _explanationLabel = new Label
         {
             AutoSize = true,
+            ForeColor = UiTheme.TextSecondary,
             Margin = new Padding(0, 0, 0, 4),
         };
 
         _impactLabel = new Label
         {
             AutoSize = true,
+            ForeColor = UiTheme.TextPrimary,
             Margin = Padding.Empty,
         };
 
@@ -227,9 +273,9 @@ public sealed class RecommendationCardControl : UserControl
             {
                 _isSelected = value;
                 _selectionStateLabel.Text = _isSelected
-                    ? "(●) [已选择推荐方案]"
-                    : "( ) [推荐方案 · 请点击或按空格键选择]";
-                BackColor = _isSelected ? SystemColors.Info : SystemColors.Window;
+                    ? "(●) [已选推荐方案]"
+                    : "( ) [推荐方案] 请点击选择";
+                BackColor = _isSelected ? UiTheme.CardSelectedBack : UiTheme.CardBack;
                 SelectionChanged?.Invoke(this, EventArgs.Empty);
                 Invalidate();
             }
@@ -264,6 +310,15 @@ public sealed class RecommendationCardControl : UserControl
         if (key is Keys.Space or Keys.Enter)
         {
             IsSelected = true;
+        }
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (Width > 40)
+        {
+            UiLayoutHelper.SyncWrappingTextWidths(this, Width);
         }
     }
 
