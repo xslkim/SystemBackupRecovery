@@ -198,12 +198,16 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
 
         if (proc.ExitCode != 0)
         {
+            string buildAdvice = !string.IsNullOrWhiteSpace(optionalDriversDirectory)
+                ? "生成救援启动文件未完成。您添加了额外驱动目录，请确认其中的驱动带有有效的硬件厂商数字签名且适配 64 位系统。"
+                : "调用本机启动工具封装救援环境时未完成，请确认系统盘留有 5 GB 以上可用空间后重试（点击“显示详细信息”可查看具体报错）。";
+
             throw new SysBackException(new SysBackError
             {
                 Id = SysBackErrorId.BackupInvalid,
                 NativeErrorCode = proc.ExitCode,
                 Phase = OperationPhase.Verified,
-                Advice = "生成救援启动文件失败。若添加了额外驱动，请确认驱动已包含有效的硬件厂商数字签名且适配 64 位系统。",
+                Advice = buildAdvice,
                 Detail = string.IsNullOrWhiteSpace(stdErr) ? $"Media build script exited with {proc.ExitCode}." : stdErr.Trim()
             });
         }

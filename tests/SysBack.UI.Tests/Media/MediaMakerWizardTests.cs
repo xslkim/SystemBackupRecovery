@@ -46,7 +46,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc3", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc4", MainForm.GetDisplayVersionTag());
     }
 
     [Fact]
@@ -313,6 +313,79 @@ public sealed class MediaMakerWizardTests
             if (Directory.Exists(sharedMachineCacheRoot))
             {
                 Directory.Delete(sharedMachineCacheRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void PeBuildScript_NeverUsesBrokenPowerShell51CmdExeDoubleQuoting_AndHandlesProgramFilesX86Paths()
+    {
+        // Locate build/pe/Build-SysBackPeMedia.ps1 and SysBack.PeBuild.psm1
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? repoRoot = null;
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, @"build\pe\Build-SysBackPeMedia.ps1")))
+            {
+                repoRoot = dir.FullName;
+                break;
+            }
+
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(repoRoot);
+        string scriptPath = Path.Combine(repoRoot!, @"build\pe\Build-SysBackPeMedia.ps1");
+        string modulePath = Path.Combine(repoRoot!, @"build\pe\SysBack.PeBuild.psm1");
+
+        string scriptText = File.ReadAllText(scriptPath);
+        Assert.DoesNotContain("& cmd.exe", scriptText, StringComparison.OrdinalIgnoreCase);
+
+        // Execute real Windows PowerShell 5.1 against Invoke-SysBackAdkBatchScript with spaces & (x86) parentheses in both script and target paths
+        string sandboxDir = Path.Combine(Path.GetTempPath(), "SysBack (x86) CmdTest " + Guid.NewGuid().ToString("N")[..8]);
+        string fakeKitDir = Path.Combine(sandboxDir, "Program Files (x86)", "Windows Kits", "10");
+        string targetArgDir = Path.Combine(sandboxDir, "Target Folder (amd64)");
+        Directory.CreateDirectory(fakeKitDir);
+
+        try
+        {
+            string fakeCopype = Path.Combine(fakeKitDir, "copype.cmd");
+            File.WriteAllText(
+                fakeCopype,
+                "@echo off\r\nif not \"%~1\"==\"amd64\" exit /b 2\r\nmkdir \"%~2\\media\\sources\"\r\necho OK>\"%~2\\media\\sources\\boot.wim\"\r\nexit /b 0\r\n",
+                Encoding.ASCII);
+
+            string psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = psExe,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-ExecutionPolicy");
+            psi.ArgumentList.Add("Bypass");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add(
+                $"Import-Module '{modulePath.Replace("'", "''")}' -Force; " +
+                $"$res = Invoke-SysBackAdkBatchScript -ScriptPath '{fakeCopype.Replace("'", "''")}' -Arguments @('amd64', '{targetArgDir.Replace("'", "''")}') -EnvironmentOverrides @{{ WinPERoot = '{fakeKitDir.Replace("'", "''")}' }}; " +
+                $"if ($res.ExitCode -ne 0) {{ Write-Error $res.StandardError; exit $res.ExitCode }}");
+
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            string stdErr = proc.StandardError.ReadToEnd();
+            _ = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(20_000);
+
+            Assert.True(proc.ExitCode == 0, $"PowerShell 5.1 batch invocation failed (exit={proc.ExitCode}): {stdErr}");
+            Assert.True(File.Exists(Path.Combine(targetArgDir, @"media\sources\boot.wim")));
+        }
+        finally
+        {
+            if (Directory.Exists(sandboxDir))
+            {
+                Directory.Delete(sandboxDir, recursive: true);
             }
         }
     }

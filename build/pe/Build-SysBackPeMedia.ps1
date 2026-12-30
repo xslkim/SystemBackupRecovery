@@ -108,7 +108,14 @@ if ((Test-Path -LiteralPath $fullIsoOut) -and -not $Clean) {
 }
 
 $ownWorkRoot = if ([string]::IsNullOrWhiteSpace($WorkingDirectory)) {
-    Join-Path ([System.IO.Path]::GetTempPath()) ("SysBackPeBuild_" + [Guid]::NewGuid().ToString("N").Substring(0, 12))
+    $asciiCacheBase = if (-not [string]::IsNullOrWhiteSpace($env:ProgramData) -and (Test-Path -LiteralPath $env:ProgramData)) {
+        Join-Path $env:ProgramData "SysBack\TempCache"
+    }
+    else {
+        [System.IO.Path]::GetTempPath()
+    }
+    New-Item -ItemType Directory -Force -Path $asciiCacheBase | Out-Null
+    Join-Path $asciiCacheBase ("PeWork_" + [Guid]::NewGuid().ToString("N").Substring(0, 12))
 }
 else {
     [System.IO.Path]::GetFullPath($WorkingDirectory)
@@ -135,25 +142,19 @@ try {
     $adkDismDir = Split-Path -Parent $toolchain.DismExe
     if (Test-Path -LiteralPath $toolchain.CopypeCmd) {
         New-Item -ItemType Directory -Force -Path $ownWorkRoot | Out-Null
-        $prevWinPe = $env:WinPERoot
-        $prevDism = $env:DISMRoot
-        $prevOscd = $env:OSCDImgRoot
-        $prevPath = $env:PATH
-        try {
-            $env:WinPERoot = $toolchain.WinPeRoot
-            $env:DISMRoot = $adkDismDir
-            $env:OSCDImgRoot = $toolchain.OscdimgDir
-            $env:PATH = "$adkDismDir;$($toolchain.OscdimgDir);$($toolchain.WinPeRoot);$prevPath"
-            & cmd.exe /d /s /c "`"`"$($toolchain.CopypeCmd)`" amd64 `"$copypeDir`"`"" | Out-Null
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $mediaDir "sources\boot.wim"))) {
-                throw "ADK copype.cmd amd64 failed (exit=$LASTEXITCODE)."
-            }
+        $copypeEnv = @{
+            WinPERoot   = $toolchain.WinPeRoot
+            DISMRoot    = $adkDismDir
+            OSCDImgRoot = $toolchain.OscdimgDir
+            PATH        = "$adkDismDir;$($toolchain.OscdimgDir);$($toolchain.WinPeRoot);$env:PATH"
         }
-        finally {
-            $env:WinPERoot = $prevWinPe
-            $env:DISMRoot = $prevDism
-            $env:OSCDImgRoot = $prevOscd
-            $env:PATH = $prevPath
+        $copypeRes = Invoke-SysBackAdkBatchScript `
+            -ScriptPath $toolchain.CopypeCmd `
+            -Arguments @("amd64", $copypeDir) `
+            -EnvironmentOverrides $copypeEnv
+        if ($copypeRes.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $mediaDir "sources\boot.wim"))) {
+            $detail = (($copypeRes.StandardError + "`n" + $copypeRes.StandardOutput).Trim())
+            throw "ADK copype.cmd amd64 failed (exit=$($copypeRes.ExitCode)): $detail"
         }
     }
     else {
@@ -289,27 +290,31 @@ try {
     if (Test-Path -LiteralPath $fullIsoOut) { Remove-Item -LiteralPath $fullIsoOut -Force }
 
     if (-not $NoPromptElTorito -and (Test-Path -LiteralPath $toolchain.MakeWinPeMediaCmd)) {
-        $bootExFlag = if ($UseBootEx) { " /bootex" } else { "" }
-        $prevWinPe = $env:WinPERoot
-        $prevDism = $env:DISMRoot
-        $prevOscd = $env:OSCDImgRoot
-        $prevPath = $env:PATH
-        try {
-            $env:WinPERoot = $toolchain.WinPeRoot
-            $env:DISMRoot = $adkDismDir
-            $env:OSCDImgRoot = $toolchain.OscdimgDir
-            $env:PATH = "$adkDismDir;$($toolchain.OscdimgDir);$($toolchain.WinPeRoot);$prevPath"
-            & cmd.exe /d /s /c "`"`"$($toolchain.MakeWinPeMediaCmd)`" /ISO /f `"$copypeDir`" `"$fullIsoOut`"$bootExFlag`"" | Out-Null
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fullIsoOut)) {
-                throw "ADK MakeWinPEMedia.cmd /ISO failed (exit=$LASTEXITCODE)."
-            }
+        $stageIsoPath = Join-Path $ownWorkRoot "SysBack-Rescue-Stage.iso"
+        $makeArgs = New-Object System.Collections.Generic.List[string]
+        $makeArgs.Add("/ISO")
+        $makeArgs.Add("/f")
+        $makeArgs.Add($copypeDir)
+        $makeArgs.Add($stageIsoPath)
+        if ($UseBootEx) {
+            $makeArgs.Add("/bootex")
         }
-        finally {
-            $env:WinPERoot = $prevWinPe
-            $env:DISMRoot = $prevDism
-            $env:OSCDImgRoot = $prevOscd
-            $env:PATH = $prevPath
+
+        $makeEnv = @{
+            WinPERoot   = $toolchain.WinPeRoot
+            DISMRoot    = $adkDismDir
+            OSCDImgRoot = $toolchain.OscdimgDir
+            PATH        = "$adkDismDir;$($toolchain.OscdimgDir);$($toolchain.WinPeRoot);$env:PATH"
         }
+        $makeRes = Invoke-SysBackAdkBatchScript `
+            -ScriptPath $toolchain.MakeWinPeMediaCmd `
+            -Arguments ($makeArgs.ToArray()) `
+            -EnvironmentOverrides $makeEnv
+        if ($makeRes.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $stageIsoPath)) {
+            $detail = (($makeRes.StandardError + "`n" + $makeRes.StandardOutput).Trim())
+            throw "ADK MakeWinPEMedia.cmd /ISO failed (exit=$($makeRes.ExitCode)): $detail"
+        }
+        Move-Item -LiteralPath $stageIsoPath -Destination $fullIsoOut -Force
     }
     else {
         $etfs = Join-Path $bootbinsDir "etfsboot.com"

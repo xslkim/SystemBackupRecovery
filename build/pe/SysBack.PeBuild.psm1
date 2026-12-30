@@ -637,6 +637,73 @@ function Test-SysBackPayloadTree {
     return $true
 }
 
+function Invoke-SysBackAdkBatchScript {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ScriptPath,
+
+        [AllowEmptyCollection()]
+        [string[]]$Arguments = @(),
+
+        [hashtable]$EnvironmentOverrides = @{}
+    )
+
+    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+        throw "ADK batch script does not exist: '$ScriptPath'."
+    }
+
+    $quotedArgs = New-Object System.Collections.Generic.List[string]
+    foreach ($arg in $Arguments) {
+        if ([string]::IsNullOrEmpty($arg)) { continue }
+        if ($arg -match '[\s\(\)&^|<>"]') {
+            $escaped = $arg.Replace('"', '\"')
+            $quotedArgs.Add("`"$escaped`"")
+        }
+        else {
+            $quotedArgs.Add($arg)
+        }
+    }
+
+    $argTail = if ($quotedArgs.Count -gt 0) { " " + ($quotedArgs -join " ") } else { "" }
+
+    # Use System.Diagnostics.ProcessStartInfo directly instead of PowerShell 5.1 '& cmd.exe',
+    # bypassing PowerShell 5.1 NativeCommandParameterBinder double-quote mangling on 'C:\Program Files (x86)\...' paths.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = if ($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot "System32\cmd.exe" }
+    $psi.Arguments = "/d /s /c `"`"$ScriptPath`"$argTail`""
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    foreach ($key in $EnvironmentOverrides.Keys) {
+        $psi.EnvironmentVariables[[string]$key] = [string]$EnvironmentOverrides[$key]
+    }
+
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    if ($null -eq $proc) {
+        throw "Failed to start cmd.exe for batch script '$ScriptPath'."
+    }
+
+    try {
+        $stdOutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stdErrTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        $stdOut = $stdOutTask.GetAwaiter().GetResult()
+        $stdErr = $stdErrTask.GetAwaiter().GetResult()
+
+        return [PSCustomObject]@{
+            ExitCode       = $proc.ExitCode
+            StandardOutput = $stdOut
+            StandardError  = $stdErr
+        }
+    }
+    finally {
+        $proc.Dispose()
+    }
+}
+
 Export-ModuleMember -Function @(
     "Get-SysBackFileSha256Hex",
     "Get-SysBackWimXmlMetadata",
@@ -648,5 +715,6 @@ Export-ModuleMember -Function @(
     "Assert-SysBackPayloadBcdPortable",
     "New-SysBackStartnetCmdContent",
     "New-SysBackPayloadManifest",
-    "Test-SysBackPayloadTree"
+    "Test-SysBackPayloadTree",
+    "Invoke-SysBackAdkBatchScript"
 )
