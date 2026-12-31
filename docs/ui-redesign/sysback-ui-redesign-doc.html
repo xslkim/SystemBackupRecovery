@@ -1,0 +1,1439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SysBack v2 极简图标化 UI 重新设计评审文档（24 屏视觉稿 + 悬停交互规格）</title>
+  <style>
+    :root {
+      --canvas: #F4F6F9;
+      --surface: #FFFFFF;
+      --surface-sub: #F8FAFC;
+      --border: #E2E8F0;
+      --brand: #2563EB;
+      --brand-dark: #1D4ED8;
+      --brand-soft: #EFF6FF;
+      --brand-pill: #DBEAFE;
+      --teal: #0D9488;
+      --safe-bg: #ECFDF5;
+      --safe-bd: #A7F3D0;
+      --safe-fg: #065F46;
+      --amber: #F59E0B;
+      --warn-bg: #FFFBEB;
+      --warn-bd: #FDE68A;
+      --warn-fg: #92400E;
+      --danger: #E11D48;
+      --danger-bg: #FEF2F2;
+      --danger-bd: #FECACA;
+      --danger-fg: #991B1B;
+      --popover: #1E293B;
+      --text: #0F172A;
+      --text-2: #475569;
+      --muted: #64748B;
+      --sidebar-w: 278px;
+      --radius: 12px;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, .06), 0 1px 2px rgba(15, 23, 42, .04);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, .09);
+      --shadow-lg: 0 18px 46px rgba(15, 23, 42, .22);
+      --font-sans: "Microsoft YaHei UI", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--canvas);
+      color: var(--text);
+      line-height: 1.6;
+      font-size: 14px;
+    }
+
+    .layout { display: flex; min-height: 100vh; }
+
+    /* Sidebar */
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: var(--sidebar-w);
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      z-index: 40;
+    }
+    .sb-head {
+      padding: 18px 18px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .sb-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563EB, #0D9488);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    .sb-title { font-weight: 700; font-size: 14.5px; line-height: 1.2; }
+    .sb-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+    .sb-group { padding: 12px 10px 4px; }
+    .sb-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      padding: 0 10px 5px;
+      letter-spacing: .04em;
+    }
+    .sb-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      border-radius: 7px;
+      color: var(--text-2);
+      text-decoration: none;
+      font-size: 13px;
+      margin-bottom: 2px;
+      transition: background .14s, color .14s;
+    }
+    .sb-link:hover { background: var(--brand-soft); color: var(--brand); }
+    .sb-link.active { background: var(--brand-pill); color: var(--brand-dark); font-weight: 600; }
+    .sb-count {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: #F1F5F9;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .sb-foot {
+      margin-top: auto;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-sub);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Main */
+    .main {
+      margin-left: var(--sidebar-w);
+      width: calc(100% - var(--sidebar-w));
+      max-width: 1360px;
+      padding: 26px 34px 80px;
+    }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(135deg, #FFFFFF 0%, #EFF6FF 65%, #ECFDF5 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 30px;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 26px;
+    }
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .hero h1 { margin: 0; font-size: 24px; letter-spacing: -.01em; }
+    .hero p { margin: 10px 0 16px; color: var(--text-2); max-width: 900px; font-size: 14.5px; }
+
+    .pills { display: flex; flex-wrap: wrap; gap: 7px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 11px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .pill-brand { background: var(--brand-pill); color: var(--brand-dark); border-color: #BFDBFE; }
+    .pill-safe { background: var(--safe-bg); color: var(--safe-fg); border-color: var(--safe-bd); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
+    .pill-danger { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-bd); }
+    .pill-dark { background: var(--popover); color: #fff; }
+    .pill-neutral { background: #E2E8F0; color: #334155; }
+
+    /* Sections */
+    section { margin-bottom: 36px; scroll-margin-top: 20px; }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-bottom: 10px;
+      margin-bottom: 16px;
+      border-bottom: 2px solid var(--border);
+    }
+    .sec-head h2 { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 10px; }
+    .sec-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .sec-sub { font-size: 13px; color: var(--muted); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 14px;
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+
+    /* Interactive Hover Sandbox */
+    .sandbox {
+      background: var(--canvas);
+      border: 1px dashed #93C5FD;
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      position: relative;
+    }
+    .demo-tile {
+      position: relative;
+      width: 170px;
+      background: #FFFFFF;
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: all .16s;
+      outline: none;
+    }
+    .demo-tile:hover, .demo-tile:focus-visible {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      transform: translateY(-2px);
+      box-shadow: 0 6px 16px rgba(37, 99, 235, .14);
+    }
+    .demo-tile:focus-visible { outline: 2px solid #0F172A; outline-offset: 2px; }
+    .demo-icon { font-size: 28px; margin-bottom: 6px; }
+    .demo-lbl { font-weight: 700; font-size: 14px; color: var(--text); }
+    .demo-q {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #F1F5F9;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .demo-pop {
+      position: absolute;
+      left: 50%;
+      top: calc(100% + 10px);
+      transform: translateX(-50%) translateY(4px);
+      width: 245px;
+      background: var(--popover);
+      color: #FFFFFF;
+      padding: 10px 13px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      text-align: left;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .16s ease, transform .16s ease;
+      z-index: 20;
+    }
+    .demo-pop::before {
+      content: "";
+      position: absolute;
+      top: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-width: 0 6px 6px 6px;
+      border-style: solid;
+      border-color: transparent transparent var(--popover) transparent;
+    }
+    .demo-tile:hover .demo-pop, .demo-tile:focus-visible .demo-pop {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .fbtn {
+      padding: 7px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      transition: all .14s;
+    }
+    .fbtn:hover { border-color: var(--brand); color: var(--brand); }
+    .fbtn.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+
+    /* Gallery Contact Sheet */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+      gap: 14px;
+    }
+    .thumb-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      transition: transform .15s, border-color .15s, box-shadow .15s;
+      display: flex;
+      flex-direction: column;
+    }
+    .thumb-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--brand);
+      box-shadow: var(--shadow-md);
+    }
+    .thumb-img-wrap {
+      position: relative;
+      background: #E6ECF5;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+    .thumb-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .thumb-code {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(15, 23, 42, .82);
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+    }
+    .thumb-meta {
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .thumb-title { font-weight: 700; font-size: 13px; color: var(--text); }
+    .thumb-jump {
+      font-size: 12px;
+      color: var(--brand);
+      text-decoration: none;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .thumb-jump:hover { text-decoration: underline; }
+
+    /* Screen Spec Cards */
+    .spec-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 22px;
+      scroll-margin-top: 20px;
+    }
+    .spec-top {
+      padding: 14px 20px;
+      background: var(--surface-sub);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .spec-top-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .spec-id {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 12.5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+    }
+    .spec-id.re { background: var(--teal); }
+    .spec-id.shared { background: #475569; }
+    .spec-name { font-weight: 700; font-size: 16px; }
+    .spec-file { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+
+    .spec-body {
+      display: grid;
+      grid-template-columns: minmax(340px, 1.05fr) minmax(340px, 1fr);
+      gap: 0;
+    }
+    .spec-visual {
+      background: #E6ECF5;
+      padding: 16px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+    }
+    .spec-visual img {
+      width: 100%;
+      border-radius: 8px;
+      box-shadow: var(--shadow-md);
+      cursor: zoom-in;
+      transition: transform .15s;
+    }
+    .spec-visual img:hover { transform: scale(1.01); }
+    .zoom-hint { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+
+    .spec-details { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .spec-block-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: .03em;
+      margin-bottom: 5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chip-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .bchip {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: #F1F5F9;
+      border: 1px solid #CBD5E1;
+      color: var(--text);
+    }
+    .bchip-primary { background: var(--brand-pill); border-color: #93C5FD; color: var(--brand-dark); }
+    .bchip-danger { background: var(--danger-bg); border-color: var(--danger-bd); color: var(--danger-fg); }
+    .bchip-focus { background: var(--popover); border-color: var(--popover); color: #fff; }
+
+    .tooltip-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .tooltip-list li {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--popover);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12.5px;
+    }
+    .tooltip-list strong { color: var(--text); }
+
+    .review-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--safe-fg);
+      background: var(--safe-bg);
+      border: 1px solid var(--safe-bd);
+      padding: 4px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .review-check input { cursor: pointer; }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 13px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--surface-sub); font-weight: 700; white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: #F1F5F9;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid #E2E8F0;
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, .88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      padding: 24px;
+      z-index: 100;
+    }
+    .lightbox.open { display: flex; }
+    .lb-inner {
+      max-width: 1180px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .lb-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .lb-img {
+      max-height: 78vh;
+      max-width: 100%;
+      border-radius: 10px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .55);
+      background: #E6ECF5;
+    }
+    .lb-controls { display: flex; gap: 10px; }
+    .lb-btn {
+      background: rgba(255, 255, 255, .14);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, .26);
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: var(--font-sans);
+    }
+    .lb-btn:hover { background: rgba(255, 255, 255, .24); }
+
+    @media (max-width: 1060px) {
+      .spec-body { grid-template-columns: 1fr; }
+      .spec-visual { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+    @media (max-width: 900px) {
+      .sidebar { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .main { margin-left: 0; width: 100%; padding: 18px 14px 60px; }
+    }
+    @media print {
+      .sidebar, .filter-bar, .zoom-hint, .lightbox { display: none !important; }
+      .main { margin-left: 0; width: 100%; padding: 0; }
+      .spec-card { page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sb-head">
+      <div class="sb-logo">SB</div>
+      <div>
+        <div class="sb-title">SysBack UI 重构设计稿</div>
+        <div class="sb-sub">极简图标+按钮 · 悬停说明 · 待评审</div>
+      </div>
+    </div>
+
+    <div class="sb-group">
+      <div class="sb-label">设计规范与原则</div>
+      <a class="sb-link active" href="#design-system"><span>1. 极简视觉与悬停体系</span></a>
+      <a class="sb-link" href="#gallery"><span>2. 全部 24 屏视觉总览</span><span class="sb-count">24</span></a>
+    </div>
+
+    <div class="sb-group">
+      <div class="sb-label">逐屏详细设计（含视觉稿）</div>
+      <a class="sb-link" href="#group-app"><span>3. Windows 端（SysBack.App）</span><span class="sb-count">11</span></a>
+      <a class="sb-link" href="#group-re"><span>4. WinPE 救援端（SysBack.RE）</span><span class="sb-count">10</span></a>
+      <a class="sb-link" href="#group-shared"><span>5. 共用弹窗与错误页</span><span class="sb-count">3</span></a>
+    </div>
+
+    <div class="sb-group">
+      <div class="sb-label">评审与重构计划</div>
+      <a class="sb-link" href="#plan-alignment"><span>6. 基线红线与评审决策点</span></a>
+      <a class="sb-link" href="#refactor-map"><span>7. 评审通过后的代码重构清单</span></a>
+    </div>
+
+    <div class="sb-foot">
+      评审进度：<strong id="reviewProgress">0 / 24 屏已确认</strong><br/>
+      点击任意视觉稿可全屏幻灯片预览（<code>←</code>/<code>→</code> 切图）
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- Hero -->
+    <div class="hero" id="design-system">
+      <div class="hero-top">
+        <h1>SysBack UI 重新设计评审文档 — 极简图标化 + 悬停说明版</h1>
+        <div class="pills">
+          <span class="pill pill-brand">仅保留按钮与图标</span>
+          <span class="pill pill-dark">详细说明 = 鼠标悬停 / 键盘聚焦浮层</span>
+          <span class="pill pill-safe">24 屏文生图视觉稿已就绪</span>
+          <span class="pill pill-warn">待您评审确认后启动重构</span>
+        </div>
+      </div>
+      <p>
+        本方案将现有 <code>SysBack.App</code>（Windows 端）与 <code>SysBack.RE</code>（WinPE 救援端）彻底去文字化重构：
+        <strong>主画面只保留图标、极短标签（2–6 字）、关键状态胶囊、可视化磁盘条与明确的操作按钮</strong>；
+        原本占据版面的大段解释、注意事项、风险说明和引导步骤，全部收纳至统一的 <strong>深色悬停浮层（Hover Popover）</strong> 中——鼠标移上去或键盘 <code>Tab</code> 聚焦即即时浮现，移开即隐退。
+      </p>
+
+      <div class="grid-3" style="margin-top:12px;">
+        <div class="card" style="margin:0;">
+          <strong>① 画面降噪 70%+</strong>
+          <div style="font-size:12.5px;color:var(--text-2);margin-top:4px;">移除所有主界面段落文字与冗长提示块，单屏一眼直达操作，1024×768 与 200% DPI 下几乎零滚动条。</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <strong>② 悬停 + 键盘聚焦双触发</strong>
+          <div style="font-size:12.5px;color:var(--text-2);margin-top:4px;">鼠标悬停 <code>180ms</code> 浮现说明气泡；WinPE 无触摸板驱动时，键盘 <code>Tab</code> 聚焦按钮或按 <code>F1</code> 同样弹出，不牺牲可达性。</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <strong>③ 零妥协安全红线</strong>
+          <div style="font-size:12.5px;color:var(--text-2);margin-top:4px;">高危操作仍保持<strong>零预选</strong>、<strong>非颜色纹理磁盘条</strong>、<strong>4 位纯数字键帽</strong>、<strong>默认焦点锁定在“取消”</strong>与热插拔确认作废。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 1: Interactive Design System & Live Hover Sandbox -->
+    <section>
+      <div class="sec-head">
+        <h2><span class="sec-badge">1</span>新交互范式：鼠标悬停 / 键盘聚焦实时体验区</h2>
+        <span class="sec-sub">把鼠标移到下方任意图标块上（或按 <code>Tab</code> 键切换焦点），直接感受重构后的悬停浮层效果</span>
+      </div>
+
+      <div class="card">
+        <div class="sandbox">
+          <div class="demo-tile" tabindex="0">
+            <span class="demo-q">?</span>
+            <div class="demo-icon">🛡️</div>
+            <div class="demo-lbl">备份系统</div>
+            <div class="demo-pop">无需关机，通过系统运行中快照将当前 Windows 分区与恢复功能保存到移动硬盘，不影响 D/E 资料盘。</div>
+          </div>
+
+          <div class="demo-tile" tabindex="0">
+            <span class="demo-q">?</span>
+            <div class="demo-icon">🔌</div>
+            <div class="demo-lbl">制作救援盘</div>
+            <div class="demo-pop">制作可启动的救援 U 盘，电脑系统崩溃进不去桌面或更换全新固态硬盘时，插上它即可离线救回。</div>
+          </div>
+
+          <div class="demo-tile" tabindex="0">
+            <span class="demo-q">?</span>
+            <div class="demo-icon">🔍</div>
+            <div class="demo-lbl">安全演练</div>
+            <div class="demo-pop">先检查，不改动硬盘：实测硬盘驱动、加密解锁、备份完整性校验与写入预览，全程绝不改写任何数据。</div>
+          </div>
+
+          <div class="demo-tile" tabindex="0" style="border-color:var(--danger-bd);background:var(--danger-bg);">
+            <span class="demo-q" style="background:#FEE2E2;color:#991B1B;">!</span>
+            <div class="demo-icon">⚠️</div>
+            <div class="demo-lbl" style="color:var(--danger-fg);">清空整盘恢复</div>
+            <div class="demo-pop">将删除目标硬盘上的全部分区（含 D/E 资料及其他系统）并重建分区；确认页须勾选并输入 4 位随机纯数字。</div>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-top:16px;">
+          <table>
+            <thead>
+              <tr><th>视觉令牌 / 规范</th><th>取值与表现</th><th>重构设计约束</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>主背景 / 卡片 / 边框</td><td><code>#F4F6F9</code> / <code>#FFFFFF</code> / <code>#E2E8F0</code>（圆角 12px）</td><td>延续 Windows 11 Fluent 浅色卡片美学，零第三方 UI 库，纯 GDI+ 抗锯齿自绘。</td></tr>
+              <tr><td>主功能 / 安全 / 警告 / 高危</td><td><code>#2563EB</code> / <code>#0D9488</code> / <code>#F59E0B</code> / <code>#E11D48</code></td><td>磁盘条与状态徽章继续保留图案纹理（斜纹/点阵/实框/虚线）+ 符号，不只靠颜色区分。</td></tr>
+              <tr><td>悬停说明浮层（<code>HoverInfoPopover</code>）</td><td>深石板底 <code>#1E293B</code> + 纯白字 + 6px 指向三角 + 圆角 8px</td><td>主画面严禁超过 1 行的段落文本；悬停延迟 <code>180ms</code> 弹出，键盘聚焦同步展示，<code>Esc</code> 关闭。</td></tr>
+              <tr><td>安全默认焦点框</td><td><code>2px #0F172A</code> 实线外框 + 2px 间距</td><td>所有高危确认页、完成页、错误页强制 <code>AcceptButton = null</code>，焦点锁在<code>取消 / 返回首页</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: 24-Screen Visual Gallery -->
+    <section id="gallery">
+      <div class="sec-head">
+        <h2><span class="sec-badge">2</span>全部 24 屏文生图视觉总览（点击大图 / 跳转规格）</h2>
+        <span class="sec-sub">覆盖 Windows 端、WinPE 救援端及全部共用弹窗与错误页</span>
+      </div>
+
+      <div class="filter-bar">
+        <button class="fbtn active" onclick="filterGallery('all', this)">全部界面 (24)</button>
+        <button class="fbtn" onclick="filterGallery('app', this)">Windows 端 App (11)</button>
+        <button class="fbtn" onclick="filterGallery('re', this)">WinPE 救援端 RE (10)</button>
+        <button class="fbtn" onclick="filterGallery('shared', this)">共用弹窗与错误页 (3)</button>
+      </div>
+
+      <div class="gallery-grid" id="galleryGrid"></div>
+    </section>
+
+    <!-- Section 3: App Detailed Specs -->
+    <section id="group-app">
+      <div class="sec-head">
+        <h2><span class="sec-badge">3</span>Windows 端（<code>SysBack.App</code>）逐屏视觉稿与悬停规格（11 屏）</h2>
+        <span class="sec-sub">A0 首页 · A1–A4 在线备份 · M1–M5 制作救援 U 盘 · B1 我的备份 · P1 恢复后检查</span>
+      </div>
+      <div id="specs-app"></div>
+    </section>
+
+    <!-- Section 4: RE Detailed Specs -->
+    <section id="group-re">
+      <div class="sec-head">
+        <h2><span class="sec-badge">4</span>WinPE 救援端（<code>SysBack.RE</code>）逐屏视觉稿与悬停规格（10 屏）</h2>
+        <span class="sec-sub">R0 救援首页 · R1–R6 系统恢复 · D4 只读演练 · T0 更多工具 · 离线备份 · 启动修复</span>
+      </div>
+      <div id="specs-re"></div>
+    </section>
+
+    <!-- Section 5: Shared Dialogs & Error -->
+    <section id="group-shared">
+      <div class="sec-head">
+        <h2><span class="sec-badge">5</span>共用弹窗与统一错误页规格（3 屏）</h2>
+        <span class="sec-sub">BitLocker 48 位密钥解锁 · 自绘中文目录浏览器 · 统一三段式错误页</span>
+      </div>
+      <div id="specs-shared"></div>
+    </section>
+
+    <!-- Section 6: Alignment & Review Decisions -->
+    <section id="plan-alignment">
+      <div class="sec-head">
+        <h2><span class="sec-badge">6</span>与 <code>PLAN.md</code> 安全基线对照 &amp; 请您评审确认的 4 个关键点</h2>
+        <span class="sec-sub">确保极简重构后依然 100% 通过 <code>SysBack.UI.Tests</code> 与初级用户可用性要求</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>评审点</th><th>极简图标+悬停方案处理方式</th><th>合规性与体验说明</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>① WinPE 缺少触摸板/鼠标驱动时如何看悬停说明？</strong></td>
+              <td><code>HoverInfoPopover</code> 采用<strong>双触发</strong>：鼠标悬停 <code>180ms</code> 弹出；同时键盘 <code>Tab</code> 聚焦到任意图标卡片、按钮或 <code>?</code> 徽章时也自动弹出（按 <code>Esc</code> 隐藏，<code>F1</code> 切换）。</td>
+              <td>完全满足 <code>PLAN.md §1.5</code> 纯键盘可达性，不会因“只有悬停”导致键盘用户看不到说明。</td>
+            </tr>
+            <tr>
+              <td><strong>② 高危清盘与安全确认信息是否也隐藏到悬停？</strong></td>
+              <td><strong>不隐藏核心高危状态</strong>：目标盘型号/容量、纹理磁盘条（斜纹清空/点阵更新/实框保留）、知情勾选框、4 位随机纯数字键帽及“写入完成，待首次启动确认”标题继续常驻主画面；仅把补充解释与背景原因放进悬停。</td>
+              <td>零误判防呆底线不变，避免初级用户未悬停而误解清空范围。</td>
+            </tr>
+            <tr>
+              <td><strong>③ 14 类三段式错误页如何兼顾极简与完整信息？</strong></td>
+              <td>错误页主画面保留<strong>大图标 + 简明标题（发生了什么）+ 醒目绿/红状态胶囊（硬盘未改动/已改动）+ 行动图标按钮（现在做什么）</strong>，并将完整细节放入悬停浮层与可展开的“详细信息”。</td>
+              <td>依然完整回答三件事，同时完全契合极简图标+按钮视觉语言。</td>
+            </tr>
+            <tr>
+              <td><strong>④ 主界面禁用专业术语自动化测试</strong></td>
+              <td>主界面所有图标标签、胶囊徽章与悬停文案继续遵守 <code>UiTerminologyCatalog</code> 禁词表（绝不出现 <code>ESP/WinRE/GPT/VSS/WIM/BCD/ADK/WinPE/SHA-256</code> 等），仅折叠“详细信息”保留技术字段。</td>
+              <td>现有 <code>ErrorAndTerminologyCatalogTests</code> 与架构测试无缝通过。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 7: Refactoring Roadmap -->
+    <section id="refactor-map">
+      <div class="sec-head">
+        <h2><span class="sec-badge">7</span>评审通过后的代码重构路线图（尚未改动任何业务代码）</h2>
+        <span class="sec-sub">经您审阅确认本设计稿后，按以下 4 步平滑重构并全量运行回归测试</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>阶段</th><th>修改范围</th><th>主要重构内容</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Step 1 · 控件底座</strong></td>
+              <td><code>src/SysBack.UI/Controls/</code></td>
+              <td>新增自绘 <code>HoverInfoPopover</code>（支持鼠标悬停 + 键盘聚焦跟随 + 自动防出界定位）与 <code>IconActionTileControl</code>（大图标 + 短标签 + 右上角 <code>?</code> 徽章），瘦身 <code>WizardShellControl</code>、<code>DiskLayoutBarControl</code>、<code>StructuredErrorControl</code>。</td>
+            </tr>
+            <tr>
+              <td><strong>Step 2 · Windows 端</strong></td>
+              <td><code>src/SysBack.App/Views/</code><br/><code>src/SysBack.App/Media/</code><br/><code>src/SysBack.App/PostRestore/</code></td>
+              <td>重构 <code>HomeView</code>（3 列大图标磁贴）、<code>BackupWizardView</code>（A1–A4）、<code>MediaMakerWizardView</code>（M1–M5）、<code>BackupManagerView</code>（B1–B3）、<code>PostRestoreCheckForm</code>（2×2 状态图标卡）与 <code>DirectoryPickerDialog</code>，将全部长段文字迁移至悬停浮层。</td>
+            </tr>
+            <tr>
+              <td><strong>Step 3 · WinPE 救援端</strong></td>
+              <td><code>src/SysBack.RE/Shell/</code><br/><code>src/SysBack.RE/Recovery/</code><br/><code>src/SysBack.RE/DryRun/</code><br/><code>src/SysBack.RE/Tools/</code></td>
+              <td>重构 <code>ReHomeView</code>、<code>RecoveryWizardView</code>（R1–R6）、<code>DryRunWizardView</code>（D1–D4）、<code>ToolsHubView</code>（7 宫格图标磁贴）、<code>OfflineBackupWizardView</code>、<code>BootRepairWizardView</code>、<code>VolumeUnlockDialog</code> 与 <code>PeDirectoryAndDriverBrowserDialog</code>。</td>
+            </tr>
+            <tr>
+              <td><strong>Step 4 · 测试与验收</strong></td>
+              <td><code>tests/SysBack.UI.Tests/</code><br/><code>docs/ux/</code></td>
+              <td>同步更新 UI 控件与交互测试（覆盖悬停浮层文本、禁词扫描、零预选、默认焦点在取消、只读演练隔离），运行全套 <code>Core / Windows / UI</code> Release 测试及自包含发布验证。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Lightbox Modal -->
+<div class="lightbox" id="lightbox" onclick="if(event.target===this) closeLightbox()">
+  <div class="lb-inner">
+    <div class="lb-bar">
+      <span id="lbTitle"></span>
+      <div class="lb-controls">
+        <button class="lb-btn" onclick="stepLightbox(-1)">← 上一屏</button>
+        <button class="lb-btn" onclick="stepLightbox(1)">下一屏 →</button>
+        <button class="lb-btn" onclick="closeLightbox()">关闭 (Esc)</button>
+      </div>
+    </div>
+    <img class="lb-img" id="lbImg" src="" alt="" />
+  </div>
+</div>
+
+<script>
+const SCREENS = [
+  // ===== Windows App (11) =====
+  {
+    id: 'A0', group: 'app', num: '01',
+    title: 'Windows 端首页',
+    file: 'src/SysBack.App/Views/HomeView.cs',
+    img: './images/01-app-home.jpg',
+    canvas: ['顶部品牌图标 + 版本胶囊', '状态胶囊（✓ 已有备份 / ! 未验救援盘）', '3 列对称大图标磁贴：备份系统 / 制作救援盘 / 我的备份', '底栏：只读扫描胶囊 + 退出按钮'],
+    buttons: [
+      { t: '备份系统 (&1)', k: 'primary' },
+      { t: '制作救援盘 (&2)', k: 'primary' },
+      { t: '我的备份 (&3)', k: '' },
+      { t: '退出 (&X)', k: '' }
+    ],
+    tooltips: [
+      ['备份系统 磁贴', '无需关机，将当前 Windows 系统与恢复功能完整保存到移动硬盘，不影响其他资料盘。'],
+      ['制作救援盘 磁贴', '制作可启动的救援 U 盘，电脑无法开机或换新硬盘时用于离线恢复。'],
+      ['我的备份 磁贴', '普通权限即可浏览已有备份、运行整文件完整性校验或安全删除旧备份。'],
+      ['! 未验救援盘 胶囊', '建议做好救援 U 盘后重启试用一次“安全演练”，确认关键时刻能正常启动。']
+    ],
+    notes: '无备份时高亮聚焦“备份系统”，已有备份时高亮聚焦“制作救援盘”；非管理员点击备份/制盘时先弹精简 UAC 解释框，仅传 --task 提权。'
+  },
+  {
+    id: 'A1', group: 'app', num: '02',
+    title: '在线备份 · 第 1 步：选择保存位置',
+    file: 'src/SysBack.App/Views/BackupWizardView.cs',
+    img: './images/02-app-backup-step1.jpg',
+    canvas: ['3 步图标进度条（选位置 / 核对 / 备份）', '候选磁盘图标卡（外置盘带“推荐”胶囊、空间条；同盘带琥珀“同盘”警示徽章）', '单行图标工具栏（浏览 / 扫描 / 高级 / 离线极速）+ 备注单行框'],
+    buttons: [
+      { t: '浏览 (&R)', k: '' },
+      { t: '扫描 (&F)', k: '' },
+      { t: '高级 (&A)', k: '' },
+      { t: '离线极速 (&U)', k: '' },
+      { t: '取消 (&C)', k: '' },
+      { t: '返回 (&B)', k: '' },
+      { t: '下一步 (&N)', k: 'primary' }
+    ],
+    tooltips: [
+      ['同盘 警示徽章', '与系统在同一块硬盘，整盘损坏时备份会同时丢失，建议另存外置盘（选同盘时弹出精简勾选框）。'],
+      ['高级 图标按钮', '点击展开勾选：默认包含“Windows 自带的恢复功能”，可选留档“启动分区”。'],
+      ['离线极速 图标按钮', '完全关机重启进入救援 U 盘做离线备份，避开系统后台与杀毒实时拦截，速度更快。']
+    ],
+    notes: '选同盘分区且未勾选知情框时“下一步”禁用；点击“浏览”打开自绘目录浏览器（23 号图）。'
+  },
+  {
+    id: 'A2', group: 'app', num: '03',
+    title: '在线备份 · 第 2 步：范围核对与确认',
+    file: 'src/SysBack.App/Views/BackupWizardView.cs',
+    img: './images/03-app-backup-step2.jpg',
+    canvas: ['3 张横向图标摘要卡：包含内容（绿）/ 不包含（灰）/ 加密提醒（琥珀）', '目标摘要条：保存到 E:\\SysBack · 预计 38 GB + 说明图标按钮', '若触发低电量/空间不足/单文件加密，顶部展示阻断徽章 + 重新检查按钮'],
+    buttons: [
+      { t: '说明 (&I)', k: '' },
+      { t: '重新检查 (&R) [阻断时]', k: 'primary' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '开始备份 (&S)', k: 'primary' }
+    ],
+    tooltips: [
+      ['加密提醒 卡片', '当前系统盘已解锁，备份将以明文保存。请妥善保管移动硬盘并留存 48 位 BitLocker 恢复密钥。'],
+      ['不包含 卡片', 'D/E 等独立资料分区不会进入系统备份，重要个人文件请另行拷贝保管。'],
+      ['说明 图标按钮', '休眠/虚拟内存文件自动跳过；旧版 WSL 1 扩展属性不保留（WSL 2 不受影响）；备份期间自动防睡眠。']
+    ],
+    notes: 'AcceptButton = null，默认键盘焦点锁定在“取消”；出现单文件加密(EFS)/低电量/空间不足时禁用“开始备份”。'
+  },
+  {
+    id: 'A3', group: 'app', num: '04',
+    title: '在线备份 · 第 3 步：执行进度',
+    file: 'src/SysBack.App/Views/BackupWizardView.cs',
+    img: './images/04-app-backup-step3-progress.jpg',
+    canvas: ['顶栏琥珀徽章：⚡ 请勿断电或拔盘', '居中进度卡：大号百分比 + 进度条 + 3 枚指标胶囊（已用 / 预计剩余 / 已处理 GB）', '5 节点图标流水线（检查 → 快照 → 保存系统 → 恢复功能 → 完整性校验）'],
+    buttons: [
+      { t: '取消备份 (&C) [默认焦点]', k: 'focus' }
+    ],
+    tooltips: [
+      ['⚡ 请勿断电或拔盘 徽章', '系统快照已锁定当前时刻，后续改动不会进入备份；请保持电源与移动硬盘连接。'],
+      ['快照 节点', '显示快照精确本地时间戳（如 2026-12-29 17:31:08），恢复时将精确回到这一刻。']
+    ],
+    notes: '进入写盘后立即隐藏“上一步”；点击“取消备份”弹出二次确认（默认选否），确认后安全中止并自动清理 .partial 目录。'
+  },
+  {
+    id: 'A4', group: 'app', num: '05',
+    title: '在线备份 · 第 4 步：备份完成',
+    file: 'src/SysBack.App/Views/BackupWizardView.cs',
+    img: './images/05-app-backup-step4-done.jpg',
+    canvas: ['居中绿盾大徽章“备份完成并已校验” + 3 枚数据胶囊（快照时间 / 保存路径 / 大小与校验状态）', '底部独立琥珀条：“救援 U 盘尚未验证” + 一键“制作救援盘”按钮'],
+    buttons: [
+      { t: '制作救援盘 (&M)', k: 'primary' },
+      { t: '返回首页 (&H) [默认焦点]', k: 'focus' },
+      { t: '详细信息 (&D)', k: '' }
+    ],
+    tooltips: [
+      ['救援 U 盘尚未验证 条', '电脑无法进入系统时必须依靠救援 U 盘启动恢复，建议立即制作并试启动。'],
+      ['详细信息 按钮', '点击展开或悬停查看技术摘要（BackupId、映像数、字节大小与日志路径）。']
+    ],
+    notes: '默认焦点落在“返回首页”；点击“制作救援盘”直接跳转 M1。'
+  },
+  {
+    id: 'M1', group: 'app', num: '06',
+    title: '制作救援 U 盘 · 第 1 步：准备启动文件',
+    file: 'src/SysBack.App/Media/MediaMakerWizardView.cs',
+    img: './images/06-app-media-step1.jpg',
+    canvas: ['3 步图标进度条（准备文件 / 选 U 盘 / 确认制作）', '2 张并排来源大图标卡：微软启动工具（带同意许可勾选 + 手动说明按钮）/ 导入启动目录（选中后展开目录与 64 位校验码输入）'],
+    buttons: [
+      { t: '同意许可条款 (&L)', k: '' },
+      { t: '手动说明 (&G)', k: '' },
+      { t: '浏览 (&F) [导入模式]', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '返回 (&B)', k: '' },
+      { t: '下一步 (&N)', k: 'primary' }
+    ],
+    tooltips: [
+      ['微软启动工具 卡片', '自动从微软官方下载约 1.8 GB 并核对微软数字签名，存本机缓存升级不重下，不会重启电脑。'],
+      ['导入启动目录 卡片', '适用于离线环境：导入另一台电脑已构建的启动文件目录，并输入 64 位独立校验码防篡改。']
+    ],
+    notes: '未安装启动工具时必须勾选同意许可条款；导入模式必须校验 64 位十六进制格式合法后才启用“下一步”。'
+  },
+  {
+    id: 'M2', group: 'app', num: '07',
+    title: '制作救援 U 盘 · 第 2 步：选择目标 U 盘',
+    file: 'src/SysBack.App/Media/MediaMakerWizardView.cs',
+    img: './images/07-app-media-step2.jpg',
+    canvas: ['USB 设备图标卡列表（全部默认未选中！）', '合格 U 盘显示型号/容量/现有分区；含系统/备份/锁定卷的盘灰显并带 🔒 已保护徽章', '精简工具行：刷新设备 + 高级设置（折叠：资料区开关/签名驱动/2023 启动签名链）'],
+    buttons: [
+      { t: '刷新设备 (&R)', k: '' },
+      { t: '高级设置 (&A)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '下一步 (&N) [未选前禁用]', k: 'primary' }
+    ],
+    tooltips: [
+      ['🔒 已保护 徽章', '该硬盘存有 SysBack 系统备份（或为系统盘/无法检查的加密盘），为防止误清空已自动锁定禁止选择。'],
+      ['高级设置 按钮', '可设置是否将剩余空间建为日常资料区、为另一台机添加已签名存储驱动或启用 2023 新版安全启动签名链。']
+    ],
+    notes: '严禁预选任何 U 盘；插拔设备时自动刷新并清空选择。'
+  },
+  {
+    id: 'M3', group: 'app', num: '08',
+    title: '制作救援 U 盘 · 第 3 步：清空确认（4 位随机码）',
+    file: 'src/SysBack.App/Media/MediaMakerWizardView.cs',
+    img: './images/08-app-media-step3-confirm.jpg',
+    canvas: ['顶栏红色徽章：⚠ 整盘清空', '写入前 / 写入后非颜色纹理磁盘对比卡（斜纹清空 vs 点阵更新）', '紧邻设备型号与序列号的 4 位黑底随机数字键帽 + 纯数字输入框'],
+    buttons: [
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '清空并制作 (&W) [码匹配前禁用]', k: 'danger' }
+    ],
+    tooltips: [
+      ['启动区 1 GB 分段', '救援启动分区制作后会自动隐藏以防误删和病毒破坏，日常存文件请使用资料区。'],
+      ['写入前 斜纹条', '全盘原有分区与个人文件将被永久清空；自动扫描无法排除普通照片或文档，请务必确认。']
+    ],
+    notes: '停留本页期间若发生 USB 热插拔，确认立即失效并退回 M2；写盘页（M4）同步拦截系统格式化自动播放弹窗。'
+  },
+  {
+    id: 'M5', group: 'app', num: '09',
+    title: '制作救援 U 盘 · 第 5 步：制作完成',
+    file: 'src/SysBack.App/Media/MediaMakerWizardView.cs',
+    img: './images/09-app-media-step5-done.jpg',
+    canvas: ['居中绿盾 U 盘完成徽章 + 读回校验通过胶囊', '2 张并排大图标操作磁贴：一页恢复说明 / 现在重启试启动'],
+    buttons: [
+      { t: '一页恢复说明 (&P)', k: '' },
+      { t: '现在重启试启动 (&T)', k: 'primary' },
+      { t: '返回首页 (&H) [默认焦点]', k: 'focus' },
+      { t: '隐藏分区说明', k: '' }
+    ],
+    tooltips: [
+      ['现在重启试启动 磁贴', '将先提醒保存文档与 48 位 BitLocker 密钥，重启进入高级启动菜单试用“安全演练”。'],
+      ['一页恢复说明 磁贴', '预览、保存或打印一页纯中文离线救机说明（含各品牌电脑开机启动菜单键）。'],
+      ['隐藏分区说明 按钮', '解释为何“此电脑”中只看到资料区而看不到 1 GB 隐藏救援启动区。']
+    ],
+    notes: '点击“现在重启试启动”须经二次警告确认（默认焦点在取消），确认后调用 shutdown /r /o /t 0。'
+  },
+  {
+    id: 'B1', group: 'app', num: '10',
+    title: '我的备份列表 & 安全删除',
+    file: 'src/SysBack.App/Views/BackupManagerView.cs',
+    img: './images/10-app-backup-manager.jpg',
+    canvas: ['顶栏图标工具条：浏览目录 / 全部扫描', '极简备份图标卡片列表（日期、OS、校验徽章、大小、所在盘 + 行内校验/删除图标按钮）', '异常/损坏目录仅以顶部/底部紧凑警示胶囊汇总，悬停列出明细'],
+    buttons: [
+      { t: '浏览目录 (&O)', k: '' },
+      { t: '全部扫描 (&R)', k: '' },
+      { t: '返回首页 (&H) [默认焦点]', k: 'focus' },
+      { t: '完整检查 (&V)', k: '' },
+      { t: '删除所选 (&D)', k: 'danger' }
+    ],
+    tooltips: [
+      ['备份卡片', '悬停显示完整路径、用户备注、捕获方式（热备份/离线）与本次会话校验结论。'],
+      ['删除 图标按钮', '点击后弹出两阶段删除确认窗（精确列出待删的 2 个文件、保留无关文件、不跟随链接，默认焦点在取消）。']
+    ],
+    notes: '普通权限可直接浏览和执行整文件 SHA-256 校验；删除遇权限不足时按 --task manage 提权。'
+  },
+  {
+    id: 'P1', group: 'app', num: '11',
+    title: '恢复后首次启动检查（桌面投放工具）',
+    file: 'src/SysBack.App/PostRestore/PostRestoreCheckForm.cs',
+    img: './images/11-app-post-restore.jpg',
+    canvas: ['顶栏只读核对徽章', '2×2 四张大状态图标卡：启动状态 / 系统盘符 / 系统恢复功能（待启用时带“立即启用”按钮）/ 硬盘加密'],
+    buttons: [
+      { t: '立即启用 (&E) [按需显示]', k: 'primary' },
+      { t: '关闭 (&C) [默认焦点]', k: 'focus' },
+      { t: '重新检查 (&R)', k: '' },
+      { t: '详细信息 (&D)', k: '' }
+    ],
+    tooltips: [
+      ['系统恢复功能 卡片', '点击“立即启用”将以管理员权限激活 Windows 自带恢复环境，完成后自动刷新状态。'],
+      ['硬盘加密 卡片', '恢复后的系统当前处于未加密明文状态；如需重新开启加密，请前往 Windows 设置并保存新恢复密钥。']
+    ],
+    notes: '离线投放于目标系统的公共桌面，不改动任何分区，默认焦点固定在“关闭”。'
+  },
+
+  // ===== WinPE RE (10) =====
+  {
+    id: 'R0', group: 're', num: '12',
+    title: 'WinPE 系统救援中心首页（含中断提醒）',
+    file: 'src/SysBack.RE/Shell/ReHomeView.cs',
+    img: './images/12-re-home.jpg',
+    canvas: ['顶部绿色保护胶囊：✓ 救援启动盘已锁定保护（非 UEFI 或启动源不明时换为琥珀禁写徽章）', '3 列对称大图标磁贴：恢复系统 / 安全演练（不改硬盘）/ 更多工具', '底栏精简图标按钮：重启 / 大字号 / 关机'],
+    buttons: [
+      { t: '恢复系统 (&1)', k: 'primary' },
+      { t: '安全演练 (&2)', k: '' },
+      { t: '更多工具 (&3)', k: '' },
+      { t: '重启 (&R)', k: '' },
+      { t: '大字号 (&Z)', k: '' },
+      { t: '关机 (&S)', k: '' }
+    ],
+    tooltips: [
+      ['安全演练 磁贴', '先检查，不改动硬盘：测试驱动、解锁加密盘、完整校验备份并预览布局，绝不写入。'],
+      ['恢复系统 磁贴', '支持只恢复 Windows（保留其他资料分区）或清空整盘重建；启动源不明时自动禁用。'],
+      ['更多工具 磁贴', '包含离线备份、独立启动修复、中文目录浏览、加密解锁、加载驱动与脱敏诊断导出。']
+    ],
+    notes: '若启动时检测到上次中断的持久化操作记录，先展示极简 R_INT 中断范围卡片（默认聚焦“返回首页”），绝不自动重试。'
+  },
+  {
+    id: 'R1', group: 're', num: '13',
+    title: '恢复向导 · 第 1 步：选择系统备份',
+    file: 'src/SysBack.RE/Recovery/RecoveryWizardView.cs',
+    img: './images/13-re-restore-step1.jpg',
+    canvas: ['4 步图标进度条（选备份 / 选目标 / 校验预览 / 确认）', '自动发现的备份图标卡片（默认全不选）+ 加密锁定分区快捷解锁胶囊', '单行 4 图标工具条：解锁加密 / 浏览目录 / 加载驱动 / 重新扫描'],
+    buttons: [
+      { t: '解锁加密 (&U)', k: '' },
+      { t: '浏览目录 (&B)', k: '' },
+      { t: '加载驱动 (&D)', k: '' },
+      { t: '重新扫描 (&F)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '下一步 (&N) [未选前禁用]', k: 'primary' }
+    ],
+    tooltips: [
+      ['加载驱动 图标按钮', '如果看不到电脑内置固态硬盘（如 VMD/RAID），可点击选择厂商 .inf 驱动文件现场加载。'],
+      ['解锁加密 图标按钮', '支持 48 位 BitLocker 恢复密钥或移动硬盘密码解锁，密钥仅留内存绝不落盘。']
+    ],
+    notes: '用户必须主动点选或空格选中某份备份后才启用“下一步”。'
+  },
+  {
+    id: 'R2', group: 're', num: '14',
+    title: '恢复向导 · 第 2 步：选择恢复模式与目标盘',
+    file: 'src/SysBack.RE/Recovery/RecoveryWizardView.cs',
+    img: './images/14-re-restore-step2.jpg',
+    canvas: ['2 张并排模式大图标卡（初始均未选中！）：唯一匹配时左卡带绿标“推荐方案”只恢复 Windows，右卡带红标“高危”清空整盘并恢复', '底部保护条：🔒 备份盘（已保护）· 🔒 救援盘（已保护）', '无唯一匹配或切换手动时，展开目标硬盘与分区图标选择器（均不预选）'],
+    buttons: [
+      { t: '只恢复 Windows 卡片', k: '' },
+      { t: '清空整盘并恢复 卡片', k: 'danger' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '下一步 (&N) [未选前禁用]', k: 'primary' }
+    ],
+    tooltips: [
+      ['推荐方案 卡片', '已唯一匹配备份原硬盘，仅覆盖 C: 系统分区并更新启动分区，其他资料分区完全不动。'],
+      ['清空整盘并恢复 卡片', '适用于换新固态硬盘或彻底重分盘，会永久删除目标盘上全部分区（系统备份不含资料盘）。']
+    ],
+    notes: '严格遵守“推荐方案不预选”；多系统或多启动分区时必须手动明确指定对应关系，绝不猜测。'
+  },
+  {
+    id: 'R3', group: 're', num: '15',
+    title: '恢复向导 · 第 3 步：完整校验与范围预览',
+    file: 'src/SysBack.RE/Recovery/RecoveryWizardView.cs',
+    img: './images/15-re-restore-step3-preview.jpg',
+    canvas: ['顶栏绿标：✓ 备份校验已通过（只读防替换锁定句柄）', '大号非颜色纹理分区条形图 + 4 态图案图例条（斜纹清空 / 点阵更新 / 实框保留 / 虚线未知）', '模式 B 遇无法识别分区时，下方动态展示逐分区独立勾选行'],
+    buttons: [
+      { t: '现在解锁 (&U) [A 阻断时]', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '进入最终确认 (&N)', k: 'primary' }
+    ],
+    tooltips: [
+      ['任意磁盘分区段', '悬停或键盘方向键选中任一分区段，即时弹出容量、文件系统与精确改动后果。'],
+      ['✓ 备份校验已通过 徽章', '已按字节顺序校验整份备份并持有只读文件句柄至写盘结束，防止中途替换。']
+    ],
+    notes: '模式 A 若目标系统分区加密锁定或不可读，立即阻断并提示解锁或手动改选模式 B，绝不自动切换。'
+  },
+  {
+    id: 'R4', group: 're', num: '16',
+    title: '恢复向导 · 第 4 步：最终高危确认（模式 B 示意）',
+    file: 'src/SysBack.RE/Recovery/RecoveryWizardView.cs',
+    img: './images/16-re-restore-step4-confirm.jpg',
+    canvas: ['顶栏红色徽章：⚠ 清空整盘', '目标盘红色斜纹清空条 + 精简知情勾选框', '4 位黑底随机纯数字键帽 + 纯数字输入框（模式 A 仅需勾选框）'],
+    buttons: [
+      { t: '确认删除勾选 (&K)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '清空并恢复 (&S) [确认前禁用]', k: 'danger' }
+    ],
+    tooltips: [
+      ['4 位数字旁的 ? 图标', '救援环境无中文输入法，输入 4 位纯数字即可确认；若拔插硬盘或加载驱动，本次确认自动失效。'],
+      ['整盘清空条', '将重建新版分区格式（启动分区 + 保留区 + Windows 系统 + 自带恢复功能），并自动修正 C 盘盘符。']
+    ],
+    notes: 'AcceptButton = null，焦点强锁“取消”；开始写盘后（R5）立即隐藏“上一步”并展示实时阶段进度。'
+  },
+  {
+    id: 'R6', group: 're', num: '17',
+    title: '恢复向导 · 第 6 步：写入完成，待首次启动确认',
+    file: 'src/SysBack.RE/Recovery/RecoveryWizardView.cs',
+    img: './images/17-re-restore-step6-done.jpg',
+    canvas: ['居中标题固定为“恢复写入完成，待首次启动确认”（绝不提前宣称“恢复成功”）', '3 张横向图标步骤卡：1.关机或重启 → 2.拔下 U 盘与备份盘（琥珀强调）→ 3.独立开机并自检', '如有非致命警告（如恢复后检查投放失败），以精简琥珀徽章展示并悬停看手动步骤'],
+    buttons: [
+      { t: '返回首页 (&H) [默认焦点]', k: 'focus' },
+      { t: '重启电脑 (&R)', k: '' },
+      { t: '关闭电脑 (&S)', k: '' }
+    ],
+    tooltips: [
+      ['2. 拔下 U 盘与备份盘 卡片', '请拔下救援 U 盘和外置备份盘（换新盘时断开旧盘），仅从新恢复的硬盘冷启动进入桌面。'],
+      ['3. 独立开机并自检 卡片', '登录后双击桌面“SysBack 恢复后检查”，核对 C 盘盘符、自带恢复功能与 BitLocker 状态。']
+    ],
+    notes: '默认焦点停在“返回首页”，避免用户没看清拔盘步骤误按回车直接重启。'
+  },
+  {
+    id: 'D4', group: 're', num: '18',
+    title: '只读演练完成页（先检查，不改动硬盘）',
+    file: 'src/SysBack.RE/DryRun/DryRunWizardView.cs',
+    img: './images/18-re-dryrun-done.jpg',
+    canvas: ['居中绿盾大徽章“演练检查已完成” + 醒目绿胶囊“✓ 未对任何硬盘做改动”', '2×2 四张检查结果图标卡：硬盘与驱动 / 备份完整性 / 恢复方案 / 只读日志'],
+    buttons: [
+      { t: '返回救援首页 (&H) [默认焦点]', k: 'focus' }
+    ],
+    tooltips: [
+      ['只读日志 卡片', '本次演练编译期未注入任何写盘组件，未向硬盘保存演练报告，现在可安全重启回原系统。'],
+      ['恢复方案 卡片', '悬停查看模拟跑通的容量预算、启动分区剩余空间与冲突拦截评估详情。']
+    ],
+    notes: 'D1–D3 复用与 R1–R3 一致的极简图标布局，但绝不显示“恢复成功”且全链路物理隔离写盘接口。'
+  },
+  {
+    id: 'T0', group: 're', num: '19',
+    title: '更多工具图标中心',
+    file: 'src/SysBack.RE/Tools/ToolsHubView.cs',
+    img: './images/19-re-tools-hub.jpg',
+    canvas: ['顶栏设备计数胶囊（2 硬盘 · 6 分区 · 1 已加密）', '4 列 7 枚极简工具图标磁贴：离线备份 / 启动修复 / 浏览目录 / 解锁加密 / 加载驱动 / 重扫硬盘 / 脱敏诊断'],
+    buttons: [
+      { t: '离线备份 (&O)', k: 'primary' },
+      { t: '启动修复 (&F)', k: 'primary' },
+      { t: '浏览目录 (&B)', k: '' },
+      { t: '解锁加密 (&U)', k: '' },
+      { t: '加载驱动 (&D)', k: '' },
+      { t: '重扫硬盘 (&R)', k: '' },
+      { t: '脱敏诊断 (&E)', k: '' },
+      { t: '返回救援首页 (&H) [默认焦点]', k: 'focus' }
+    ],
+    tooltips: [
+      ['启动修复 磁贴', '不重装系统，先备份原启动分区文件，再修正 C 盘盘符并重建电脑启动配置。'],
+      ['离线备份 磁贴', '纯净救援环境下全速打包现有系统，不受杀软拦截，清单标记为离线备份。'],
+      ['脱敏诊断 磁贴', '先在屏幕预览自动去除密钥/路径/序列号后的诊断信息，确认无误后再导出。']
+    ],
+    notes: '启动环境禁写时，离线备份与启动修复磁贴自动灰显禁用，其余只读与诊断工具保持可用。'
+  },
+  {
+    id: 'T_OFF', group: 're', num: '20',
+    title: '离线备份向导（T0 子向导）',
+    file: 'src/SysBack.RE/Tools/OfflineBackupWizardView.cs',
+    img: './images/20-re-offline-backup.jpg',
+    canvas: ['2 步图标步骤条（选系统与位置 / 确认备份）+ 蓝绿徽章“纯净环境极速”', '来源系统图标卡（单系统自动识别带绿标，多系统手动单选）', '目标目录图标卡 + “选择目录”按钮 + “☑ 含恢复功能”紧凑切换胶囊'],
+    buttons: [
+      { t: '选择目录 (&B)', k: '' },
+      { t: '含恢复功能 (&W)', k: '' },
+      { t: '解锁加密盘 (&U)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '下一步 (&N)', k: 'primary' }
+    ],
+    tooltips: [
+      ['目标目录 卡片', '备份前自动检查系统是否已完全关机（非休眠）且无磁盘错误，完成后顺序读取校验。'],
+      ['含恢复功能 切换胶囊', '推荐开启，换新硬盘恢复时也能保留 Windows 自带修复菜单。']
+    ],
+    notes: '自动排除救援环境 X:；若保存到与源系统同一物理盘，第 2 步显示同盘风险警示与知情勾选。'
+  },
+  {
+    id: 'T_BOOT', group: 're', num: '21',
+    title: '独立启动修复确认页（T0 子向导）',
+    file: 'src/SysBack.RE/Tools/BootRepairWizardView.cs',
+    img: './images/21-re-boot-repair.jpg',
+    canvas: ['2 步图标步骤条（选分区 / 确认修复）+ 绿标“不删系统与资料”', '3 段纹理磁盘影响条：启动区（点阵修复）/ C: 系统（实框保留）/ D: 资料（实框保留）', '单行知情勾选框'],
+    buttons: [
+      { t: '确认修复勾选 (&K)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '上一步 (&B)', k: '' },
+      { t: '开始修复 (&S) [勾选前禁用]', k: 'primary' }
+    ],
+    tooltips: [
+      ['启动区 点阵分段', '先将原启动分区文件完整备份到独立暂存盘并校验，再修正 C 盘盘符记录并重建启动菜单。'],
+      ['C: 系统 / D: 资料 实框分段', '本次仅修复启动配置，绝不格式化或改动您的系统文件和个人数据。']
+    ],
+    notes: '第 1 步目标盘、系统分区、启动分区均不预选；硬件变化时自动作废确认退回第 1 步。'
+  },
+
+  // ===== Shared Dialogs & Error (3) =====
+  {
+    id: 'DLG_KEY', group: 'shared', num: '22',
+    title: 'BitLocker 48 位密钥解锁弹窗',
+    file: 'src/SysBack.RE/Shell/VolumeUnlockDialog.cs',
+    img: './images/22-dialog-bitlocker-unlock.jpg',
+    canvas: ['加密分区下拉胶囊 + 右上角 ? 查找指引图标', '双模式分段切换胶囊：🔑 48 位恢复密钥 / 🔒 硬盘密码', '2×4 共 8 组 6 位数字输入框（实时红框标记错组）'],
+    buttons: [
+      { t: '48 位恢复密钥 (&K)', k: 'primary' },
+      { t: '硬盘密码 (&P)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '立即解锁 (&U) [校验通过前禁用]', k: 'primary' }
+    ],
+    tooltips: [
+      ['右上角 ? 图标', '密钥 ID 前 8 位：A1B2C3D4 · 可用手机访问 aka.ms/myrecoverykey 查找；密钥仅留内存绝不落盘。'],
+      ['红框错误分组（如第 5 组）', '微软恢复密钥每组 6 位数字均需能被 11 整除；请核对第 5 组是否输错数字。']
+    ],
+    notes: '支持输满 6 位自动跳下一组、退格跨组回退、整串粘贴自动拆分；关闭或解锁后立即调用 ScrubSecrets() 擦除内存。'
+  },
+  {
+    id: 'DLG_DIR', group: 'shared', num: '23',
+    title: '自绘中文分区与目录浏览器弹窗',
+    file: 'src/SysBack.UI/Controls/VolumeDirectoryBrowserControl.cs',
+    img: './images/23-dialog-folder-browser.jpg',
+    canvas: ['顶栏快捷图标按钮：解锁 / 刷新', '左右双栏卡片：左栏磁盘分区+可用空间；右栏面包屑“上级”按钮 + 中文文件夹列表（驱动模式底部附 .inf 列表）'],
+    buttons: [
+      { t: '解锁 (&U)', k: '' },
+      { t: '刷新 (&R)', k: '' },
+      { t: '上级 (Backspace)', k: '' },
+      { t: '取消 (&C) [默认焦点]', k: 'focus' },
+      { t: '确定选择 (&O)', k: 'primary' }
+    ],
+    tooltips: [
+      ['目录列表区', '支持完整中文路径浏览与键盘方向键/Enter 进入、Backspace 返回上级；在 WinPE 中按需临时挂载无盘符分区。']
+    ],
+    notes: 'App 与 RE 统一使用本自绘控件，彻底替代 WinPE 下不可靠的系统 Shell 文件对话框。'
+  },
+  {
+    id: 'ERR', group: 'shared', num: '24',
+    title: '统一三段式错误页（全部 14 类错误共用）',
+    file: 'src/SysBack.UI/Controls/ProgressAndErrorControls.cs',
+    img: './images/24-shared-error-page.jpg',
+    canvas: ['居中大警示盾牌图标 + 简明中文标题（发生了什么）', '醒目绿/红状态胶囊（硬盘未改动 / 已改动范围）', '2 张并排行动图标卡：主处理动作（如“制作救援盘离线备份”）+ “详细信息”折叠入口'],
+    buttons: [
+      { t: '主处理动作（依错误类型动态）', k: 'primary' },
+      { t: '详细信息 (&D)', k: '' },
+      { t: '返回首页 / 取消 (&C) [默认焦点]', k: 'focus' }
+    ],
+    tooltips: [
+      ['主处理动作卡片', '悬停展示该错误的完整原因与推荐下一步操作指引（无任何专业缩写或裸错误码）。'],
+      ['详细信息 卡片', '点击展开技术标识（SysBackErrorId）、阶段（OperationPhase）、原生错误码与脱敏诊断导出。']
+    ],
+    notes: '完整覆盖全部 14 个 SysBackErrorId，根据是否进入 WriteStarted 动态切换“未改动”或“已改动范围”徽章。'
+  }
+];
+
+const STORAGE_KEY = 'sysback_ui_redesign_review_v1';
+let reviewedMap = {};
+try { reviewedMap = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch {}
+
+let currentFilter = 'all';
+let lbIndex = 0;
+
+function renderGallery() {
+  const grid = document.getElementById('galleryGrid');
+  grid.innerHTML = '';
+  SCREENS.forEach((s, idx) => {
+    if (currentFilter !== 'all' && s.group !== currentFilter) return;
+    const card = document.createElement('div');
+    card.className = 'thumb-card';
+    card.innerHTML = `
+      <div class="thumb-img-wrap" onclick="openLightbox(${idx})">
+        <img src="${s.img}" alt="${s.id} ${s.title}" loading="lazy" />
+        <span class="thumb-code">${s.num} · ${s.id}</span>
+      </div>
+      <div class="thumb-meta">
+        <span class="thumb-title">${s.title}</span>
+        <a class="thumb-jump" href="#screen-${s.id}">详情 ↓</a>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+function renderSpecs() {
+  const containers = {
+    app: document.getElementById('specs-app'),
+    re: document.getElementById('specs-re'),
+    shared: document.getElementById('specs-shared')
+  };
+  Object.values(containers).forEach(c => (c.innerHTML = ''));
+
+  SCREENS.forEach((s, idx) => {
+    const idCls = s.group === 're' ? 're' : s.group === 'shared' ? 'shared' : '';
+    const checked = reviewedMap[s.id] ? 'checked' : '';
+    const btnHtml = s.buttons.map(b => {
+      const cls = b.k === 'primary' ? 'bchip-primary' : b.k === 'danger' ? 'bchip-danger' : b.k === 'focus' ? 'bchip-focus' : '';
+      return `<span class="bchip ${cls}">${b.t}</span>`;
+    }).join('');
+    const canvasHtml = s.canvas.map(c => `<span class="bchip">${c}</span>`).join('');
+    const ttHtml = s.tooltips.map(([target, text]) => `<li><strong>悬停【${target}】→</strong> ${text}</li>`).join('');
+
+    const el = document.createElement('article');
+    el.className = 'spec-card';
+    el.id = `screen-${s.id}`;
+    el.innerHTML = `
+      <div class="spec-top">
+        <div class="spec-top-left">
+          <span class="spec-id ${idCls}">${s.num} · ${s.id}</span>
+          <span class="spec-name">${s.title}</span>
+          <span class="spec-file">${s.file}</span>
+        </div>
+        <label class="review-check">
+          <input type="checkbox" ${checked} onchange="toggleReviewed('${s.id}', this.checked)" />
+          <span>已审阅通过</span>
+        </label>
+      </div>
+      <div class="spec-body">
+        <div class="spec-visual">
+          <img src="${s.img}" alt="${s.id} ${s.title}" loading="lazy" onclick="openLightbox(${idx})" />
+          <div class="zoom-hint">点击视觉稿查看大图（支持 ← / → 幻灯片切换）</div>
+        </div>
+        <div class="spec-details">
+          <div>
+            <div class="spec-block-title">🧩 主画面构成（仅图标 + 精炼元素）</div>
+            <div class="chip-list">${canvasHtml}</div>
+          </div>
+          <div>
+            <div class="spec-block-title">🔘 按钮、快捷键与默认焦点</div>
+            <div class="chip-list">${btnHtml}</div>
+          </div>
+          <div>
+            <div class="spec-block-title">💬 鼠标悬停 / 键盘聚焦浮层文案（Hover Tooltip）</div>
+            <ul class="tooltip-list">${ttHtml}</ul>
+          </div>
+          <div style="font-size:12.5px;color:var(--text-2);background:#F8FAFC;padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
+            <strong>交互与安全备注：</strong>${s.notes}
+          </div>
+        </div>
+      </div>
+    `;
+    containers[s.group].appendChild(el);
+  });
+  updateReviewProgress();
+}
+
+function filterGallery(group, btn) {
+  currentFilter = group;
+  document.querySelectorAll('.filter-bar .fbtn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderGallery();
+}
+
+function toggleReviewed(id, val) {
+  reviewedMap[id] = val;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(reviewedMap)); } catch {}
+  updateReviewProgress();
+}
+
+function updateReviewProgress() {
+  const done = SCREENS.filter(s => reviewedMap[s.id]).length;
+  document.getElementById('reviewProgress').textContent = `${done} / ${SCREENS.length} 屏已确认`;
+}
+
+function openLightbox(idx) {
+  lbIndex = idx;
+  updateLightbox();
+  document.getElementById('lightbox').classList.add('open');
+}
+
+function closeLightbox() {
+  document.getElementById('lightbox').classList.remove('open');
+}
+
+function stepLightbox(delta) {
+  lbIndex = (lbIndex + delta + SCREENS.length) % SCREENS.length;
+  updateLightbox();
+}
+
+function updateLightbox() {
+  const s = SCREENS[lbIndex];
+  document.getElementById('lbTitle').textContent = `[${s.num} / ${SCREENS.length}] ${s.id} · ${s.title}（${s.file}）`;
+  document.getElementById('lbImg').src = s.img;
+  document.getElementById('lbImg').alt = `${s.id} ${s.title}`;
+}
+
+document.addEventListener('keydown', e => {
+  const lb = document.getElementById('lightbox');
+  if (!lb.classList.contains('open')) return;
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowRight') stepLightbox(1);
+  else if (e.key === 'ArrowLeft') stepLightbox(-1);
+});
+
+renderGallery();
+renderSpecs();
+</script>
+</body>
+</html>

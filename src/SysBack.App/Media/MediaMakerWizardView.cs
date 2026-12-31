@@ -231,7 +231,7 @@ public sealed class MediaMakerWizardView : UserControl
             "重启前请务必确认以下两件事：\n" +
             "1. 请先保存并关闭所有正在编辑的文档、表格和工作程序；\n" +
             "2. 若电脑开启了硬盘加密，请务必先把 48 位 BitLocker 恢复密钥抄写在纸上或保存到手机里（可在 https://aka.ms/myrecoverykey 查看）。\n\n" +
-            "进入蓝色菜单后请选择“使用设备”启动 U 盘，并在救援界面点击“先检查，不改动硬盘”完成一次安全试启动。是否确认已保存工作并立即重启？";
+            "进入蓝色菜单后请选择“使用设备”启动 U 盘：进入救援界面后可直接点击主界面的“备份这台电脑”执行纯净离线备份，或在“更多工具”中点击“先检查，不改动硬盘”完成一次安全试启动。是否确认已保存工作并立即重启？";
 
         bool confirmed = ConfirmTrialRebootPromptOverride is not null
             ? ConfirmTrialRebootPromptOverride(reminderText)
@@ -291,10 +291,11 @@ public sealed class MediaMakerWizardView : UserControl
         sb.AppendLine("  3. 在启动菜单中选择带有“UEFI”字样的 U 盘名称并按回车进入救援界面。");
         sb.AppendLine("     （若列表里看不到 U 盘，请换一个机身直连的 USB 接口，不要经过扩展坞。）");
         sb.AppendLine();
-        sb.AppendLine("三、日常试启动检查（安全演练，绝不改动硬盘）：");
-        sb.AppendLine("  1. 进入救援界面首页后，点击“先检查，不改动硬盘”。");
-        sb.AppendLine("  2. 按提示选中移动硬盘上的备份并运行完整检查，确认这台电脑能认出内置硬盘和备份。");
-        sb.AppendLine("  3. 看到“演练检查已完成（未对任何硬盘做改动）”后，退出关机并拔下 U 盘即可。");
+        sb.AppendLine("三、推荐用法：纯净离线备份与试启动检测：");
+        sb.AppendLine("  1. 【离线备份】进入救援界面首页后，直接点击“备份这台电脑”（启动后可拔出 U 盘再插移动硬盘），");
+        sb.AppendLine("     在系统未运行的纯净状态下把当前电脑备份到移动硬盘、本机其他硬盘或同盘其他分区。");
+        sb.AppendLine("  2. 【只读检测】如需验证已有备份与硬盘识别，可进入“更多工具”点击“演练检测（先检查，不改动硬盘）”，");
+        sb.AppendLine("     看到“演练检查已完成（未对任何硬盘做改动）”后，退出关机并拔下 U 盘即可。");
         sb.AppendLine();
         sb.AppendLine("四、电脑损坏无法开机时的正式恢复步骤：");
         sb.AppendLine("  1. 从救援 U 盘启动后，点击首页“恢复这台电脑”。");
@@ -436,32 +437,30 @@ public sealed class MediaMakerWizardView : UserControl
 
         if (_adkState.IsReady)
         {
-            localCard.Controls.Add(new Label
+            localCard.Controls.Add(new StatusPillControl(
+                "✓ 启动工具已就绪",
+                StatusPillTone.Safe,
+                "本机启动工具已就绪（升级软件新版本也无需重新下载），点击“下一步”选择 U 盘即可。")
             {
-                AutoSize = true,
-                ForeColor = UiTheme.SafeBannerFore,
-                Text = "[✓] 本机启动工具已就绪（升级软件新版本也无需重新下载），点“下一步”选 U 盘即可。",
-                Margin = new Padding(22, 0, 0, 2)
+                Margin = new Padding(22, 2, 0, 2)
             });
         }
         else
         {
-            localCard.Controls.Add(new Label
-            {
-                AutoSize = true,
-                ForeColor = UiTheme.TextSecondary,
-                Text = "• 约需下载 1.8 GB，统一保存在本机临时缓存目录（升级软件版本无需重复下载，不会重启电脑）。",
-                Margin = new Padding(22, 0, 0, 8)
-            });
+            HoverHelp.Bind(
+                localCard,
+                "约需下载 1.8 GB 并核对微软官方数字签名，统一保存在本机缓存目录（升级软件不重下，不会重启电脑）。",
+                includeChildren: false);
 
             _consentCheckBox = new CheckBox
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
-                Text = "我同意微软启动工具许可条款，允许下载并安装(&L)",
+                Text = "同意微软启动工具许可条款(&L)",
                 Checked = _licenseConsentChecked,
-                Margin = new Padding(22, 0, 0, 6)
+                Margin = new Padding(22, 2, 0, 6)
             };
+            HoverHelp.Bind(_consentCheckBox, "勾选即同意从微软官方地址下载并安装配套启动组件（约 1.8 GB，不重启电脑）。");
             _consentCheckBox.CheckedChanged += (_, _) =>
             {
                 _licenseConsentChecked = _consentCheckBox.Checked;
@@ -473,11 +472,12 @@ public sealed class MediaMakerWizardView : UserControl
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(168, 32),
-                Padding = new Padding(12, 4, 12, 4),
-                Margin = new Padding(22, 2, 0, 2),
-                Text = "查看离线手动准备说明(&G)",
+                MinimumSize = new Size(104, 30),
+                Padding = new Padding(10, 3, 10, 3),
+                Margin = new Padding(22, 0, 0, 2),
+                Text = "? 手动说明(&G)",
             };
+            HoverHelp.Bind(manualStepsBtn, "查看无法联网时的离线准备与手动下载步骤。", includeChildren: false);
             manualStepsBtn.Click += (_, _) => ShowManualAdkInstructionsDialog();
             localCard.Controls.Add(manualStepsBtn);
         }
@@ -1044,101 +1044,101 @@ public sealed class MediaMakerWizardView : UserControl
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        var okBanner = new ModernCardPanel
+        var heroCard = new ModernCardTable
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 10,
-            CardFillColor = UiTheme.SafeBannerBack,
+            CornerRadius = 12,
+            CardFillColor = UiTheme.CardBack,
             BorderColor = UiTheme.SafeBannerBorder,
             LeftAccentColor = UiTheme.EmeraldAccent,
-            Padding = new Padding(16, 12, 16, 12),
-            Margin = new Padding(0, 0, 0, 10)
+            Padding = new Padding(18, 14, 18, 14),
+            Margin = new Padding(0, 0, 0, 12),
+            ColumnCount = 2,
+            RowCount = 2
         };
-        okBanner.Controls.Add(new Label
-        {
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            ForeColor = UiTheme.SafeBannerFore,
-            BackColor = Color.Transparent,
-            Text = $"[✓] 已制作并通过完整读回核对：{usbSummary.DisplayTitle}（序列号 {usbSummary.SerialSummary}）"
-        });
-        body.Controls.Add(okBanner);
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        var layoutNoteCard = new ModernCardPanel
+        var usbOkIcon = new FeatureIconBadge(FeatureIconKind.UsbDrive, size: 48)
         {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 10,
-            CardFillColor = UiTheme.BrandSoftBack,
-            BorderColor = UiTheme.CardBorder,
-            LeftAccentColor = UiTheme.BrandAccent,
-            Padding = new Padding(16, 12, 16, 12),
-            Margin = new Padding(0, 0, 0, 10)
+            Margin = new Padding(0, 2, 14, 0),
+            Anchor = AnchorStyles.Left
         };
-        layoutNoteCard.Controls.Add(new Label
+        heroCard.Controls.Add(usbOkIcon, 0, 0);
+        heroCard.SetRowSpan(usbOkIcon, 2);
+
+        heroCard.Controls.Add(new Label
         {
             AutoSize = true,
+            Font = new Font(Font.FontFamily, Font.Size * 1.2f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             BackColor = Color.Transparent,
-            Text = "💡 为什么在“此电脑”打开 U 盘看不见启动文件？1.0 GB 救援启动区已做隐藏保护（防误删、防病毒），您看到的盘符是留给平时存普通文件的“日常资料区”（内附使用说明文本）。若制盘中途系统曾弹出“需要格式化”旧提示框，直接点“取消”关闭即可。"
-        });
-        body.Controls.Add(layoutNoteCard);
+            Text = "救援 U 盘制作完成",
+            Margin = new Padding(0, 0, 0, 6)
+        }, 1, 0);
 
-        var tipBanner = new ModernCardPanel
+        var okPills = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 10,
-            CardFillColor = UiTheme.WarnBannerBack,
-            BorderColor = UiTheme.WarnBannerBorder,
-            LeftAccentColor = UiTheme.AmberAccent,
-            Padding = new Padding(16, 12, 16, 12),
-            Margin = new Padding(0, 0, 0, 14)
-        };
-        tipBanner.Controls.Add(new Label
-        {
-            AutoSize = true,
-            ForeColor = UiTheme.WarnBannerFore,
             BackColor = Color.Transparent,
-            Text = "[!] 建议现在重启试用一次：趁电脑完好，重启进 U 盘点一次“先检查，不改动硬盘”，确认关键时刻一定能启动。"
+            WrapContents = true,
+            Margin = Padding.Empty
+        };
+        okPills.Controls.Add(new StatusPillControl("✓ 整盘读回校验通过", StatusPillTone.Safe, $"{usbSummary.DisplayTitle}（序列号 {usbSummary.SerialSummary}）") { Margin = new Padding(0, 0, 6, 4) });
+        okPills.Controls.Add(new StatusPillControl(
+            "💡 启动区隐藏保护 · 日常资料区可用",
+            StatusPillTone.Brand,
+            "1.0 GB 救援启动区已隐藏保护（防误删防病毒），此电脑中显示的盘符为平时可存普通文件的“日常资料区”。")
+        {
+            Margin = new Padding(0, 0, 0, 4)
         });
-        body.Controls.Add(tipBanner);
+        heroCard.Controls.Add(okPills, 1, 1);
+        body.Controls.Add(heroCard);
 
-        var actionsBar = new FlowLayoutPanel
+        var tileGrid = new TableLayoutPanel
         {
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = true
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0, 4, 0, 8)
         };
+        tileGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        tileGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
 
-        var guideBtn = new ModernButton(ModernButtonKind.Secondary)
+        var guideTile = new IconActionTileButton(
+            FeatureIconKind.GuidePrint,
+            "一页恢复说明(&P)",
+            "预览、保存或打印一页纯中文离线救机说明（含各品牌电脑开机启动菜单键与试启动步骤）。")
         {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(190, 38),
-            Padding = new Padding(14, 5, 14, 5),
-            Margin = new Padding(0, 0, 10, 0),
-            Text = "打印/保存一页恢复说明(&P)",
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(180, 134),
+            Margin = new Padding(0, 0, 8, 0)
         };
-        guideBtn.Click += (_, _) => OpenOnePageGuideDialog();
+        guideTile.Click += (_, _) => OpenOnePageGuideDialog();
 
-        var trialBootBtn = new ModernButton(ModernButtonKind.Primary)
+        var trialTile = new IconActionTileButton(
+            FeatureIconKind.PowerRestart,
+            "重启离线备份 / 试启动(&T)",
+            "先提醒保存文档与 48 位 BitLocker 密钥，重启从救援 U 盘启动后，可在主界面直接点击“备份这台电脑”执行纯净离线备份，或在“更多工具”运行只读演练检测。")
         {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(180, 38),
-            Padding = new Padding(14, 5, 14, 5),
-            Text = "现在重启试启动(&T)",
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(180, 134),
+            IsRecommended = true,
+            BadgeText = "推荐：立即离线备份",
+            BadgeTone = StatusPillTone.Brand,
+            Margin = new Padding(8, 0, 0, 0)
         };
-        trialBootBtn.Click += (_, _) => RequestTrialReboot();
+        trialTile.Click += (_, _) => RequestTrialReboot();
 
-        actionsBar.Controls.Add(guideBtn);
-        actionsBar.Controls.Add(trialBootBtn);
-        body.Controls.Add(actionsBar);
+        tileGrid.Controls.Add(guideTile, 0, 0);
+        tileGrid.Controls.Add(trialTile, 1, 0);
+        body.Controls.Add(tileGrid);
 
         Shell.BodyPanel.Controls.Add(body);
         Shell.BodyPanel.ResumeLayout();
@@ -1263,22 +1263,36 @@ public sealed class MediaMakerWizardView : UserControl
         }
         else
         {
-            card.Controls.Add(new Label
+            var row = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                ColumnCount = 2,
+                RowCount = 1
+            };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            row.Controls.Add(new Label
             {
                 AutoSize = true,
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = UiTheme.TextSecondary,
                 BackColor = Color.Transparent,
-                Text = $"[已保护，不可选] {candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）"
-            });
-            card.Controls.Add(new Label
+                Text = $"{candidate.DisplayTitle}（序列号 {candidate.SerialSummary}）",
+                Margin = new Padding(0, 4, 8, 2)
+            }, 0, 0);
+
+            string reason = SanitizeUiText(candidate.RejectionReason) ?? "该设备包含受保护内容，已自动拦截清空。";
+            row.Controls.Add(new StatusPillControl("🔒 已保护", StatusPillTone.Warning, $"拦截原因：{reason}")
             {
-                AutoSize = true,
-                ForeColor = UiTheme.TextSecondary,
-                BackColor = Color.Transparent,
-                Text = $"原因：{SanitizeUiText(candidate.RejectionReason) ?? "该设备包含受保护内容，已自动拦截清空。"}",
-                Margin = new Padding(16, 2, 0, 0)
-            });
+                Anchor = AnchorStyles.Right
+            }, 1, 0);
+
+            HoverHelp.Bind(card, $"已锁定保护（不可选）：{reason}", includeChildren: true);
+            card.Controls.Add(row);
         }
 
         return card;
@@ -1344,7 +1358,7 @@ public sealed class MediaMakerWizardView : UserControl
                 using var picker = new DirectoryPickerDialog(
                     "选择包含硬件厂商已签名驱动的文件夹",
                     _backend.GetBrowsableLocalVolumes(),
-                    _backend.ListSubdirectoriesSafe,
+                    _backend.CreateFileBrowserCallbacks(allowManagement: true),
                     initialRoot: null,
                     allowAppendSubfolderName: false);
 
@@ -1786,7 +1800,7 @@ public sealed class MediaMakerWizardView : UserControl
         using var picker = new DirectoryPickerDialog(
             "选择另一台电脑已生成的救援启动文件目录",
             _backend.GetBrowsableLocalVolumes(),
-            _backend.ListSubdirectoriesSafe,
+            _backend.CreateFileBrowserCallbacks(allowManagement: true),
             initialRoot: _importDirectoryPath,
             allowAppendSubfolderName: false);
 
@@ -1821,7 +1835,7 @@ public sealed class MediaMakerWizardView : UserControl
         using var dlg = new OnePageRecoveryGuideDialog(
             BuildOnePageRecoveryGuideText(),
             _backend.GetBrowsableLocalVolumes,
-            _backend.ListSubdirectoriesSafe);
+            () => _backend.CreateFileBrowserCallbacks(allowManagement: true));
         dlg.ShowDialog(this);
     }
 

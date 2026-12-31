@@ -119,4 +119,25 @@ public sealed class ErrorAndTerminologyCatalogTests
         Assert.DoesNotContain("这份系统备份", visible, StringComparison.Ordinal);
         Assert.Empty(UiTerminologyCatalog.FindForbiddenMainUiTerms(visible));
     }
+
+    [Fact]
+    public void ErrorMessageCatalog_WhenAdviceContainsTechnicalAcronyms_TranslatesToPlainChineseInsteadOfDroppingAdvice()
+    {
+        var error = new SysBackError
+        {
+            Id = SysBackErrorId.VolumeInUse,
+            Phase = OperationPhase.Verified,
+            Advice = "源系统分区包含 EFS 加密或 GPT/WinRE/WIM 锁定句柄，请在 WinPE 中重试。",
+            Detail = "raw-detail"
+        };
+
+        UserErrorMessage msg = ErrorMessageCatalog.Format(
+            error,
+            OperationKind.BackupOffline,
+            wasWriteStarted: false);
+
+        Assert.Contains("单文件加密", msg.WhatHappened, StringComparison.Ordinal);
+        Assert.Contains("救援环境", msg.WhatHappened, StringComparison.Ordinal);
+        Assert.Empty(UiTerminologyCatalog.FindForbiddenMainUiTerms(msg.WhatHappened));
+    }
 }

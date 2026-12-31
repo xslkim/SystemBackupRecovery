@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using SysBack.Windows.Files;
 using SysBack.Windows.Imaging;
 
 namespace SysBack.Windows.Boot;
@@ -96,7 +97,7 @@ public sealed class Win32OfflineRegistryHiveBackend : IOfflineRegistryHiveBacken
             Directory.CreateDirectory(scratchDirectory);
             string baseFileName = Path.GetFileName(hiveFilePath);
             effectiveHivePath = Path.Combine(scratchDirectory, baseFileName);
-            File.Copy(hiveFilePath, effectiveHivePath, overwrite: true);
+            ProtectedFileAccess.CopyFileReadBackupSemantics(hiveFilePath, effectiveHivePath, overwrite: true);
             File.SetAttributes(effectiveHivePath, FileAttributes.Normal);
 
             string? srcDir = Path.GetDirectoryName(Path.GetFullPath(hiveFilePath));
@@ -108,7 +109,7 @@ public sealed class Win32OfflineRegistryHiveBackend : IOfflineRegistryHiveBacken
                     if (File.Exists(companionSrc))
                     {
                         string companionDst = Path.Combine(scratchDirectory, baseFileName + suffix);
-                        File.Copy(companionSrc, companionDst, overwrite: true);
+                        ProtectedFileAccess.CopyFileReadBackupSemantics(companionSrc, companionDst, overwrite: true);
                         File.SetAttributes(companionDst, FileAttributes.Normal);
                     }
                 }

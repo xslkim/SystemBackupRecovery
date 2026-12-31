@@ -10,19 +10,19 @@ using SysBack.Windows.Volumes;
 namespace SysBack.RE.Tools;
 
 /// <summary>
-/// T0 “更多工具”中心面板（PLAN.md §1.5、§9.3；docs/ux/re-flows-and-wireframes.md；TASKS.md T44）。
-/// 统一汇集离线系统备份、独立启动配置修复、中文目录浏览、BitLocker 解锁、加载硬盘控制器驱动以及脱敏诊断包预览与导出。
+/// T0 极简图标网格“更多工具”中心面板（对照设计稿 19-re-tools-hub.jpg 重构；PLAN.md §1.5、§9.3；TASKS.md T44）。
+/// 7 枚大图标磁贴统一收纳演练检测（不改硬盘）、启动修复、完整文件管理、加密解锁、驱动加载、重扫与脱敏诊断；详细说明均在悬停浮层展示。
 /// </summary>
 public sealed class ToolsHubView : UserControl
 {
     private readonly IReShellWorkspace _workspace;
     private readonly IReToolsBackend _toolsBackend;
     private readonly Action _onReturnHome;
-    private readonly Action _onOpenOfflineBackup;
+    private readonly Action _onOpenDryRun;
     private readonly Action _onOpenBootRepair;
-    private readonly Label _deviceSummaryLabel;
-    private readonly Label _journalStatusLabel;
-    private readonly Label _actionResultLabel;
+    private readonly StatusPillControl _deviceSummaryPill;
+    private readonly StatusPillControl _journalStatusPill;
+    private readonly StatusPillControl _actionResultPill;
     private readonly Panel _diagnosticsPreviewPanel;
     private readonly TextBox _diagnosticsPreviewBox;
 
@@ -30,19 +30,19 @@ public sealed class ToolsHubView : UserControl
         IReShellWorkspace workspace,
         IReToolsBackend toolsBackend,
         Action onReturnHome,
-        Action onOpenOfflineBackup,
+        Action onOpenDryRun,
         Action onOpenBootRepair)
     {
         ArgumentNullException.ThrowIfNull(workspace);
         ArgumentNullException.ThrowIfNull(toolsBackend);
         ArgumentNullException.ThrowIfNull(onReturnHome);
-        ArgumentNullException.ThrowIfNull(onOpenOfflineBackup);
+        ArgumentNullException.ThrowIfNull(onOpenDryRun);
         ArgumentNullException.ThrowIfNull(onOpenBootRepair);
 
         _workspace = workspace;
         _toolsBackend = toolsBackend;
         _onReturnHome = onReturnHome;
-        _onOpenOfflineBackup = onOpenOfflineBackup;
+        _onOpenDryRun = onOpenDryRun;
         _onOpenBootRepair = onOpenBootRepair;
 
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -52,7 +52,7 @@ public sealed class ToolsHubView : UserControl
         {
             Dock = DockStyle.Fill,
             HeaderTitle = UiTerminologyCatalog.ReHomeEntryMoreTools,
-            StepText = "系统离线备份、开机启动修复、加密盘解锁、驱动加载与脱敏诊断"
+            StepText = "悬停任意图标查看说明"
         };
 
         Shell.BackButton.Visible = false;
@@ -69,87 +69,164 @@ public sealed class ToolsHubView : UserControl
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        _deviceSummaryLabel = new Label
+        // Compact status pills strip
+        var statusStrip = new FlowLayoutPanel
         {
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            Margin = new Padding(0, 0, 0, 6)
-        };
-
-        _journalStatusLabel = new Label
-        {
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 8)
-        };
-
-        _actionResultLabel = new Label
-        {
-            AutoSize = true,
-            Visible = false,
-            Font = new Font(Font, FontStyle.Bold),
-            Margin = new Padding(0, 0, 0, 8)
-        };
-
-        OfflineBackupButton = new ModernButton(_workspace.StartupReport.CanExecuteRecoveryWrites ? ModernButtonKind.Primary : ModernButtonKind.Secondary)
-        {
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(260, 38),
-            Padding = new Padding(14, 5, 14, 5),
-            Margin = new Padding(0, 0, 8, 6),
-            Text = "极速备份这台电脑上的现有系统(&O)...",
-            TabIndex = 0,
-            Enabled = _workspace.StartupReport.CanExecuteRecoveryWrites
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 10)
         };
-        OfflineBackupButton.Click += (_, _) => _onOpenOfflineBackup();
 
-        BootRepairButton = CreateToolButton("修复无法启动的 Windows(&F)...", tabIndex: 1);
-        BootRepairButton.Enabled = _workspace.StartupReport.CanExecuteRecoveryWrites;
-        BootRepairButton.Click += (_, _) => _onOpenBootRepair();
+        _deviceSummaryPill = new StatusPillControl("扫描中…", StatusPillTone.Brand)
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        };
+        _journalStatusPill = new StatusPillControl("操作记录", StatusPillTone.Safe)
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        };
+        _actionResultPill = new StatusPillControl(string.Empty, StatusPillTone.Safe)
+        {
+            Visible = false,
+            Margin = new Padding(0, 0, 0, 4)
+        };
 
-        BrowseVolumesButton = CreateToolButton("浏览硬盘与中文文件夹(&B)...", tabIndex: 2);
-        BrowseVolumesButton.Click += (_, _) => OpenBrowseVolumesDialog();
+        statusStrip.Controls.Add(_deviceSummaryPill);
+        statusStrip.Controls.Add(_journalStatusPill);
+        statusStrip.Controls.Add(_actionResultPill);
+        body.Controls.Add(statusStrip);
 
-        UnlockBitLockerButton = CreateToolButton("解锁加密分区(&U)...", tabIndex: 3);
-        UnlockBitLockerButton.Click += (_, _) => OpenUnlockDialog();
+        // 4-column Icon Tile Grid (7 Tools, Design 19-re-tools-hub.jpg)
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 4,
+            RowCount = 2,
+            Margin = new Padding(0, 2, 0, 10)
+        };
+        for (int c = 0; c < 4; c++)
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+        }
 
-        LoadDriverButton = CreateToolButton("加载硬盘控制器驱动(&D)...", tabIndex: 4);
-        LoadDriverButton.Click += (_, _) => OpenLoadDriverDialog();
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        RescanDevicesButton = CreateToolButton("重新扫描硬盘与分区(&R)", tabIndex: 5);
-        RescanDevicesButton.Click += (_, _) =>
+        bool canWrite = _workspace.StartupReport.CanExecuteRecoveryWrites;
+
+        var dryRunTile = new IconActionTileButton(
+            FeatureIconKind.SafeInspect,
+            "演练检测(&C)",
+            "先检查，不改动硬盘：测试硬盘驱动、解锁加密盘、完整校验备份并预览写入范围，全程绝不改写任何硬盘。")
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(0, 0, 8, 8),
+            IsRecommended = !canWrite,
+            BadgeText = "不改硬盘",
+            BadgeTone = StatusPillTone.Safe,
+            Enabled = true,
+            TabIndex = 0
+        };
+        dryRunTile.Click += (_, _) => _onOpenDryRun();
+
+        var bootTile = new IconActionTileButton(
+            FeatureIconKind.BootRepair,
+            "启动修复(&F)",
+            "不重装系统，先备份原启动分区文件，再修正 C 盘盘符并重建电脑启动配置。")
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(4, 0, 8, 8),
+            Enabled = canWrite,
+            TabIndex = 1
+        };
+        bootTile.Click += (_, _) => _onOpenBootRepair();
+
+        var browseTile = new IconActionTileButton(
+            FeatureIconKind.FolderBrowse,
+            "文件浏览(&B)",
+            "完整浏览硬盘文件夹与文件（支持搜索、显示隐藏项、新建文件夹、重命名与安全删除）。")
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(4, 0, 8, 8),
+            TabIndex = 2
+        };
+        browseTile.Click += (_, _) => OpenBrowseVolumesDialog();
+
+        var unlockTile = new IconActionTileButton(
+            FeatureIconKind.UnlockKey,
+            "解锁加密(&U)",
+            "使用 48 位 BitLocker 恢复密钥或移动硬盘密码解锁加密分区（密钥仅留内存绝不落盘）。")
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(4, 0, 0, 8),
+            TabIndex = 3
+        };
+        unlockTile.Click += (_, _) => OpenUnlockDialog();
+
+        var driverTile = new IconActionTileButton(
+            FeatureIconKind.DriverChip,
+            "加载驱动(&D)",
+            "从 U 盘或本地目录选择硬件厂商 .inf 驱动文件现场加载，加载后自动重扫硬盘。")
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(0, 4, 8, 4),
+            TabIndex = 4
+        };
+        driverTile.Click += (_, _) => OpenLoadDriverDialog();
+
+        var rescanTile = new IconActionTileButton(
+            FeatureIconKind.RescanRefresh,
+            "重扫硬盘(&R)",
+            "重新枚举当前所有物理硬盘、分区与加密状态。")
+        {
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(4, 4, 8, 4),
+            TabIndex = 5
+        };
+        rescanTile.Click += (_, _) =>
         {
             _ = _workspace.GetLatestDevices(forceRescan: true);
-            RefreshSummary("已完成硬盘与分区重新扫描。");
+            RefreshSummary("已完成硬盘与分区重新扫描");
         };
 
-        PreviewDiagnosticsButton = CreateToolButton("查看与导出脱敏诊断信息(&E)...", tabIndex: 6);
-        PreviewDiagnosticsButton.Click += (_, _) => ToggleDiagnosticsPreview();
-
-        var primaryRow = new FlowLayoutPanel
+        var diagTile = new IconActionTileButton(
+            FeatureIconKind.DiagnosticsDoc,
+            "脱敏诊断(&E)",
+            "预览已自动去除密钥、路径、用户名、主机名与序列号的诊断信息，确认无误后再导出。")
         {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = true,
-            Margin = new Padding(0, 0, 0, 6)
+            Dock = DockStyle.Fill,
+            MinimumSize = new Size(140, 128),
+            Margin = new Padding(4, 4, 8, 4),
+            TabIndex = 6
         };
-        primaryRow.Controls.Add(OfflineBackupButton);
-        primaryRow.Controls.Add(BootRepairButton);
+        diagTile.Click += (_, _) => ToggleDiagnosticsPreview();
 
-        var utilityRow = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = true,
-            Margin = new Padding(0, 0, 0, 8)
-        };
-        utilityRow.Controls.Add(BrowseVolumesButton);
-        utilityRow.Controls.Add(UnlockBitLockerButton);
-        utilityRow.Controls.Add(LoadDriverButton);
-        utilityRow.Controls.Add(RescanDevicesButton);
-        utilityRow.Controls.Add(PreviewDiagnosticsButton);
+        DryRunButton = dryRunTile;
+        BootRepairButton = bootTile;
+        BrowseVolumesButton = browseTile;
+        UnlockBitLockerButton = unlockTile;
+        LoadDriverButton = driverTile;
+        RescanDevicesButton = rescanTile;
+        PreviewDiagnosticsButton = diagTile;
+
+        grid.Controls.Add(dryRunTile, 0, 0);
+        grid.Controls.Add(bootTile, 1, 0);
+        grid.Controls.Add(browseTile, 2, 0);
+        grid.Controls.Add(unlockTile, 3, 0);
+        grid.Controls.Add(driverTile, 0, 1);
+        grid.Controls.Add(rescanTile, 1, 1);
+        grid.Controls.Add(diagTile, 2, 1);
+        body.Controls.Add(grid);
 
         _diagnosticsPreviewPanel = new ModernCardPanel
         {
@@ -172,37 +249,32 @@ public sealed class ToolsHubView : UserControl
         };
         diagLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        diagLayout.Controls.Add(new Label
-        {
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            Text = "脱敏诊断包内容预览（已自动去除密钥、密码、用户名、路径、主机名、卷标与硬件序列号，确认无误后可另存导出）：",
-            Margin = new Padding(0, 0, 0, 6)
-        });
-
         _diagnosticsPreviewBox = new TextBox
         {
             Dock = DockStyle.Top,
             Multiline = true,
             ReadOnly = true,
-            Height = 160,
+            Height = 140,
             ScrollBars = ScrollBars.Vertical,
             AccessibleName = "技术诊断详细信息"
         };
         diagLayout.Controls.Add(_diagnosticsPreviewBox);
 
-        Button exportBtn = CreateToolButton("将上方脱敏诊断信息导出到文件夹(&S)...", tabIndex: 7);
-        exportBtn.Margin = new Padding(0, 6, 0, 0);
+        var exportBtn = new ModernButton(ModernButtonKind.Primary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(140, 34),
+            Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 8, 0, 0),
+            Text = "导出脱敏诊断(&S)",
+            TabIndex = 7
+        };
+        HoverHelp.Bind(exportBtn, "选择文件夹保存已脱敏的诊断信息（不含密钥、密码、路径或硬件序列号）。", includeChildren: false);
         exportBtn.Click += async (_, _) => await ExportDiagnosticsAsync();
         diagLayout.Controls.Add(exportBtn);
 
         _diagnosticsPreviewPanel.Controls.Add(diagLayout);
-
-        body.Controls.Add(_deviceSummaryLabel);
-        body.Controls.Add(_journalStatusLabel);
-        body.Controls.Add(_actionResultLabel);
-        body.Controls.Add(primaryRow);
-        body.Controls.Add(utilityRow);
         body.Controls.Add(_diagnosticsPreviewPanel);
 
         Shell.BodyPanel.Controls.Add(body);
@@ -213,7 +285,7 @@ public sealed class ToolsHubView : UserControl
 
     public WizardShellControl Shell { get; }
 
-    public Button OfflineBackupButton { get; }
+    public Button DryRunButton { get; }
 
     public Button BootRepairButton { get; }
 
@@ -227,6 +299,11 @@ public sealed class ToolsHubView : UserControl
 
     public Button PreviewDiagnosticsButton { get; }
 
+    public void NotifyHardwareEnvironmentChanged()
+    {
+        RefreshSummary(null);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -237,17 +314,13 @@ public sealed class ToolsHubView : UserControl
     {
         using var dlg = new PeDirectoryAndDriverBrowserDialog(
             _workspace,
-            "浏览硬盘分区与中文目录（按需自动分配临时访问路径）",
-            selectInfFileMode: false);
+            "文件与文件夹浏览器",
+            selectInfFileMode: false,
+            allowFileManagement: true,
+            standaloneBrowseOnlyMode: true);
 
-        if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
-        {
-            RefreshSummary($"[✓] 已选定并确认可正常读取文件夹：{dlg.SelectedPath}");
-        }
-        else
-        {
-            RefreshSummary(null);
-        }
+        _ = dlg.ShowDialog(FindForm());
+        RefreshSummary(null);
     }
 
     private void OpenUnlockDialog()
@@ -255,14 +328,14 @@ public sealed class ToolsHubView : UserControl
         IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
         if (locked.Count == 0)
         {
-            RefreshSummary("当前所有已识别分区均未处于加密锁定状态。");
+            RefreshSummary("当前无加密锁定分区");
             return;
         }
 
         using var dlg = new VolumeUnlockDialog(_workspace, locked);
         if (dlg.ShowDialog(FindForm()) == DialogResult.OK && dlg.AnyVolumeUnlocked)
         {
-            RefreshSummary("[✓] 加密分区已成功解锁并重新扫描。");
+            RefreshSummary("加密分区已解锁并重扫");
         }
     }
 
@@ -270,8 +343,9 @@ public sealed class ToolsHubView : UserControl
     {
         using var dlg = new PeDirectoryAndDriverBrowserDialog(
             _workspace,
-            "选择要加载的硬盘控制器驱动文件（.inf）",
-            selectInfFileMode: true);
+            "选择硬盘控制器驱动文件（.inf）",
+            selectInfFileMode: true,
+            allowFileManagement: false);
 
         if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
         {
@@ -294,55 +368,51 @@ public sealed class ToolsHubView : UserControl
     {
         using var dlg = new PeDirectoryAndDriverBrowserDialog(
             _workspace,
-            "选择用于保存脱敏诊断信息文件的文件夹",
-            selectInfFileMode: false);
+            "选择脱敏诊断保存文件夹",
+            selectInfFileMode: false,
+            allowFileManagement: true);
 
         if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
         {
             try
             {
                 string savedPath = await _toolsBackend.ExportRedactedDiagnosticsAsync(dlg.SelectedPath);
-                RefreshSummary($"[✓] 已导出脱敏诊断文件：{savedPath}");
+                RefreshSummary($"已导出诊断：{savedPath}");
             }
             catch (Exception ex)
             {
-                RefreshSummary($"[!] 无法导出到此位置：{RePlanningHelper.SanitizePlainUiText(ex.Message)}");
+                RefreshSummary($"导出失败：{RePlanningHelper.SanitizePlainUiText(ex.Message)}", isWarning: true);
             }
         }
     }
 
-    private void RefreshSummary(string? message)
+    private void RefreshSummary(string? message, bool isWarning = false)
     {
         IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
         DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: false);
 
-        _deviceSummaryLabel.Text =
-            $"当前已识别：{snap.Disks.Count} 块硬盘、{snap.Volumes.Count} 个分区（其中 {locked.Count} 个已加密锁定）";
+        _deviceSummaryPill.UpdatePill(
+            $"{snap.Disks.Count} 硬盘 · {snap.Volumes.Count} 分区 · {locked.Count} 已加密",
+            StatusPillTone.Brand,
+            $"当前已识别 {snap.Disks.Count} 块物理硬盘、{snap.Volumes.Count} 个卷，其中 {locked.Count} 个处于 BitLocker 加密锁定状态。");
 
-        _journalStatusLabel.Text = string.IsNullOrWhiteSpace(_workspace.Journal.Location)
-            ? $"[!] {UiTerminologyCatalog.JournalDegradedBanner}"
-            : $"当前操作记录保存位置（位于写盘范围外）：{_workspace.Journal.Location}";
-
-        if (!string.IsNullOrWhiteSpace(message))
+        if (string.IsNullOrWhiteSpace(_workspace.Journal.Location))
         {
-            _actionResultLabel.Text = message;
-            _actionResultLabel.Visible = true;
+            _journalStatusPill.UpdatePill("内存日志", StatusPillTone.Warning, UiTerminologyCatalog.JournalDegradedBanner);
         }
         else
         {
-            _actionResultLabel.Visible = false;
+            _journalStatusPill.UpdatePill("✓ 范围外日志", StatusPillTone.Safe, $"操作记录保存位置（位于写盘范围外）：{_workspace.Journal.Location}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            _actionResultPill.UpdatePill(isWarning ? $"[!] {message}" : $"[✓] {message}", isWarning ? StatusPillTone.Warning : StatusPillTone.Safe, message);
+            _actionResultPill.Visible = true;
+        }
+        else
+        {
+            _actionResultPill.Visible = false;
         }
     }
-
-    private static Button CreateToolButton(string text, int tabIndex) =>
-        new ModernButton(tabIndex is 0 or 1 ? ModernButtonKind.Primary : ModernButtonKind.Secondary)
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(180, 36),
-            Padding = new Padding(12, 5, 12, 5),
-            Margin = new Padding(0, 0, 8, 6),
-            Text = text,
-            TabIndex = tabIndex,
-        };
 }

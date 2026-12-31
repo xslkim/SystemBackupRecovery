@@ -175,18 +175,36 @@ public sealed class ReWizardsAndDryRunTests
             Assert.Equal(ReCenterScreenKind.Home, center.CurrentScreen);
 
             string homeText = CollectVisibleText(center.HomeView);
+            Assert.Contains(UiTerminologyCatalog.ReHomeEntryBackup, homeText, StringComparison.Ordinal);
             Assert.Contains(UiTerminologyCatalog.ReHomeEntryRestore, homeText, StringComparison.Ordinal);
-            Assert.Contains(UiTerminologyCatalog.ReHomeEntryDryRun, homeText, StringComparison.Ordinal);
             Assert.Contains(UiTerminologyCatalog.ReHomeEntryMoreTools, homeText, StringComparison.Ordinal);
+            Assert.DoesNotContain(UiTerminologyCatalog.ReHomeEntryDryRun, homeText, StringComparison.Ordinal);
 
-            // Offline backup & Boot repair must live inside MoreTools (T0)
+            // Clicking Backup on Home opens OfflineBackupWizard directly, and Cancel returns to Home (NOT MoreTools)
+            center.HomeView.BackupEntryButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(ReCenterScreenKind.OfflineBackupWizard, center.CurrentScreen);
+            Assert.NotNull(center.ActiveOfflineBackupWizard);
+            center.ActiveOfflineBackupWizard!.Shell.CancelButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(ReCenterScreenKind.Home, center.CurrentScreen);
+
+            // DryRun (检测) & Boot repair must live inside MoreTools (T0), and cancelling DryRun returns to MoreTools
             center.HomeView.MoreToolsEntryButton.PerformClick();
             Application.DoEvents();
             Assert.Equal(ReCenterScreenKind.MoreTools, center.CurrentScreen);
             Assert.NotNull(center.ActiveToolsHub);
-            Assert.True(center.ActiveToolsHub!.OfflineBackupButton.Visible);
+            Assert.True(center.ActiveToolsHub!.DryRunButton.Visible);
             Assert.True(center.ActiveToolsHub.BootRepairButton.Visible);
             AssertNoForbiddenTermsInVisibleControls(center);
+
+            center.ActiveToolsHub.DryRunButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(ReCenterScreenKind.DryRunWizard, center.CurrentScreen);
+            Assert.NotNull(center.ActiveDryRunWizard);
+            center.ActiveDryRunWizard!.Shell.CancelButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(ReCenterScreenKind.MoreTools, center.CurrentScreen);
         });
     }
 
@@ -492,6 +510,17 @@ public sealed class ReWizardsAndDryRunTests
                     Application.DoEvents();
                     Assert.True(offWiz.Shell.NextButton.Enabled);
 
+                    // Hot-plug during Step 2 confirmation MUST invalidate confirmation checkbox & disable Next!
+                    offWiz.NotifyHardwareEnvironmentChanged();
+                    Application.DoEvents();
+                    Assert.False(offWiz.ConfirmCheckBox.Checked);
+                    Assert.False(offWiz.Shell.NextButton.Enabled);
+
+                    // Re-confirm after hardware change and complete offline backup
+                    offWiz.ConfirmCheckBox.Checked = true;
+                    Application.DoEvents();
+                    Assert.True(offWiz.Shell.NextButton.Enabled);
+
                     offWiz.Shell.NextButton.PerformClick();
                     Application.DoEvents();
                     Assert.Equal(OfflineBackupWizardStep.Completed, offWiz.CurrentStep);
@@ -683,7 +712,9 @@ public sealed class ReWizardsAndDryRunTests
         {
             if (btn.Visible)
             {
-                Assert.True(btn.Right <= shell.FooterPanel.ClientSize.Width + 2, $"Button '{btn.Text}' exceeded footer width.");
+                Assert.True(
+                    btn.Right <= shell.FooterPanel.ClientSize.Width + 2,
+                    $"Button '{btn.Text}' exceeded footer width: btn.Bounds={btn.Bounds}, footer={shell.FooterPanel.ClientSize}, host={hostForm.ClientSize}, cancel={shell.CancelButton.Bounds}, back={shell.BackButton.Bounds}, next={shell.NextButton.Bounds}, font={btn.Font.Size}.");
             }
         }
     }

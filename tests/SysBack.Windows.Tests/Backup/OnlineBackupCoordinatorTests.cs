@@ -866,6 +866,7 @@ if ($after.PartitionStyle -ne 'RAW') { throw ""Disk 2 failed to return to RAW: $
     private sealed class FakeWimEngine : IWimEngine
     {
         private readonly Dictionary<string, List<WimImageInfo>> _wims = new(StringComparer.OrdinalIgnoreCase);
+        private WimCompression _lastCompression = WimCompression.Xpress;
         public int CaptureCalls { get; private set; }
         public int SimulatedCaptureWin32Error { get; set; }
         public Action? OnDuringCapture { get; set; }
@@ -873,6 +874,7 @@ if ($after.PartitionStyle -ne 'RAW') { throw ""Disk 2 failed to return to RAW: $
         public async Task<WimImageInfo> CaptureImageAsync(WimCaptureRequest request, IProgress<WimProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             CaptureCalls++;
+            _lastCompression = request.Compression;
             OnDuringCapture?.Invoke();
             if (cancellationToken.IsCancellationRequested)
             {
@@ -939,7 +941,7 @@ if ($after.PartitionStyle -ne 'RAW') { throw ""Disk 2 failed to return to RAW: $
             {
                 WimPath = full,
                 FileSizeBytes = new FileInfo(full).Length,
-                Compression = WimCompression.Lzx,
+                Compression = _lastCompression,
                 Images = images.ToArray()
             });
         }

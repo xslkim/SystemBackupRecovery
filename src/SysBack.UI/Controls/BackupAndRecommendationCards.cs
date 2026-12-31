@@ -143,7 +143,18 @@ public sealed class BackupSummaryCardControl : UserControl
     public string BackupMeta
     {
         get => _metaLabel.Text;
-        set => _metaLabel.Text = value ?? string.Empty;
+        set
+        {
+            _metaLabel.Text = value ?? string.Empty;
+            RebuildDefaultHoverTooltip();
+        }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string HoverTooltipText
+    {
+        get => HoverHelp.GetHoverText(this) ?? string.Empty;
+        set => HoverHelp.Bind(this, value ?? string.Empty, includeChildren: true);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -153,7 +164,32 @@ public sealed class BackupSummaryCardControl : UserControl
         set
         {
             _noteLabel.Text = string.IsNullOrWhiteSpace(value) ? "备注：无" : $"备注：{value}";
-            _noteLabel.Visible = !string.IsNullOrWhiteSpace(value);
+            _noteLabel.Visible = false; // 极简主卡片：详细备注与完整路径统一通过悬停浮层展示
+            RebuildDefaultHoverTooltip();
+        }
+    }
+
+    private void RebuildDefaultHoverTooltip()
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_rawTitle))
+        {
+            lines.Add(_rawTitle);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_metaLabel.Text))
+        {
+            lines.Add(_metaLabel.Text);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_noteLabel.Text) && _noteLabel.Text != "备注：无")
+        {
+            lines.Add(_noteLabel.Text);
+        }
+
+        if (lines.Count > 0)
+        {
+            HoverHelp.Bind(this, string.Join(Environment.NewLine, lines), includeChildren: true);
         }
     }
 
@@ -362,14 +398,43 @@ public sealed class RecommendationCardControl : UserControl
     public string MatchExplanation
     {
         get => _explanationLabel.Text;
-        set => _explanationLabel.Text = value ?? string.Empty;
+        set
+        {
+            _explanationLabel.Text = value ?? string.Empty;
+            _explanationLabel.Visible = false;
+            UpdateRecommendationHoverTip();
+        }
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string ImpactSummary
     {
         get => _impactLabel.Text;
-        set => _impactLabel.Text = value ?? string.Empty;
+        set
+        {
+            _impactLabel.Text = value ?? string.Empty;
+            _impactLabel.Visible = false;
+            UpdateRecommendationHoverTip();
+        }
+    }
+
+    private void UpdateRecommendationHoverTip()
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_explanationLabel.Text))
+        {
+            lines.Add(_explanationLabel.Text);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_impactLabel.Text))
+        {
+            lines.Add(_impactLabel.Text);
+        }
+
+        if (lines.Count > 0)
+        {
+            HoverHelp.Bind(this, string.Join(Environment.NewLine, lines), includeChildren: true);
+        }
     }
 
     public void ClearSelection() => IsSelected = false;

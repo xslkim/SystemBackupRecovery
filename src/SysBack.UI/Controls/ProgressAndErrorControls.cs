@@ -285,6 +285,7 @@ public sealed class OperationProgressControl : UserControl
         if (Width > 40)
         {
             UiLayoutHelper.SyncWrappingTextWidths(this, Width);
+            PerformLayout();
         }
     }
 
@@ -304,7 +305,8 @@ public sealed class OperationProgressControl : UserControl
                 _bannerCard.BorderColor = UiTheme.CardHoverBorder;
                 _bannerCard.LeftAccentColor = UiTheme.BrandAccent;
                 _warningBannerLabel.ForeColor = UiTheme.BrandAccentPressed;
-                _warningBannerLabel.Text = "[!] 正在从微软官方地址下载与配置启动组件，请保持联网，不要关闭窗口。";
+                _warningBannerLabel.Text = "☁ 正在下载配置微软启动工具（保持联网）";
+                HoverHelp.Bind(_bannerCard, "正在从微软官方地址下载并核验数字签名，请保持联网，不要关闭窗口。");
                 break;
 
             case ProgressBannerMode.ReadOnlyVerification:
@@ -312,7 +314,8 @@ public sealed class OperationProgressControl : UserControl
                 _bannerCard.BorderColor = UiTheme.SafeBannerBorder;
                 _bannerCard.LeftAccentColor = UiTheme.EmeraldAccent;
                 _warningBannerLabel.ForeColor = UiTheme.SafeBannerFore;
-                _warningBannerLabel.Text = "[✓] 正在顺序读取并核对文件完整性（只读检查，不会改动任何硬盘）。";
+                _warningBannerLabel.Text = "✓ 只读完整性校验（不改动硬盘）";
+                HoverHelp.Bind(_bannerCard, "正在顺序读取并核对备份文件完整性，全程只读，不会改动任何硬盘。");
                 break;
 
             case ProgressBannerMode.ReadOnlySystemCheck:
@@ -320,7 +323,8 @@ public sealed class OperationProgressControl : UserControl
                 _bannerCard.BorderColor = UiTheme.SafeBannerBorder;
                 _bannerCard.LeftAccentColor = UiTheme.EmeraldAccent;
                 _warningBannerLabel.ForeColor = UiTheme.SafeBannerFore;
-                _warningBannerLabel.Text = "[✓] 正在做备份前环境、空间与文件安全检查（只读扫描，尚未开始写盘）。";
+                _warningBannerLabel.Text = "✓ 只读环境与安全检查";
+                HoverHelp.Bind(_bannerCard, "正在做备份前环境、空间与文件加密安全检查，尚未开始写盘。");
                 break;
 
             default:
@@ -328,7 +332,8 @@ public sealed class OperationProgressControl : UserControl
                 _bannerCard.BorderColor = UiTheme.WarnBannerBorder;
                 _bannerCard.LeftAccentColor = UiTheme.AmberAccent;
                 _warningBannerLabel.ForeColor = UiTheme.WarnBannerFore;
-                _warningBannerLabel.Text = $"[!] {UiTerminologyCatalog.PowerDoNotInterruptWarning}";
+                _warningBannerLabel.Text = "⚡ 请勿断电或拔盘";
+                HoverHelp.Bind(_bannerCard, UiTerminologyCatalog.PowerDoNotInterruptWarning);
                 break;
         }
     }
@@ -648,6 +653,10 @@ public sealed class StructuredErrorControl : UserControl
             Parent?.PerformLayout();
         };
 
+        // 遵循高危/错误页保留 1-2 行精简警示条的决策，同时将详细处理说明绑定到主按钮悬停浮层
+        HoverHelp.Bind(PrimaryActionButton, $"原因：{message.WhatHappened}\n建议：{message.WhatToDoNext}", includeChildren: false);
+        HoverHelp.Bind(_toggleDetailsButton, "点击展开或收起技术诊断摘要（仅用于排错参考）。", includeChildren: false);
+
         actionBar.Controls.Add(CancelOrReturnButton);
         actionBar.Controls.Add(PrimaryActionButton);
         actionBar.Controls.Add(_toggleDetailsButton);
@@ -701,6 +710,7 @@ public sealed class StructuredErrorControl : UserControl
         if (Width > 40)
         {
             UiLayoutHelper.SyncWrappingTextWidths(this, Width);
+            PerformLayout();
         }
     }
 

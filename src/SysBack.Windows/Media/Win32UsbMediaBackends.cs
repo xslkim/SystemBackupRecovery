@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Microsoft.Management.Infrastructure;
+using Microsoft.Win32.SafeHandles;
 using SysBack.Core.Devices;
 using SysBack.Core.Diagnostics;
 using SysBack.Core.Planning;
@@ -173,6 +175,8 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
         _ = await CopySingleFileFlushedAsync(srcManifest, dstManifest, buffer, copiedBytes, totalBytes, copyProgress, cancellationToken)
             .ConfigureAwait(false);
 
+        TryFlushAndPurgeVolumeCacheBestEffort(bootVol.VolumePath);
+        TryStripAllDosDriveLettersFromVolumeBestEffort(bootVol.VolumePath);
         copyProgress?.Report(1.0);
     }
 
@@ -206,6 +210,8 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
                 Detail = "USB FAT32 boot volume was missing after refresh and reopen."
             });
 
+        TryStripAllDosDriveLettersFromVolumeBestEffort(bootVol.VolumePath);
+        TryFlushAndPurgeVolumeCacheBestEffort(bootVol.VolumePath);
         return (layout, OpenBootVolumeAccessRoot(bootVol));
     }
 
@@ -305,6 +311,135 @@ public sealed class Win32UsbVolumeAccessBackend : IUsbVolumeAccessBackend
             && v.DiskExtents[0].DiskNumber == diskNumber
             && v.DiskExtents[0].OffsetBytes == range.StartByte
             && v.DiskExtents[0].LengthBytes == range.LengthBytes);
+
+    internal static void TryStripAllDosDriveLettersFromVolumeBestEffort(string? volumeGuidPath)
+    {
+        if (string.IsNullOrWhiteSpace(volumeGuidPath))
+        {
+            return;
+        }
+
+        try
+        {
+            string withSlash = volumeGuidPath.EndsWith('\\') ? volumeGuidPath : volumeGuidPath + "\\";
+            char[] buf = new char[1024];
+            if (!GetVolumePathNamesForVolumeNameW(withSlash, buf, (uint)buf.Length, out uint returnLen) || returnLen == 0)
+            {
+                return;
+            }
+
+            int start = 0;
+            int limit = (int)Math.Min(returnLen, (uint)buf.Length);
+            for (int i = 0; i < limit; i++)
+            {
+                if (buf[i] == '\0')
+                {
+                    if (i > start)
+                    {
+                        string mp = new(buf, start, i - start);
+                        if ((mp.Length == 2 || (mp.Length == 3 && mp[2] == '\\')) &&
+                            char.IsAsciiLetter(mp[0]) &&
+                            mp[1] == ':' &&
+                            char.ToUpperInvariant(mp[0]) != 'X')
+                        {
+                            _ = DeleteVolumeMountPointW($"{char.ToUpperInvariant(mp[0])}:\\");
+                        }
+                    }
+
+                    start = i + 1;
+                    if (start < limit && buf[start] == '\0')
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort drive-letter cleanup for hidden SYSBACK_PE boot partition
+        }
+    }
+
+    private static void TryFlushAndPurgeVolumeCacheBestEffort(string? volumeGuidPath)
+    {
+        if (string.IsNullOrWhiteSpace(volumeGuidPath))
+        {
+            return;
+        }
+
+        try
+        {
+            string trimmed = volumeGuidPath.Trim().TrimEnd('\\');
+            string devicePath = trimmed.StartsWith(@"\\?\", StringComparison.Ordinal)
+                ? @"\\.\" + trimmed[4..]
+                : trimmed;
+
+            using SafeFileHandle hVol = CreateFileW(
+                devicePath,
+                0x80000000u | 0x40000000u, // GENERIC_READ | GENERIC_WRITE
+                0x00000001u | 0x00000002u, // FILE_SHARE_READ | FILE_SHARE_WRITE
+                IntPtr.Zero,
+                3u, // OPEN_EXISTING
+                0u,
+                IntPtr.Zero);
+
+            if (hVol.IsInvalid)
+            {
+                return;
+            }
+
+            _ = FlushFileBuffers(hVol);
+
+            // Transient lock + immediate unlock tells fastfat.sys to purge Cache Manager pages so read-back hits USB NAND
+            byte[] dummy = new byte[16];
+            if (DeviceIoControl(hVol, 0x00090018u, null, 0, dummy, 0, out _, IntPtr.Zero)) // FSCTL_LOCK_VOLUME
+            {
+                _ = DeviceIoControl(hVol, 0x0009001Cu, null, 0, dummy, 0, out _, IntPtr.Zero); // FSCTL_UNLOCK_VOLUME
+            }
+        }
+        catch
+        {
+            // Best-effort cache purge; never fail USB creation if antivirus temporarily holds a handle
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumePathNamesForVolumeNameW(
+        string lpszVolumeName,
+        [Out] char[] lpszVolumePathNames,
+        uint cchBufferLength,
+        out uint lpcchReturnLength);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteVolumeMountPointW(string lpszVolumeMountPoint);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlushFileBuffers(SafeFileHandle hFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle hDevice,
+        uint dwIoControlCode,
+        byte[]? lpInBuffer,
+        uint nInBufferSize,
+        [Out] byte[] lpOutBuffer,
+        uint nOutBufferSize,
+        out uint lpBytesReturned,
+        IntPtr lpOverlapped);
 
     private sealed class DirectVolumePathLease(string root) : IDisposableMountLease
     {

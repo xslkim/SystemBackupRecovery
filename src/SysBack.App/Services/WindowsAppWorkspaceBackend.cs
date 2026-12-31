@@ -68,7 +68,12 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
         DeviceSnapshot snapshot = _deviceEnumerator.Enumerate(cancellationToken);
         VolumeInfo activeWinVol = LocateActiveWindowsVolume(snapshot, _systemInspector.ActiveWindowsRootPath);
         DiskInfo? sourceDisk = FindSourceDisk(snapshot, activeWinVol);
-        PartitionInfo? winRePart = sourceDisk?.Partitions.FirstOrDefault(p => p.TypeGuid == BackupSharedPipeline.WinRePartitionTypeGuid);
+        PartitionInfo? sourceWinPart = sourceDisk is not null && activeWinVol.DiskExtents.Count == 1
+            ? sourceDisk.Partitions.FirstOrDefault(p =>
+                p.PartitionNumber == activeWinVol.DiskExtents[0].PartitionNumber ||
+                p.OffsetBytes == activeWinVol.DiskExtents[0].OffsetBytes)
+            : null;
+        PartitionInfo? winRePart = BackupSharedPipeline.SelectAssociatedWinRePartition(sourceDisk, sourceWinPart);
         VolumeInfo? winReVol = winRePart is not null
             ? snapshot.Volumes.FirstOrDefault(v =>
                 v.DiskExtents.Count == 1 &&
@@ -338,45 +343,46 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
 
     public IReadOnlyList<string> ListSubdirectoriesSafe(string parentPath)
     {
-        if (string.IsNullOrWhiteSpace(parentPath))
-        {
-            return [];
-        }
-
-        try
-        {
-            var list = new List<string>();
-            foreach (string dir in Directory.EnumerateDirectories(parentPath))
-            {
-                try
-                {
-                    var info = new DirectoryInfo(dir);
-                    if ((info.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) != 0)
-                    {
-                        continue;
-                    }
-
-                    if (info.Name.EndsWith(".partial", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    list.Add(info.Name);
-                }
-                catch
-                {
-                    // 跳过无权限系统目录（例如 System Volume Information）
-                }
-            }
-
-            list.Sort(StringComparer.OrdinalIgnoreCase);
-            return list;
-        }
-        catch
-        {
-            return [];
-        }
+        return SafeLocalFileBrowserService.ListEntriesSafe(parentPath, includeHiddenAndSystem: false, hidePartialTempDirs: true)
+            .Where(e => e.IsDirectory)
+            .Select(e => e.Name)
+            .ToArray();
     }
+
+    public BrowserFileSystemCallbacks CreateFileBrowserCallbacks(bool allowManagement) =>
+        new(
+            ListEntries: (dir, includeHidden) => SafeLocalFileBrowserService
+                .ListEntriesSafe(dir, includeHidden, hidePartialTempDirs: true)
+                .Select(e => new BrowserFileSystemEntry(
+                    e.Name,
+                    e.FullPath,
+                    e.IsDirectory ? BrowserEntryKind.Directory : BrowserEntryKind.File,
+                    e.SizeBytes,
+                    e.ModifiedLocal,
+                    e.IsHiddenOrSystem,
+                    e.IsReparsePoint))
+                .ToArray(),
+            CreateDirectory: allowManagement
+                ? (parent, name) =>
+                {
+                    LocalFileBrowserResult r = SafeLocalFileBrowserService.CreateDirectorySafe(parent, name);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null,
+            RenameEntry: allowManagement
+                ? (path, newName) =>
+                {
+                    LocalFileBrowserResult r = SafeLocalFileBrowserService.RenameEntrySafe(path, newName);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null,
+            DeleteEntry: allowManagement
+                ? (path, isDir) =>
+                {
+                    LocalFileBrowserResult r = SafeLocalFileBrowserService.DeleteEntrySafe(path, isDir);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null);
 
     private void CollectFromDirectory(
         string targetPath,
@@ -543,7 +549,17 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
     {
         string full = Path.GetFullPath(targetPath);
         return snapshot.Volumes
-            .SelectMany(v => v.MountPoints.Select(mp => (Volume: v, Root: NormalizeRoot(mp))))
+            .SelectMany(v =>
+            {
+                var roots = new List<string>(v.MountPoints.Count + 1);
+                if (v.DriveLetter is char dl)
+                {
+                    roots.Add($"{char.ToUpperInvariant(dl)}:\\");
+                }
+
+                roots.AddRange(v.MountPoints);
+                return roots.Select(mp => (Volume: v, Root: NormalizeRoot(mp)));
+            })
             .Where(x => full.StartsWith(x.Root, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(x => x.Root.Length)
             .Select(x => x.Volume)

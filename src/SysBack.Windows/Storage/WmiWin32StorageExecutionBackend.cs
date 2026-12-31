@@ -417,23 +417,67 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             return new StorageProviderCallResult(2, "Target MSFT_Disk object not found or UniqueId mismatch.");
         }
 
-        // Create the MBR partition initially with Hidden MBR type (0x1C for FAT32 LBA, 0x17 for NTFS/exFAT)
-        // and IsHidden = true so Windows mountmgr.sys NEVER assigns a drive letter while the partition is RAW!
-        // When no drive letter exists on a RAW volume, ShellHWDetection / explorer.exe NEVER pops up
-        // "You need to format the disk in drive X: before you can use it". FormatPartitionVolume unhides the
-        // partition back to standard 0x0C / 0x07 ONLY AFTER a valid filesystem has been formatted on disk.
-        ushort initialHiddenMbrType = ToHiddenMbrType(mbrType);
+        // MSFT_Disk::CreatePartition strictly enforces MbrType ValueMap = {1, 4, 5, 6, 7, 12} (FAT12/FAT16/Extended/Huge/IFS/FAT32).
+        // Passing raw hidden type bytes (0x1C = 28, 0x17 = 23) ALWAYS fails with Storage WMI error 41006 (0xA02E, invalid partition type)!
+        // Attempt 1: Pass standard MbrType (0x0C / 0x07) with IsHidden = true so providers that support MBR hiding keep RAW partitions letterless.
+        // Attempt 2: If the Storage WMI provider rejects IsHidden on MBR (e.g. error 41006/40001 on Windows 11), immediately retry with standard
+        //            MbrType + IsActive + AssignDriveLetter = false (without IsHidden) and strip any auto-assigned drive letter immediately.
+        ushort wmiMbrType = ToVisibleMbrType(mbrType);
 
+        StorageProviderCallResult firstAttempt = InvokeCreateMbrPartitionWmi(
+            session,
+            disk,
+            offsetBytes,
+            sizeBytes,
+            alignmentBytes,
+            wmiMbrType,
+            isActive,
+            includeHiddenFlag: true);
+
+        if (firstAttempt.IsSuccess)
+        {
+            RefreshDiskSafe(session, diskNumber);
+            return firstAttempt;
+        }
+
+        StorageProviderCallResult fallbackAttempt = InvokeCreateMbrPartitionWmi(
+            session,
+            disk,
+            offsetBytes,
+            sizeBytes,
+            alignmentBytes,
+            wmiMbrType,
+            isActive,
+            includeHiddenFlag: false);
+
+        RefreshDiskSafe(session, diskNumber);
+        return fallbackAttempt;
+    }
+
+    private static StorageProviderCallResult InvokeCreateMbrPartitionWmi(
+        CimSession session,
+        CimInstance disk,
+        long offsetBytes,
+        long sizeBytes,
+        uint alignmentBytes,
+        ushort wmiMbrType,
+        bool isActive,
+        bool includeHiddenFlag)
+    {
         using var inParams = new CimMethodParametersCollection
         {
             CimMethodParameter.Create("Offset", (ulong)offsetBytes, CimType.UInt64, CimFlags.In),
             CimMethodParameter.Create("Size", (ulong)sizeBytes, CimType.UInt64, CimFlags.In),
             CimMethodParameter.Create("Alignment", alignmentBytes, CimType.UInt32, CimFlags.In),
-            CimMethodParameter.Create("MbrType", initialHiddenMbrType, CimType.UInt16, CimFlags.In),
+            CimMethodParameter.Create("MbrType", wmiMbrType, CimType.UInt16, CimFlags.In),
             CimMethodParameter.Create("IsActive", isActive, CimType.Boolean, CimFlags.In),
-            CimMethodParameter.Create("IsHidden", initialHiddenMbrType != mbrType, CimType.Boolean, CimFlags.In),
             CimMethodParameter.Create("AssignDriveLetter", false, CimType.Boolean, CimFlags.In)
         };
+
+        if (includeHiddenFlag)
+        {
+            inParams.Add(CimMethodParameter.Create("IsHidden", true, CimType.Boolean, CimFlags.In));
+        }
 
         CimMethodResult res = session.InvokeMethod(disk, "CreatePartition", inParams);
         if (TryGetOutParam(res, "CreatedPartition") is CimInstance created)
@@ -444,9 +488,11 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             }
         }
 
-        RefreshDiskSafe(session, diskNumber);
         return ToCallResult(res);
     }
+
+    public static bool IsSupportedWmiCreatePartitionMbrType(ushort mbrType) =>
+        mbrType is 1 or 4 or 5 or 6 or 7 or 12;
 
     public static ushort ToHiddenMbrType(ushort mbrType) =>
         mbrType is 0x07 or 0x0C or 0x0B or 0x06 or 0x0E or 0x01 or 0x04
@@ -576,6 +622,20 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
     {
         try
         {
+            Win32DiskLayoutObservation initialCheck = QueryWin32DiskLayout(diskNumber);
+            Win32PartitionObservation? initialObs = initialCheck.Partitions.FirstOrDefault(p => p.OffsetBytes == offsetBytes && p.LengthBytes == lengthBytes);
+            if (initialObs is not null && initialObs.MbrType == (byte)visibleMbrType && initialObs.MbrBootIndicator == isActive)
+            {
+                return;
+            }
+        }
+        catch
+        {
+            // Proceed to restore attempt below
+        }
+
+        try
+        {
             using CimInstance? part = TryFindPartitionInstance(session, diskNumber, offsetBytes, lengthBytes, expectedGuid: null);
             if (part is not null)
             {
@@ -686,6 +746,15 @@ public sealed class WmiWin32StorageExecutionBackend : IStorageExecutionBackend
             if (part is not null)
             {
                 TryStripDriveLetterFromPartitionInstanceSafe(session, part);
+            }
+
+            using CimInstance? vol = WaitAndFindAssociatedVolume(session, diskNumber, offsetBytes, lengthBytes, expectedGuid, maxAttempts: 2);
+            string? volPath = vol?.CimInstanceProperties["Path"]?.Value?.ToString();
+            if (!string.IsNullOrWhiteSpace(volPath))
+            {
+                Media.Win32UsbVolumeAccessBackend.TryStripAllDosDriveLettersFromVolumeBestEffort(volPath);
+                Thread.Sleep(120);
+                Media.Win32UsbVolumeAccessBackend.TryStripAllDosDriveLettersFromVolumeBestEffort(volPath);
             }
         }
         catch

@@ -5,7 +5,8 @@ using SysBack.UI.Controls;
 namespace SysBack.App.Views;
 
 /// <summary>
-/// 自绘的分区与目录选择窗口（封装 <see cref="VolumeDirectoryBrowserControl"/>，绝不调用系统 Shell 文件对话框）。
+/// 完整重制的自绘分区与文件/目录选择弹窗（封装新版 <see cref="VolumeDirectoryBrowserControl"/>，绝不调用系统 Shell 文件对话框）。
+/// 支持同时浏览文件夹与文件、实时筛选、显示隐藏项、新建文件夹、重命名与安全删除，且自适应撑满窗口高度。
 /// </summary>
 public sealed class DirectoryPickerDialog : Form
 {
@@ -20,16 +21,40 @@ public sealed class DirectoryPickerDialog : Form
         Func<string, IReadOnlyList<string>> subdirectoryProvider,
         string? initialRoot,
         bool allowAppendSubfolderName)
+        : this(
+            dialogTitle,
+            volumes,
+            new BrowserFileSystemCallbacks(
+                ListEntries: (dir, _) => subdirectoryProvider(dir)
+                    .Select(name => new BrowserFileSystemEntry(
+                        name,
+                        dir.EndsWith('\\') ? dir + name : dir + @"\" + name,
+                        BrowserEntryKind.Directory,
+                        SizeBytes: null,
+                        ModifiedLocal: null))
+                    .ToArray()),
+            initialRoot,
+            allowAppendSubfolderName)
+    {
+    }
+
+    public DirectoryPickerDialog(
+        string dialogTitle,
+        IReadOnlyList<BrowserVolumeItem> volumes,
+        BrowserFileSystemCallbacks callbacks,
+        string? initialRoot,
+        bool allowAppendSubfolderName)
     {
         Text = dialogTitle;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MinimumSize = new Size(680, 440);
-        ClientSize = new Size(720, 480);
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MinimumSize = new Size(760, 500);
+        ClientSize = new Size(840, 560);
         BackColor = UiTheme.CanvasBack;
         MaximizeBox = false;
         MinimizeBox = false;
+        AcceptButton = null;
 
         var layout = new TableLayoutPanel
         {
@@ -47,7 +72,7 @@ public sealed class DirectoryPickerDialog : Form
 
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _browser = new VolumeDirectoryBrowserControl(volumes, subdirectoryProvider)
+        _browser = new VolumeDirectoryBrowserControl(volumes, callbacks)
         {
             Dock = DockStyle.Fill
         };
@@ -61,6 +86,7 @@ public sealed class DirectoryPickerDialog : Form
             Text = "确定选择(&O)",
             Enabled = false
         };
+        HoverHelp.Bind(_okButton, "选定右侧当前打开或单击高亮的文件夹。", includeChildren: false);
         _okButton.Click += (_, _) => ConfirmSelection();
 
         _cancelButton = new ModernButton(ModernButtonKind.Secondary)
@@ -74,10 +100,13 @@ public sealed class DirectoryPickerDialog : Form
             DialogResult = DialogResult.Cancel
         };
 
-        _browser.CurrentPathChanged += (_, _) =>
+        void SyncOkState()
         {
-            _okButton.Enabled = !string.IsNullOrWhiteSpace(_browser.CurrentPath);
-        };
+            _okButton.Enabled = !string.IsNullOrWhiteSpace(_browser.EffectiveSelectedDirectoryPath);
+        }
+
+        _browser.CurrentPathChanged += (_, _) => SyncOkState();
+        _browser.SelectionChanged += (_, _) => SyncOkState();
 
         layout.Controls.Add(_browser, 0, 0);
 
@@ -96,18 +125,21 @@ public sealed class DirectoryPickerDialog : Form
             subRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             subRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-            subRow.Controls.Add(new Label
+            var subLbl = new Label
             {
                 AutoSize = true,
-                Text = "新建或追加子文件夹名（默认 SysBack）：",
+                Text = "追加子文件夹名：",
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 4, 8, 4)
-            }, 0, 0);
+                Margin = new Padding(0, 5, 8, 4)
+            };
+            HoverHelp.Bind(subLbl, "默认追加 SysBack 子文件夹；留空则直接使用上面选定的文件夹。");
+            subRow.Controls.Add(subLbl, 0, 0);
 
             _subFolderBox = new TextBox
             {
                 Dock = DockStyle.Top,
                 Text = "SysBack",
+                PlaceholderText = "留空则直接使用所选目录",
                 MaxLength = 64
             };
             subRow.Controls.Add(_subFolderBox, 1, 0);
@@ -132,24 +164,33 @@ public sealed class DirectoryPickerDialog : Form
 
         if (!string.IsNullOrWhiteSpace(initialRoot))
         {
-            string? root = Path.GetPathRoot(initialRoot);
-            if (!string.IsNullOrWhiteSpace(root))
+            if (!_browser.NavigateToDirectoryIfWithinVolume(initialRoot))
             {
-                _ = _browser.SelectVolumeByRoot(root);
+                string? root = Path.GetPathRoot(initialRoot);
+                if (!string.IsNullOrWhiteSpace(root))
+                {
+                    _ = _browser.SelectVolumeByRoot(root);
+                }
             }
         }
+
+        Shown += (_, _) =>
+        {
+            AcceptButton = null;
+            _cancelButton.Select();
+        };
     }
 
     public string SelectedDirectoryPath { get; private set; } = string.Empty;
 
     private void ConfirmSelection()
     {
-        if (string.IsNullOrWhiteSpace(_browser.CurrentPath))
+        string basePath = _browser.EffectiveSelectedDirectoryPath;
+        if (string.IsNullOrWhiteSpace(basePath))
         {
             return;
         }
 
-        string basePath = _browser.CurrentPath;
         if (_subFolderBox is not null && !string.IsNullOrWhiteSpace(_subFolderBox.Text))
         {
             string leaf = _subFolderBox.Text.Trim().Trim('\\', '/');
@@ -164,7 +205,7 @@ public sealed class DirectoryPickerDialog : Form
                 return;
             }
 
-            if (!basePath.TrimEnd('\\').EndsWith(leaf, StringComparison.OrdinalIgnoreCase))
+            if (!basePath.TrimEnd('\\').EndsWith("\\" + leaf, StringComparison.OrdinalIgnoreCase))
             {
                 basePath = Path.Combine(basePath, leaf);
             }

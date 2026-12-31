@@ -9,6 +9,7 @@ namespace SysBack.RE.Shell;
 public enum ReScreenKind
 {
     Home,
+    BackupPlaceholder,
     RestorePlaceholder,
     DryRunPlaceholder,
     MoreTools
@@ -94,6 +95,19 @@ public sealed class ReMainForm : Form
         tools.Shell.ApplyConfirmationPageSafety(this);
     }
 
+    public void OpenBackupEntry()
+    {
+        if (!_workspace.StartupReport.CanExecuteRecoveryWrites)
+        {
+            return;
+        }
+
+        CurrentScreen = ReScreenKind.BackupPlaceholder;
+        ShowUpcomingModuleScreen(
+            UiTerminologyCatalog.ReHomeEntryBackup,
+            "纯净离线系统备份模块已集成至完整救援中心主界面入口。");
+    }
+
     public void OpenRestoreEntry()
     {
         if (!_workspace.StartupReport.CanExecuteRecoveryWrites)
@@ -143,8 +157,8 @@ public sealed class ReMainForm : Form
     {
         var home = new ReHomeView(_workspace.StartupReport);
         home.FontScaleToggleButton.Text = _isLargeFontEnabled ? "恢复标准字号(&Z)" : "放大字号(&Z)";
+        home.BackupEntryButton.Click += (_, _) => OpenBackupEntry();
         home.RestoreEntryButton.Click += (_, _) => OpenRestoreEntry();
-        home.DryRunEntryButton.Click += (_, _) => OpenDryRunEntry();
         home.MoreToolsEntryButton.Click += (_, _) => NavigateToMoreTools();
         home.FontScaleToggleButton.Click += (_, _) => ToggleFontScale();
         home.RebootButton.Click += (_, _) => ConfirmAndPowerAction(reboot: true);

@@ -398,8 +398,21 @@ public sealed class UsbCandidateInspector
 
         foreach (VolumeInfo vol in diskVolumes)
         {
-            if (vol.BitLockerState == BitLockerState.Locked || vol.IsOffline || string.IsNullOrWhiteSpace(vol.FileSystem))
+            if (vol.BitLockerState == BitLockerState.Locked || vol.IsOffline)
             {
+                return Reject(candidateDiskNumber, SysBackErrorId.VolumeInUse, "该设备上存在加密锁定或脱机的分区，为防止误删备份已拒绝清盘。", detectedBackups);
+            }
+
+            // Windows 对已清空/无分区的可移动 U 盘（Partitions.Count == 0）会自动合成一个覆盖整盘的未格式化（FileSystem == null）占位卷；
+            // 该状态代表空白无分区的 U 盘而非加密未知分区，应直接放行！仅当盘上确实存在分区（Partitions.Count > 0）却无法识别文件系统时才拦截。
+            if (string.IsNullOrWhiteSpace(vol.FileSystem))
+            {
+                if (disk.Partitions.Count == 0 &&
+                    vol.DiskExtents.All(e => e.DiskNumber != candidateDiskNumber || e.OffsetBytes == 0))
+                {
+                    continue;
+                }
+
                 return Reject(candidateDiskNumber, SysBackErrorId.VolumeInUse, "该设备上存在加密锁定或无法检查的分区，为防止误删备份已拒绝清盘。", detectedBackups);
             }
 
@@ -597,14 +610,15 @@ public sealed class UsbCandidateInspector
                 return false;
             }
 
-            bool hasFormatVer = doc.RootElement.TryGetProperty("formatVersion", out _);
+            bool hasSchemaOrFormatVer = doc.RootElement.TryGetProperty("schemaVersion", out _) ||
+                                        doc.RootElement.TryGetProperty("formatVersion", out _);
             bool hasBackupId = doc.RootElement.TryGetProperty("backupId", out JsonElement idEl);
             if (hasBackupId && idEl.ValueKind == JsonValueKind.String && Guid.TryParse(idEl.GetString(), out Guid g))
             {
                 backupId = g;
             }
 
-            return hasFormatVer && hasBackupId;
+            return hasSchemaOrFormatVer && hasBackupId;
         }
         catch
         {
@@ -796,6 +810,10 @@ public sealed class UsbMediaWriter
                 }
 
                 string usbRoot = reopenedMount.RootDirectoryPath;
+                long totalVerifyBytes = Math.Max(1L, reVerified.Identity.TotalFileBytes);
+                long verifiedBytesSoFar = 0L;
+                byte[] readBackBuffer = new byte[1024 * 1024];
+
                 foreach (VerifiedPayloadFileEntry expectedFile in reVerified.Files)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -812,7 +830,20 @@ public sealed class UsbMediaWriter
                     }
 
                     long actualLen = new FileInfo(copiedPath).Length;
-                    string actualSha = PayloadVerifier.ComputeFileSha256(copiedPath);
+                    string actualSha = await ComputeFileSha256StreamingAsync(
+                        copiedPath,
+                        readBackBuffer,
+                        chunkBytes =>
+                        {
+                            verifiedBytesSoFar += chunkBytes;
+                            double frac = Math.Clamp(0.80 + (0.19 * ((double)verifiedBytesSoFar / totalVerifyBytes)), 0.80, 0.99);
+                            progress?.Report(new UsbWriteProgress(
+                                OperationPhase.PartitionsReady,
+                                "正在从 U 盘物理闪存回读并逐字节核对完整性…",
+                                frac));
+                        },
+                        cancellationToken).ConfigureAwait(false);
+
                     if (actualLen != expectedFile.SizeBytes ||
                         !string.Equals(actualSha, expectedFile.Sha256Hex, StringComparison.Ordinal))
                     {
@@ -917,6 +948,31 @@ public sealed class UsbMediaWriter
         {
             // ignore secondary journal failure
         }
+    }
+
+    private static async Task<string> ComputeFileSha256StreamingAsync(
+        string filePath,
+        byte[] buffer,
+        Action<int>? onChunkHashed,
+        CancellationToken cancellationToken)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using var fs = new FileStream(
+            filePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            buffer.Length,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        int read;
+        while ((read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            sha.AppendData(buffer, 0, read);
+            onChunkHashed?.Invoke(read);
+        }
+
+        return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
     private static string DescribeStorageStep(string stepKey) =>

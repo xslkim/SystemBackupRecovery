@@ -9,8 +9,10 @@ using SysBack.Core.Planning;
 using SysBack.Core.Planning.Layout;
 using SysBack.Windows.Backup;
 using SysBack.Windows.Backups;
+using SysBack.Windows.Diagnostics;
 using SysBack.Windows.Files;
 using SysBack.Windows.OfflineBackup;
+using SysBack.Windows.Volumes;
 using Xunit;
 
 namespace SysBack.Windows.Tests.OfflineBackup;
@@ -92,6 +94,7 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
     [Theory]
     [InlineData("hibernated-hibr")]
     [InlineData("faststartup-wake")]
+    [InlineData("resume-rstr")]
     [InlineData("dirty-chkdsk")]
     [InlineData("concurrent-write-unprotected")]
     public async Task ExecuteAsync_RejectsHibernatedFastStartupDirtyOrUnlockableVolumesBeforeCapture(string failureCase)
@@ -107,6 +110,10 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
         else if (failureCase == "faststartup-wake")
         {
             File.WriteAllBytes(Path.Combine(mountedWinRoot, "hiberfil.sys"), "wake\x01\x02\x03\x04"u8.ToArray());
+        }
+        else if (failureCase == "resume-rstr")
+        {
+            File.WriteAllBytes(Path.Combine(mountedWinRoot, "hiberfil.sys"), "rstr\x01\x02\x03\x04"u8.ToArray());
         }
 
         var fakeInspector = new FakeOfflineSourceInspector(offlineRegistryDriveLetter: "C:");
@@ -235,6 +242,444 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
         Assert.Equal("Windows 11 家庭版", Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName("Windows 10 Home", "Core", "26100.2894"));
         Assert.Equal("Windows 11 家庭中文版", Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName("Windows 10 Home China", "CoreCountrySpecific", "26100"));
         Assert.Equal("Windows 10 专业版", Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName("Windows 10 Pro", "Professional", "19045"));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DetachedRescueUsbAfterRamdiskBoot_AllowsOfflineBackupToExternalOrOtherPartition()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (DeviceSnapshot snap, _, string mountedWinRoot, string targetBackupDir) =
+            BuildWinPeSnapshotWithOfflineWindowsMountedAtF();
+
+        // Simulate user booting WinPE from Rescue USB (originally Disk 9, UniqueId="USB-RESCUE-BOOT-9"),
+        // then UNPLUGGING the Rescue USB and plugging in an external HDD (or using same-disk other partition)!
+        File.WriteAllBytes(Path.Combine(mountedWinRoot, "hiberfil.sys"), new byte[64]);
+        DeviceSnapshot snapWithoutBootUsb = snap with
+        {
+            Disks = snap.Disks.Where(d => d.DiskNumber != 9).ToArray()
+        };
+        BootSourceResolution detachedBoot = BootSourceResolution.DetachedAfterRamdiskBoot(
+            bootDiskUniqueId: "USB-RESCUE-BOOT-9",
+            bootMediaId: "RESCUE-MEDIA-9");
+
+        var fakeInspector = new FakeOfflineSourceInspector(offlineRegistryDriveLetter: "C:");
+        var fakeHealth = new FakeOfflineHealthProvider();
+        var fakeWim = new FakeOfflineCaptureWimEngine();
+        var coordinator = CreateCoordinator(snapWithoutBootUsb, mountedWinRoot, fakeInspector, fakeHealth, fakeWim);
+
+        Guid winPartGuid = snapWithoutBootUsb.Disks.First(d => d.DiskNumber == 0).Partitions.First(p => p.PartitionNumber == 2).UniqueGuid!.Value;
+        OnlineBackupResult result = await coordinator.ExecuteOfflineBackupAsync(new OfflineBackupRequest
+        {
+            BootSource = detachedBoot,
+            SourceDiskNumber = 0,
+            SourceWindowsPartitionGuid = winPartGuid,
+            TargetRootDirectory = targetBackupDir,
+            IncludeEspImage = false,
+            IncludeSeparateWinReImage = false,
+            AcknowledgeSamePhysicalDiskRisk = true
+        }, cancellationToken: ct);
+
+        Assert.Equal(CaptureMethod.Offline, result.Manifest.Capture.Method);
+        Assert.Equal(1, fakeWim.CaptureCalls);
+    }
+
+    [Fact]
+    public void WinPeStartupInspector_RebindsLiveBootSource_WhenUsbUnplugged_HddReusesDiskNumber_AndUsbReinsertedAtNewPort()
+    {
+        const long gib = 1024L * 1024 * 1024;
+        var ssd0 = new DiskInfo
+        {
+            DiskNumber = 0,
+            DeviceInstanceId = @"SCSI\DISK\SSD0",
+            UniqueId = "SSD-INTERNAL-0",
+            Model = "Internal NVMe",
+            PartitionStyle = PartitionStyle.Gpt,
+            SizeBytes = 512 * gib,
+            LogicalSectorSize = 512,
+            PhysicalSectorSize = 4096,
+            BusType = StorageBusType.Nvme,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = false,
+            IsBoot = false,
+            Partitions = []
+        };
+        var usbAt1 = new DiskInfo
+        {
+            DiskNumber = 1,
+            DeviceInstanceId = @"USBSTOR\DISK\RESCUE-USB-1",
+            UniqueId = "USB-RESCUE-SN-001",
+            Model = "SysBack Rescue USB",
+            PartitionStyle = PartitionStyle.Mbr,
+            SizeBytes = 32 * gib,
+            LogicalSectorSize = 512,
+            PhysicalSectorSize = 512,
+            BusType = StorageBusType.Usb,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = false,
+            IsBoot = true,
+            Partitions = []
+        };
+
+        var startupSnap = new DeviceSnapshot
+        {
+            EnumerationId = Guid.NewGuid(),
+            EnumeratedUtc = DateTimeOffset.UtcNow,
+            Disks = [ssd0, usbAt1],
+            Volumes = []
+        };
+
+        var initialReport = new WinPeStartupReport
+        {
+            BootSource = BootSourceResolution.UniquePhysicalDisk(1, bootMediaId: "MEDIA-001"),
+            IsWinPe = true,
+            IsX64 = true,
+            IsUefiBoot = true,
+            MeetsMemoryAndScratchThresholds = true,
+            HasRequiredRuntimeDependencies = true,
+            TotalPhysicalRamMiB = 8192,
+            AvailablePhysicalRamMiB = 6000,
+            XDriveFreeMiB = 400,
+            ProtectedBootSourceSummary = "initial",
+            WriteDisabledUserReason = null,
+            TechnicalEnvironmentSummary = "ok"
+        };
+
+        // 1. Bind startup hardware identity (UniqueId & DeviceInstanceId)
+        WinPeStartupReport bound = WinPeStartupInspector.BindStartupHardwareIdentity(initialReport, startupSnap);
+        Assert.Equal("USB-RESCUE-SN-001", bound.BootSource.BootDiskUniqueId);
+        Assert.True(bound.BootSource.IsDiskProtectedBootMedia(usbAt1));
+
+        // 2. Unplug rescue USB & plug in external HDD that reuses DiskNumber = 1!
+        var externalHddReusingDisk1 = usbAt1 with
+        {
+            DiskNumber = 1,
+            DeviceInstanceId = @"USBSTOR\DISK\EXT-HDD-1",
+            UniqueId = "HDD-EXTERNAL-SN-999",
+            Model = "WD Elements 2TB",
+            SizeBytes = 2000 * gib,
+            IsBoot = false
+        };
+        var snapAfterSwap = startupSnap with { Disks = [ssd0, externalHddReusingDisk1] };
+
+        WinPeStartupReport afterUnplug = WinPeStartupInspector.RefreshForLiveHardware(bound, snapAfterSwap, liveCandidateVolumes: []);
+        Assert.Equal(BootSourceKind.DetachedAfterRamdiskBoot, afterUnplug.BootSource.Kind);
+        Assert.True(afterUnplug.CanExecuteRecoveryWrites);
+        Assert.False(afterUnplug.BootSource.IsDiskProtectedBootMedia(externalHddReusingDisk1));
+        Assert.False(afterUnplug.BootSource.IsDiskProtectedBootMedia(ssd0));
+
+        // 3. Re-insert rescue USB into another port -> assigned DiskNumber = 2 -> automatically re-protected!
+        var usbReinsertedAt2 = usbAt1 with { DiskNumber = 2 };
+        var snapReinserted = startupSnap with { Disks = [ssd0, externalHddReusingDisk1, usbReinsertedAt2] };
+        RawBootCandidateVolume liveMarkerOnDisk2 = new(
+            Guid.NewGuid(),
+            @"\\?\Volume{11111111-1111-1111-1111-111111111111}\",
+            [@"F:\"],
+            IsOpticalDrive: false,
+            HasValidMediaMarker: true,
+            MediaId: "MEDIA-001",
+            HasBootWim: true,
+            DiskNumbers: [2]);
+
+        WinPeStartupReport afterReinsert = WinPeStartupInspector.RefreshForLiveHardware(bound, snapReinserted, liveCandidateVolumes: [liveMarkerOnDisk2]);
+        Assert.Equal(BootSourceKind.PhysicalDisk, afterReinsert.BootSource.Kind);
+        Assert.Equal(2, afterReinsert.BootSource.BootDiskNumber);
+        Assert.True(afterReinsert.BootSource.IsDiskProtectedBootMedia(usbReinsertedAt2));
+        Assert.False(afterReinsert.BootSource.IsDiskProtectedBootMedia(externalHddReusingDisk1));
+
+        // 4. UnknownOrAmbiguous startup must NEVER unlock writes after refresh
+        WinPeStartupReport unknownStart = initialReport with
+        {
+            BootSource = BootSourceResolution.UnknownOrAmbiguous("missing-marker")
+        };
+        WinPeStartupReport unknownRefreshed = WinPeStartupInspector.RefreshForLiveHardware(unknownStart, snapAfterSwap, liveCandidateVolumes: []);
+        Assert.Equal(BootSourceKind.UnknownOrAmbiguous, unknownRefreshed.BootSource.Kind);
+        Assert.False(unknownRefreshed.CanExecuteRecoveryWrites);
+    }
+
+    [Fact]
+    public void ProtectedFileAccess_ReadsRegularFile_AndBackupErrorPreservesWin32NativeCode()
+    {
+        string sample = Path.Combine(_sandboxRoot, "hiberfil.sys");
+        File.WriteAllBytes(sample, [0, 0, 0, 0, 1, 2, 3, 4]);
+
+        Assert.True(ProtectedFileAccess.TryOpenReadBackupSemantics(
+            sample,
+            denyConcurrentWriters: false,
+            out FileStream? fs,
+            out bool isReparse,
+            out long len,
+            out int err));
+        using (fs!)
+        {
+            Assert.False(isReparse);
+            Assert.Equal(8, len);
+            Assert.Equal(0, err);
+        }
+
+        // Non-existent file returns false with Win32 error 2 (does not throw)
+        string missing = Path.Combine(_sandboxRoot, "missing-hiberfil.sys");
+        Assert.False(ProtectedFileAccess.TryOpenReadBackupSemantics(
+            missing,
+            denyConcurrentWriters: false,
+            out FileStream? missingStream,
+            out _,
+            out _,
+            out int missingErr));
+        Assert.Null(missingStream);
+        Assert.Equal(2, missingErr);
+
+        // Verify VerifyNotHibernatedOrFastStartupOrThrow preserves Win32 NativeErrorCode & inner message when truly locked
+        using (var exclusiveLock = new FileStream(sample, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            SysBackException lockedEx = Assert.Throws<SysBackException>(() =>
+                OfflineBackupCoordinator.VerifyNotHibernatedOrFastStartupOrThrow(_sandboxRoot));
+            Assert.Equal(SysBackErrorId.VolumeInUse, lockedEx.Error.Id);
+            Assert.Equal(32, lockedEx.Error.NativeErrorCode); // ERROR_SHARING_VIOLATION
+            Assert.Contains("32", lockedEx.Error.Detail, StringComparison.Ordinal);
+        }
+
+        // Verify FileBackedOperationJournal.CheckBackingMediumOrDegrade keeps healthy local file active
+        string jPath = Path.Combine(_sandboxRoot, "session.jsonl");
+        using FileBackedOperationJournal journal = FileBackedOperationJournal.CreateWithMemoryFallback(
+            jPath,
+            plan: null,
+            logVolumeExtents: [new VolumeDiskExtent { DiskNumber = 99, OffsetBytes = 0, LengthBytes = 1024 }],
+            isLogVolumeReadOnly: false);
+        Assert.False(journal.IsDegradedToMemory);
+        Assert.False(journal.CheckBackingMediumOrDegrade());
+    }
+
+    [Fact]
+    public void HiddenSystemPartition_RecognizesMbrSysBackPeBootVolume_WhileKeepingSysBackDataBrowsable()
+    {
+        const long mib = 1024L * 1024;
+        const long gib = 1024L * mib;
+
+        var usbDisk = new DiskInfo
+        {
+            DiskNumber = 2,
+            UniqueId = "USB-RESCUE-002",
+            PartitionStyle = PartitionStyle.Mbr,
+            SizeBytes = 32 * gib,
+            LogicalSectorSize = 512,
+            PhysicalSectorSize = 512,
+            BusType = StorageBusType.Usb,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = false,
+            IsBoot = false,
+            Partitions =
+            [
+                new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 1 * gib, IsReadOnly = false },
+                new PartitionInfo { PartitionNumber = 2, OffsetBytes = (1 * gib) + (1 * mib), LengthBytes = 30 * gib, IsReadOnly = false }
+            ]
+        };
+
+        var peBootVol = new VolumeInfo
+        {
+            VolumeGuid = Guid.NewGuid(),
+            VolumePath = @"\\?\Volume{aaaaaaaa-0000-0000-0000-111111111111}\",
+            MountPoints = [],
+            FileSystem = "FAT32",
+            Label = "SYSBACK_PE",
+            SizeBytes = 1 * gib,
+            FreeBytes = 350 * mib,
+            IsReadOnly = false,
+            IsOffline = false,
+            BitLockerState = BitLockerState.NotEncrypted,
+            DiskExtents = [new VolumeDiskExtent { DiskNumber = 2, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 1 * gib }]
+        };
+
+        var dataVol = new VolumeInfo
+        {
+            VolumeGuid = Guid.NewGuid(),
+            VolumePath = @"\\?\Volume{aaaaaaaa-0000-0000-0000-222222222222}\",
+            DriveLetter = 'G',
+            MountPoints = [@"G:\"],
+            FileSystem = "NTFS",
+            Label = "SYSBACK_DATA",
+            SizeBytes = 30 * gib,
+            FreeBytes = 28 * gib,
+            IsReadOnly = false,
+            IsOffline = false,
+            BitLockerState = BitLockerState.NotEncrypted,
+            DiskExtents = [new VolumeDiskExtent { DiskNumber = 2, PartitionNumber = 2, OffsetBytes = (1 * gib) + (1 * mib), LengthBytes = 30 * gib }]
+        };
+
+        var snap = new DeviceSnapshot
+        {
+            EnumerationId = Guid.NewGuid(),
+            EnumeratedUtc = DateTimeOffset.UtcNow,
+            Disks = [usbDisk],
+            Volumes = [peBootVol, dataVol]
+        };
+
+        Assert.True(TemporaryVolumeMountManager.IsHiddenSystemPartition(peBootVol, snap));
+        Assert.False(TemporaryVolumeMountManager.IsHiddenSystemPartition(dataVol, snap));
+    }
+
+    [Fact]
+    public void SelectAssociatedWinRePartition_WhenDiskHasStalePreWindowsAndActivePostWindowsRecovery_PicksPostWindowsPartition()
+    {
+        const long mib = 1024L * 1024;
+        const long gib = 1024L * mib;
+
+        var stalePreWinRe = new PartitionInfo
+        {
+            PartitionNumber = 1,
+            TypeGuid = BackupSharedPipeline.WinRePartitionTypeGuid,
+            UniqueGuid = Guid.Parse("11111111-1111-1111-1111-000000000001"),
+            OffsetBytes = 1 * mib,
+            LengthBytes = 450 * mib,
+            IsReadOnly = false
+        };
+
+        var winPart = new PartitionInfo
+        {
+            PartitionNumber = 3,
+            TypeGuid = LayoutConstants.GptBasicDataTypeGuid,
+            UniqueGuid = Guid.Parse("11111111-1111-1111-1111-000000000003"),
+            OffsetBytes = 600 * mib,
+            LengthBytes = 100 * gib,
+            IsReadOnly = false
+        };
+
+        var activePostWinRe = new PartitionInfo
+        {
+            PartitionNumber = 4,
+            TypeGuid = BackupSharedPipeline.WinRePartitionTypeGuid,
+            UniqueGuid = Guid.Parse("11111111-1111-1111-1111-000000000004"),
+            OffsetBytes = (100 * gib) + (700 * mib),
+            LengthBytes = 900 * mib,
+            IsReadOnly = false
+        };
+
+        var disk = new DiskInfo
+        {
+            DiskNumber = 0,
+            UniqueId = "NVME-UPGRADED-0",
+            PartitionStyle = PartitionStyle.Gpt,
+            SizeBytes = 200 * gib,
+            LogicalSectorSize = 512,
+            PhysicalSectorSize = 4096,
+            BusType = StorageBusType.Nvme,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = true,
+            IsBoot = true,
+            Partitions = [stalePreWinRe, winPart, activePostWinRe]
+        };
+
+        PartitionInfo? selected = BackupSharedPipeline.SelectAssociatedWinRePartition(disk, winPart);
+        Assert.NotNull(selected);
+        Assert.Equal(activePostWinRe.UniqueGuid, selected!.UniqueGuid);
+    }
+
+    [Fact]
+    public async Task DoubleBufferedWimCommitAndHash_MultiChunk35MiB_MatchesExactSha256AndRecognizesUaspUsbDisks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        var uaspUsbDisk = new DiskInfo
+        {
+            DiskNumber = 2,
+            UniqueId = "UASP-ENCLOSURE-2",
+            DeviceInstanceId = @"USBSTOR\DISK&VEN_REALTEK&PROD_RTL9210\123456",
+            PartitionStyle = PartitionStyle.Gpt,
+            SizeBytes = 500L * 1024 * 1024 * 1024,
+            BusType = StorageBusType.Scsi,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = false,
+            IsBoot = false,
+            Partitions = []
+        };
+        var internalNvmeDisk = new DiskInfo
+        {
+            DiskNumber = 0,
+            UniqueId = "INTERNAL-NVME-0",
+            DeviceInstanceId = @"SCSI\DISK&VEN_NVME&PROD_SAMSUNG\4&1111",
+            PartitionStyle = PartitionStyle.Gpt,
+            SizeBytes = 500L * 1024 * 1024 * 1024,
+            BusType = StorageBusType.Nvme,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = true,
+            IsBoot = true,
+            Partitions = []
+        };
+
+        Assert.True(BackupSharedPipeline.IsExternalOrUsbBackedDisk(uaspUsbDisk));
+        Assert.False(BackupSharedPipeline.IsExternalOrUsbBackedDisk(internalNvmeDisk));
+
+        Guid opId = Guid.NewGuid();
+        string stageRoot = Path.Combine(_sandboxRoot, "SysBackTemp", $".wimstage_{opId:N}");
+        string tempSub = Path.Combine(stageRoot, ".wimtemp");
+        string targetPartial = Path.Combine(_sandboxRoot, "MultiChunkTarget.partial");
+        Directory.CreateDirectory(tempSub);
+        Directory.CreateDirectory(targetPartial);
+
+        string marker = Path.Combine(stageRoot, $".sysback-session-{opId:N}");
+        await File.WriteAllTextAsync(marker, opId.ToString("D"), Encoding.ASCII, ct);
+
+        string stagedWim = Path.Combine(stageRoot, "multi.wim");
+        string finalWim = Path.Combine(targetPartial, "multi.wim");
+
+        // 35 MiB spans 3 chunks (16 MiB + 16 MiB + 3 MiB) to exercise double-buffered ping-pong read/write/hash overlap
+        byte[] payload = new byte[35 * 1024 * 1024];
+        new Random(20261231).NextBytes(payload);
+        "MSWIM\0\0\0"u8.CopyTo(payload);
+        string expectedSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+        await File.WriteAllBytesAsync(stagedWim, payload, ct);
+
+        var resolver = new WindowsFileIdentityResolver();
+        var pipeline = new BackupSharedPipeline(resolver, new BackupRepository(new FakeOfflineCaptureWimEngine(), resolver));
+
+        var alloc = new WimStagingAllocation(
+            CaptureWimPath: stagedWim,
+            FinalPartialWimPath: finalWim,
+            WimTempDirectory: tempSub,
+            ExternalWorkspaceDirectory: stageRoot,
+            ExternalSessionMarkerPath: marker,
+            IsStagedOnFastLocalVolume: true);
+
+        var (committedSize, committedSha, _) = await pipeline.CommitStagedWimAndComputeSha256Async(
+            alloc,
+            opId,
+            onPercent: null,
+            ct);
+
+        Assert.Equal(payload.LongLength, committedSize);
+        Assert.Equal(expectedSha, committedSha);
+        Assert.False(Directory.Exists(stageRoot));
+        Assert.True(File.Exists(finalWim));
+
+        var (directSize, directSha, _) = await pipeline.ComputeLockedWimSizeSha256AndIdentityAsync(
+            finalWim,
+            onPercent: null,
+            ct);
+        Assert.Equal(payload.LongLength, directSize);
+        Assert.Equal(expectedSha, directSha);
     }
 
     private static bool IsVssRelatedType(Type type)
@@ -630,6 +1075,182 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
         return (snap, BootSourceResolution.UniquePhysicalDisk(9), mountedWinRoot, targetBackupDir);
     }
 
+    [Fact]
+    public async Task AllocateOptimalWimTempDirectory_WhenTargetIsUsbAndFastInternalVolumeMounted_OffloadsScratchAndCleansUp()
+    {
+        const long mib = 1024L * 1024;
+        const long gib = 1024L * mib;
+        string sandbox = Path.Combine(Path.GetTempPath(), "SysBack_OptTemp_" + Guid.NewGuid().ToString("N")[..8]);
+        string partialDir = Path.Combine(sandbox, "UsbBackup.partial");
+        string fastLocalMountRoot = Path.Combine(sandbox, "FastNvmeMount") + Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(partialDir);
+        Directory.CreateDirectory(fastLocalMountRoot);
+
+        try
+        {
+            var srcDisk = new DiskInfo
+            {
+                DiskNumber = 0,
+                UniqueId = "NVME-0",
+                Model = "NVMe SSD",
+                PartitionStyle = PartitionStyle.Gpt,
+                SizeBytes = 500 * gib,
+                BusType = StorageBusType.Nvme,
+                IsDynamic = false,
+                IsStorageSpaces = false,
+                IsVirtual = false,
+                IsReadOnly = false,
+                IsOffline = false,
+                IsSystem = true,
+                IsBoot = true,
+                Partitions =
+                [
+                    new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 100 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, UniqueGuid = Guid.NewGuid(), IsReadOnly = false },
+                    new PartitionInfo { PartitionNumber = 2, OffsetBytes = 101 * gib, LengthBytes = 300 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, UniqueGuid = Guid.NewGuid(), IsReadOnly = false }
+                ]
+            };
+            var usbDisk = new DiskInfo
+            {
+                DiskNumber = 1,
+                UniqueId = "USB-HDD-1",
+                Model = "Portable HDD",
+                PartitionStyle = PartitionStyle.Gpt,
+                SizeBytes = 1000 * gib,
+                BusType = StorageBusType.Usb,
+                IsDynamic = false,
+                IsStorageSpaces = false,
+                IsVirtual = false,
+                IsReadOnly = false,
+                IsOffline = false,
+                IsSystem = false,
+                IsBoot = false,
+                Partitions =
+                [
+                    new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 999 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, UniqueGuid = Guid.NewGuid(), IsReadOnly = false }
+                ]
+            };
+
+            var srcWinVol = new VolumeInfo
+            {
+                VolumeGuid = Guid.NewGuid(),
+                DriveLetter = 'C',
+                MountPoints = [@"C:\"],
+                FileSystem = "NTFS",
+                SizeBytes = 100 * gib,
+                FreeBytes = 40 * gib,
+                IsReadOnly = false,
+                IsOffline = false,
+                BitLockerState = BitLockerState.NotEncrypted,
+                DiskExtents = [new VolumeDiskExtent { DiskNumber = 0, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 100 * gib }]
+            };
+            var fastLocalDataVol = new VolumeInfo
+            {
+                VolumeGuid = Guid.NewGuid(),
+                DriveLetter = null,
+                MountPoints = [fastLocalMountRoot],
+                FileSystem = "NTFS",
+                SizeBytes = 300 * gib,
+                FreeBytes = 200 * gib,
+                IsReadOnly = false,
+                IsOffline = false,
+                BitLockerState = BitLockerState.NotEncrypted,
+                DiskExtents = [new VolumeDiskExtent { DiskNumber = 0, PartitionNumber = 2, OffsetBytes = 101 * gib, LengthBytes = 300 * gib }]
+            };
+            var usbTargetVol = new VolumeInfo
+            {
+                VolumeGuid = Guid.NewGuid(),
+                DriveLetter = 'G',
+                MountPoints = [@"G:\"],
+                FileSystem = "NTFS",
+                SizeBytes = 999 * gib,
+                FreeBytes = 800 * gib,
+                IsReadOnly = false,
+                IsOffline = false,
+                BitLockerState = BitLockerState.NotEncrypted,
+                DiskExtents = [new VolumeDiskExtent { DiskNumber = 1, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 999 * gib }]
+            };
+
+            var snap = new DeviceSnapshot
+            {
+                EnumerationId = Guid.NewGuid(),
+                EnumeratedUtc = DateTimeOffset.UtcNow,
+                Disks = [srcDisk, usbDisk],
+                Volumes = [srcWinVol, fastLocalDataVol, usbTargetVol]
+            };
+
+            var preflight = new BackupPreflightReport
+            {
+                SourceDisk = srcDisk,
+                SourceWindowsPartition = srcDisk.Partitions[0],
+                SourceWindowsVolume = srcWinVol,
+                TargetVolume = usbTargetVol,
+                IsSamePhysicalDiskAsSource = false,
+                SourceEncryption = SourceEncryptionState.NotEncrypted,
+                SeparateWinReOnlyExistsOnDedicatedPartition = false,
+                SpaceEstimate = new BackupSpaceEstimate
+                {
+                    SelectedSourceUsedBytes = 60 * gib,
+                    TemporaryAndSafetyReserveBytes = 6 * gib,
+                    TotalRequiredBytes = 66 * gib,
+                    TargetAvailableFreeBytes = 800 * gib
+                }
+            };
+
+            Guid opId = Guid.NewGuid();
+            (string wimTempDir, string? marker) = BackupSharedPipeline.AllocateOptimalWimTempDirectory(snap, preflight, partialDir, opId);
+
+            Assert.StartsWith(fastLocalMountRoot, wimTempDir, StringComparison.OrdinalIgnoreCase);
+            Assert.NotNull(marker);
+            Assert.True(Directory.Exists(wimTempDir));
+            Assert.True(File.Exists(marker!));
+
+            BackupSharedPipeline.TryCleanupExternalWimTempDirectory(wimTempDir, marker, opId);
+            Assert.False(Directory.Exists(wimTempDir));
+            Assert.False(Directory.Exists(Path.Combine(fastLocalMountRoot, "SysBackTemp")));
+
+            // Verify Full Local SSD WIM Staging + Single-Pass Stream Copy & Simultaneous SHA-256 Hashing:
+            Guid stageOpId = Guid.NewGuid();
+            WimStagingAllocation stagePlan = BackupSharedPipeline.AllocateOptimalWimStagingPlan(
+                snap,
+                preflight,
+                partialDir,
+                "SysBack_StageTest",
+                stageOpId);
+
+            Assert.True(stagePlan.IsStagedOnFastLocalVolume);
+            Assert.StartsWith(fastLocalMountRoot, stagePlan.CaptureWimPath, StringComparison.OrdinalIgnoreCase);
+            Assert.NotEqual(stagePlan.FinalPartialWimPath, stagePlan.CaptureWimPath);
+
+            // Simulate WIM capture writing 128 KB to fast local SSD stage path
+            byte[] stagedPayload = new byte[131072];
+            "MSWIM\0\0\0"u8.CopyTo(stagedPayload);
+            RandomNumberGenerator.Fill(stagedPayload.AsSpan(8));
+            File.WriteAllBytes(stagePlan.CaptureWimPath, stagedPayload);
+            string expectedSha = Convert.ToHexString(SHA256.HashData(stagedPayload)).ToLowerInvariant();
+
+            var resolver = new WindowsFileIdentityResolver();
+            var repo = new BackupRepository(new FakeOfflineCaptureWimEngine(), resolver);
+            var pipeline = new BackupSharedPipeline(resolver, repo);
+
+            var (copiedBytes, actualSha, copiedIdentity) = await pipeline
+                .CommitStagedWimAndComputeSha256Async(stagePlan, stageOpId, onPercent: null, TestContext.Current.CancellationToken);
+
+            Assert.Equal(stagedPayload.Length, copiedBytes);
+            Assert.Equal(expectedSha, actualSha);
+            Assert.Equal(stagedPayload.Length, copiedIdentity.FileSizeBytes);
+            Assert.True(File.Exists(stagePlan.FinalPartialWimPath));
+            Assert.False(File.Exists(stagePlan.CaptureWimPath));
+            Assert.False(Directory.Exists(Path.Combine(fastLocalMountRoot, "SysBackTemp")));
+        }
+        finally
+        {
+            if (Directory.Exists(sandbox))
+            {
+                Directory.Delete(sandbox, recursive: true);
+            }
+        }
+    }
+
     private sealed class FixedEnumerator(DeviceSnapshot snap) : IDeviceEnumerator
     {
         public DeviceSnapshot Enumerate(CancellationToken cancellationToken = default) => snap;
@@ -686,12 +1307,17 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
     private sealed class FakeOfflineCaptureWimEngine : IWimEngine
     {
         private readonly List<WimImageInfo> _captured = [];
+        private WimCompression _lastCompression = WimCompression.Xpress;
 
         public int CaptureCalls { get; private set; }
+        public WimCompression LastCapturedCompression => _lastCompression;
+        public string? LastTemporaryPath { get; private set; }
 
         public Task<WimImageInfo> CaptureImageAsync(WimCaptureRequest request, IProgress<WimProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             CaptureCalls++;
+            _lastCompression = request.Compression;
+            LastTemporaryPath = request.TemporaryPath;
             _captured.Clear();
             byte[] fakeWim = new byte[4096];
             RandomNumberGenerator.Fill(fakeWim);
@@ -729,7 +1355,7 @@ public sealed class OfflineBackupCoordinatorTests : IDisposable
             {
                 WimPath = wimPath,
                 FileSizeBytes = new FileInfo(wimPath).Length,
-                Compression = WimCompression.Lzx,
+                Compression = _lastCompression,
                 Images = _captured.ToArray()
             });
 

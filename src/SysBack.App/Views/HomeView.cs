@@ -7,20 +7,18 @@ using SysBack.UI.Controls;
 namespace SysBack.App.Views;
 
 /// <summary>
-/// A0 Windows 端三入口首页（对照文生图原型图 1 重构；PLAN.md §1.4、§1.5、TASKS.md T24）。
-/// 采用固定视口无滚动条现代卡片式布局：顶部品牌盾牌与状态胶囊、简洁提醒横幅、三张带矢量图标的功能卡片及底部只读安全承诺栏。
+/// A0 Windows 端极简图标化三入口首页（对照设计稿 01-app-home.jpg 重构；PLAN.md §1.4、§1.5、TASKS.md T24）。
+/// 主画面仅保留图标、状态胶囊与三张大图标磁贴按钮，所有详细说明通过鼠标悬停与键盘聚焦浮层展示。
 /// </summary>
 public sealed class HomeView : UserControl
 {
-    private readonly PillLabel _readinessPill;
-    private readonly ModernCardPanel _mediaWarningBanner;
-    private readonly Label _unverifiedMediaLabel;
+    private readonly StatusPillControl _readinessPill;
+    private readonly StatusPillControl _unverifiedMediaPill;
     private readonly ModernCardPanel _noticeBannerPanel;
     private readonly Label _noticeBannerLabel;
-    private readonly ModernCardPanel _backupCard;
-    private readonly ModernCardPanel _mediaCard;
-    private readonly ModernButton _backupBtn;
-    private readonly ModernButton _mediaBtn;
+    private readonly IconActionTileButton _backupTile;
+    private readonly IconActionTileButton _mediaTile;
+    private readonly IconActionTileButton _manageTile;
 
     public HomeView(string? versionTag = null)
     {
@@ -28,127 +26,107 @@ public sealed class HomeView : UserControl
         Dock = DockStyle.Fill;
         AutoScroll = true;
         BackColor = UiTheme.CanvasBack;
-        Padding = new Padding(28, 20, 28, 16);
+        Padding = new Padding(28, 22, 28, 18);
         UiLayoutHelper.AttachAutoScrollReflow(this);
 
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Fill,
             BackColor = Color.Transparent,
             ColumnCount = 1,
-            RowCount = 7
+            RowCount = 5
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        for (int i = 0; i < 7; i++)
-        {
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        }
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Hero Header
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Status Pills Row
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Optional Inline Notice
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // 3 Big Icon Tiles
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Minimal Footer
 
-        // 1. Hero Header Row (Brand Shield+Drive Icon + Title + Status Pill + Version Pill)
+        // 1. Slim Brand Header
         var heroHeader = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
-            ColumnCount = 4,
+            ColumnCount = 3,
             RowCount = 1,
-            Margin = new Padding(0, 0, 0, 14)
+            Margin = new Padding(0, 0, 0, 12)
         };
         heroHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         heroHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         heroHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        heroHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         heroHeader.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var brandIcon = new FeatureIconBadge(FeatureIconKind.BrandShieldDrive, size: 52)
+        var brandIcon = new FeatureIconBadge(FeatureIconKind.BrandShieldDrive, size: 44)
         {
-            Margin = new Padding(0, 0, 14, 0),
+            Margin = new Padding(0, 0, 12, 0),
             Anchor = AnchorStyles.Left
         };
 
-        var titleStack = new TableLayoutPanel
+        var titleLabel = new Label
         {
-            Dock = DockStyle.Top,
             AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 2,
             Anchor = AnchorStyles.Left,
-            Margin = Padding.Empty
-        };
-        titleStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        titleStack.Controls.Add(new Label
-        {
-            AutoSize = true,
             Font = new Font(Font.FontFamily, Font.Size * 1.45f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             Text = "电脑系统备份与恢复",
-            Margin = new Padding(0, 0, 0, 2)
-        }, 0, 0);
-
-        titleStack.Controls.Add(new Label
-        {
-            AutoSize = true,
-            ForeColor = UiTheme.TextSecondary,
-            Text = "平时一键保存好用的系统，电脑进不去桌面或换新硬盘时插上 U 盘即可救回",
             Margin = Padding.Empty
-        }, 0, 1);
-
-        _readinessPill = new PillLabel(
-            $"[!] {UiTerminologyCatalog.AppStatusNoBackupNoMedia}",
-            UiTheme.WarnBannerBack,
-            UiTheme.WarnBannerBorder,
-            UiTheme.WarnBannerFore)
-        {
-            Anchor = AnchorStyles.Right,
-            Margin = new Padding(8, 0, 8, 0)
         };
 
-        var versionPill = new PillLabel(
+        var versionPill = new StatusPillControl(
             string.IsNullOrWhiteSpace(versionTag) ? "v1.0.0" : versionTag.Trim(),
-            Color.FromArgb(226, 232, 240),
-            null,
-            UiTheme.TextSecondary)
+            StatusPillTone.Neutral)
         {
             Anchor = AnchorStyles.Right,
             Margin = Padding.Empty
         };
 
         heroHeader.Controls.Add(brandIcon, 0, 0);
-        heroHeader.Controls.Add(titleStack, 1, 0);
-        heroHeader.Controls.Add(_readinessPill, 2, 0);
-        heroHeader.Controls.Add(versionPill, 3, 0);
+        heroHeader.Controls.Add(titleLabel, 1, 0);
+        heroHeader.Controls.Add(versionPill, 2, 0);
 
-        // 2. Concise rounded media-verification reminder strip (TASKS.md T24)
-        _mediaWarningBanner = new ModernCardPanel
+        // 2. Compact Status Pill Strip (detailed explanations on hover)
+        var statusStrip = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 8,
-            CardFillColor = UiTheme.WarnBannerBack,
-            BorderColor = UiTheme.WarnBannerBorder,
-            LeftAccentColor = UiTheme.AmberAccent,
-            Padding = new Padding(18, 8, 14, 8),
-            Margin = new Padding(0, 0, 0, 12)
-        };
-        _unverifiedMediaLabel = new Label
-        {
-            AutoSize = true,
-            ForeColor = UiTheme.WarnBannerFore,
             BackColor = Color.Transparent,
-            Text = $"[!] {UiTerminologyCatalog.AppStatusMediaUnverified}：做好救援 U 盘后，建议重启试用一次“先检查，不改动硬盘”确保关键时刻可用。"
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 14)
         };
-        _mediaWarningBanner.Controls.Add(_unverifiedMediaLabel);
 
-        // 3. Optional inline notice banner (e.g. UAC elevation canceled)
+        _readinessPill = new StatusPillControl(
+            "[!] 尚未创建系统备份",
+            StatusPillTone.Warning,
+            UiTerminologyCatalog.AppStatusNoBackupNoMedia)
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        };
+
+        var offlineRecommendPill = new StatusPillControl(
+            "★ 优先推荐：救援 U 盘离线备份",
+            StatusPillTone.Brand,
+            "强烈建议先制作救援 U 盘并重启进入纯净救援环境执行“离线备份”：系统未运行时无后台程序与杀毒软件干扰，打包更干净彻底，同时备好救机启动盘。")
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        };
+
+        _unverifiedMediaPill = new StatusPillControl(
+            $"[!] {UiTerminologyCatalog.AppStatusMediaUnverified}",
+            StatusPillTone.Warning,
+            "电脑无法开机时必须依靠救援 U 盘启动恢复；做好救援 U 盘后建议重启直接执行纯净离线备份，或在“更多工具”中运行只读演练检测。")
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        };
+
+        statusStrip.Controls.Add(offlineRecommendPill);
+        statusStrip.Controls.Add(_readinessPill);
+        statusStrip.Controls.Add(_unverifiedMediaPill);
+
+        // 3. Optional inline notice (e.g. UAC elevation canceled)
         _noticeBannerPanel = new ModernCardPanel
         {
             Dock = DockStyle.Top,
@@ -159,7 +137,7 @@ public sealed class HomeView : UserControl
             BorderColor = UiTheme.CardHoverBorder,
             LeftAccentColor = UiTheme.BrandAccent,
             Padding = new Padding(14, 8, 14, 8),
-            Margin = new Padding(0, 0, 0, 10),
+            Margin = new Padding(0, 0, 0, 12),
             Visible = false
         };
         _noticeBannerLabel = new Label
@@ -171,79 +149,86 @@ public sealed class HomeView : UserControl
         };
         _noticeBannerPanel.Controls.Add(_noticeBannerLabel);
 
-        // 4. Three Feature Action Cards (Prototype 1)
-        _backupBtn = new ModernButton(ModernButtonKind.Primary)
+        // 4. Three Symmetrical Large Icon-Button Tiles (Design 01-app-home.jpg)
+        var tilesGrid = new TableLayoutPanel
         {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(118, 38),
-            Text = "立即备份(&1)",
+            Dock = DockStyle.Fill,
+            BackColor = Color.Transparent,
+            ColumnCount = 3,
+            RowCount = 1,
+            Margin = new Padding(0, 8, 0, 16)
+        };
+        tilesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        tilesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+        tilesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        tilesGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        _backupTile = new IconActionTileButton(
+            FeatureIconKind.ShieldCheck,
+            $"{UiTerminologyCatalog.AppHomeEntryBackup}(&1)",
+            "在线热备份：无需关机直接备份当前运行中的 Windows；若追求最纯净彻底的系统镜像，建议优先使用右侧“制作救援 U 盘”启动后执行离线备份。")
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 6, 12, 6),
+            IsRecommended = false,
+            BadgeText = "在线热备",
+            BadgeTone = StatusPillTone.Neutral,
             TabIndex = 0
         };
-        _mediaBtn = new ModernButton(ModernButtonKind.Secondary)
+
+        _mediaTile = new IconActionTileButton(
+            FeatureIconKind.UsbDrive,
+            $"{UiTerminologyCatalog.AppHomeEntryMedia}(&2)",
+            "优先推荐：制作可启动的救援 U 盘，重启后在纯净离线环境下全速备份这台电脑（无后台占用），电脑无法开机或换新硬盘时也可直接恢复。")
         {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(118, 38),
-            Text = "开始制作(&2)",
+            Dock = DockStyle.Fill,
+            Margin = new Padding(6, 6, 6, 6),
+            IsRecommended = true,
+            BadgeText = "优先推荐 · 离线备份",
+            BadgeTone = StatusPillTone.Brand,
             TabIndex = 1
         };
-        var manageBtn = new ModernButton(ModernButtonKind.Secondary)
+
+        _manageTile = new IconActionTileButton(
+            FeatureIconKind.ArchiveBox,
+            $"{UiTerminologyCatalog.AppHomeEntryManage}(&3)",
+            "无需管理员权限即可浏览已保存的备份、运行整文件完整性检查或清理旧备份。")
         {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(118, 38),
-            Text = "打开列表(&3)",
+            Dock = DockStyle.Fill,
+            Margin = new Padding(12, 6, 0, 6),
             TabIndex = 2
         };
 
-        BackupEntryButton = _backupBtn;
-        MediaEntryButton = _mediaBtn;
-        ManageEntryButton = manageBtn;
+        BackupEntryButton = _backupTile;
+        MediaEntryButton = _mediaTile;
+        ManageEntryButton = _manageTile;
 
-        _backupCard = CreateFeatureCard(
-            FeatureIconKind.ShieldCheck,
-            UiTerminologyCatalog.AppHomeEntryBackup,
-            "无需关机，把当前 Windows 系统完整存到移动硬盘",
-            _backupBtn,
-            isRecommended: true);
+        tilesGrid.Controls.Add(_backupTile, 0, 0);
+        tilesGrid.Controls.Add(_mediaTile, 1, 0);
+        tilesGrid.Controls.Add(_manageTile, 2, 0);
 
-        _mediaCard = CreateFeatureCard(
-            FeatureIconKind.UsbDrive,
-            UiTerminologyCatalog.AppHomeEntryMedia,
-            "系统进不去或换新硬盘时，插上 U 盘就能开机救回",
-            _mediaBtn,
-            isRecommended: false);
-
-        ModernCardPanel manageCard = CreateFeatureCard(
-            FeatureIconKind.ArchiveBox,
-            UiTerminologyCatalog.AppHomeEntryManage,
-            "检查已有系统备份是否完好、查看备份时间与大小",
-            manageBtn,
-            isRecommended: false);
-
-        // 5. Calm bottom reassurance footer + subtle exit button
+        // 5. Minimal Bottom Bar
         var footerBar = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Bottom,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             ColumnCount = 2,
             RowCount = 1,
-            Margin = new Padding(0, 8, 0, 0)
+            Margin = Padding.Empty
         };
         footerBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         footerBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footerBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var safetyCaption = new Label
+        var safetyPill = new StatusPillControl(
+            "✓ 只读扫描 · 双重确认",
+            StatusPillTone.Safe,
+            "首页仅做只读扫描；任何写入或清盘操作均需管理员授权与明确双重确认。")
         {
-            AutoSize = true,
             Anchor = AnchorStyles.Left,
-            ForeColor = UiTheme.TextSecondary,
-            Text = "[✓] 只读扫描硬件 · 任何改盘操作前均需双重确认",
-            Margin = new Padding(4, 6, 0, 6)
+            Margin = Padding.Empty
         };
 
         ExitButton = new ModernButton(ModernButtonKind.Subtle)
@@ -257,16 +242,14 @@ public sealed class HomeView : UserControl
             Anchor = AnchorStyles.Right
         };
 
-        footerBar.Controls.Add(safetyCaption, 0, 0);
+        footerBar.Controls.Add(safetyPill, 0, 0);
         footerBar.Controls.Add(ExitButton, 1, 0);
 
         root.Controls.Add(heroHeader, 0, 0);
-        root.Controls.Add(_mediaWarningBanner, 0, 1);
+        root.Controls.Add(statusStrip, 0, 1);
         root.Controls.Add(_noticeBannerPanel, 0, 2);
-        root.Controls.Add(_backupCard, 0, 3);
-        root.Controls.Add(_mediaCard, 0, 4);
-        root.Controls.Add(manageCard, 0, 5);
-        root.Controls.Add(footerBar, 0, 6);
+        root.Controls.Add(tilesGrid, 0, 3);
+        root.Controls.Add(footerBar, 0, 4);
 
         Controls.Add(root);
     }
@@ -289,25 +272,27 @@ public sealed class HomeView : UserControl
         {
             _readinessPill.UpdatePill(
                 "[!] 尚未创建系统备份",
-                UiTheme.WarnBannerBack,
-                UiTheme.WarnBannerBorder,
-                UiTheme.WarnBannerFore);
-            _backupCard.LeftAccentColor = UiTheme.BrandAccent;
-            _backupBtn.Kind = ModernButtonKind.Primary;
-            _mediaCard.LeftAccentColor = null;
-            _mediaBtn.Kind = ModernButtonKind.Secondary;
+                StatusPillTone.Warning,
+                UiTerminologyCatalog.AppStatusNoBackupNoMedia);
+            _backupTile.IsRecommended = false;
+            _backupTile.BadgeText = "在线热备";
+            _backupTile.BadgeTone = StatusPillTone.Neutral;
+            _mediaTile.IsRecommended = true;
+            _mediaTile.BadgeText = "优先推荐 · 离线备份";
+            _mediaTile.BadgeTone = StatusPillTone.Brand;
         }
         else
         {
             _readinessPill.UpdatePill(
                 $"[✓] 已有 {DiscoveredBackupCount} 份系统备份",
-                UiTheme.SafeBannerBack,
-                UiTheme.SafeBannerBorder,
-                UiTheme.SafeBannerFore);
-            _backupCard.LeftAccentColor = null;
-            _backupBtn.Kind = ModernButtonKind.Secondary;
-            _mediaCard.LeftAccentColor = UiTheme.BrandAccent;
-            _mediaBtn.Kind = ModernButtonKind.Primary;
+                StatusPillTone.Safe,
+                UiTerminologyCatalog.AppStatusHasBackupNoMedia);
+            _backupTile.IsRecommended = false;
+            _backupTile.BadgeText = "在线热备";
+            _backupTile.BadgeTone = StatusPillTone.Neutral;
+            _mediaTile.IsRecommended = true;
+            _mediaTile.BadgeText = "优先推荐 · 离线备份与救机";
+            _mediaTile.BadgeTone = StatusPillTone.Brand;
         }
     }
 
@@ -326,174 +311,6 @@ public sealed class HomeView : UserControl
 
     public void FocusRecommendedEntry()
     {
-        Button target = DiscoveredBackupCount > 0 ? MediaEntryButton : BackupEntryButton;
-        target.Select();
-    }
-
-    private ModernCardPanel CreateFeatureCard(
-        FeatureIconKind iconKind,
-        string title,
-        string subtitle,
-        ModernButton actionButton,
-        bool isRecommended)
-    {
-        var card = new ModernCardPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 12,
-            CardFillColor = UiTheme.CardBack,
-            BorderColor = UiTheme.CardBorder,
-            LeftAccentColor = isRecommended ? UiTheme.BrandAccent : null,
-            Padding = new Padding(20, 16, 20, 16),
-            Margin = new Padding(0, 0, 0, 12),
-            Cursor = Cursors.Hand
-        };
-
-        var row = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BackColor = Color.Transparent,
-            ColumnCount = 3,
-            RowCount = 1
-        };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        var icon = new FeatureIconBadge(iconKind, size: 48)
-        {
-            Anchor = AnchorStyles.Left,
-            Margin = new Padding(0, 0, 16, 0),
-            Cursor = Cursors.Hand
-        };
-
-        var textCol = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 2,
-            Anchor = AnchorStyles.Left,
-            Margin = new Padding(0, 2, 16, 2),
-            Cursor = Cursors.Hand
-        };
-        textCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        textCol.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        textCol.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        var titleLbl = new Label
-        {
-            AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.15f, FontStyle.Bold),
-            ForeColor = UiTheme.TextPrimary,
-            BackColor = Color.Transparent,
-            Text = title,
-            Margin = new Padding(0, 0, 0, 3),
-            Cursor = Cursors.Hand
-        };
-
-        var subLbl = new Label
-        {
-            AutoSize = true,
-            ForeColor = UiTheme.TextSecondary,
-            BackColor = Color.Transparent,
-            Text = subtitle,
-            Margin = Padding.Empty,
-            Cursor = Cursors.Hand
-        };
-
-        textCol.Controls.Add(titleLbl, 0, 0);
-        textCol.Controls.Add(subLbl, 0, 1);
-
-        actionButton.Anchor = AnchorStyles.Right;
-        row.Controls.Add(icon, 0, 0);
-        row.Controls.Add(textCol, 1, 0);
-        row.Controls.Add(actionButton, 2, 0);
-        card.Controls.Add(row);
-
-        void WireHoverAndClick(Control c)
-        {
-            if (c != actionButton)
-            {
-                c.Click += (_, _) =>
-                {
-                    if (actionButton.Enabled)
-                    {
-                        actionButton.PerformClick();
-                    }
-                };
-            }
-
-            c.MouseEnter += (_, _) => card.BorderColor = UiTheme.CardHoverBorder;
-            c.MouseLeave += (_, _) => card.BorderColor = UiTheme.CardBorder;
-            foreach (Control child in c.Controls)
-            {
-                WireHoverAndClick(child);
-            }
-        }
-
-        WireHoverAndClick(card);
-        return card;
-    }
-
-    private sealed class PillLabel : Control
-    {
-        private Color _fill;
-        private Color? _border;
-        private Color _fore;
-
-        public PillLabel(string text, Color fill, Color? border, Color fore)
-        {
-            SetStyle(
-                ControlStyles.AllPaintingInWmPaint
-                | ControlStyles.OptimizedDoubleBuffer
-                | ControlStyles.ResizeRedraw
-                | ControlStyles.UserPaint,
-                true);
-            TabStop = false;
-            Text = text;
-            _fill = fill;
-            _border = border;
-            _fore = fore;
-            RecalcSize();
-        }
-
-        public void UpdatePill(string text, Color fill, Color? border, Color fore)
-        {
-            Text = text;
-            _fill = fill;
-            _border = border;
-            _fore = fore;
-            RecalcSize();
-            Invalidate();
-        }
-
-        protected override void OnFontChanged(EventArgs e)
-        {
-            base.OnFontChanged(e);
-            RecalcSize();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            e.Graphics.Clear(UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CanvasBack));
-            using var bold = new Font(Font.FontFamily, Math.Max(8f, Font.Size * 0.9f), FontStyle.Bold);
-            var rect = new Rectangle(0, 0, Math.Max(10, Width - 1), Math.Max(10, Height - 1));
-            UiGraphics.DrawPillBadge(e.Graphics, rect, _fill, _border, Text, bold, _fore);
-        }
-
-        private void RecalcSize()
-        {
-            using var bold = new Font(Font.FontFamily, Math.Max(8f, Font.Size * 0.9f), FontStyle.Bold);
-            Size sz = TextRenderer.MeasureText(Text, bold, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-            Size = new Size(sz.Width + 24, Math.Max(28, sz.Height + 10));
-        }
+        MediaEntryButton.Select();
     }
 }

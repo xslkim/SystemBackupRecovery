@@ -88,7 +88,7 @@ public sealed class OfflineBackupCoordinator
 
         foreach (DiskInfo disk in snap.Disks.OrderBy(d => d.DiskNumber))
         {
-            if (bootSource.Kind == BootSourceKind.PhysicalDisk && bootSource.BootDiskNumber == disk.DiskNumber)
+            if (bootSource.IsDiskProtectedBootMedia(disk))
             {
                 continue;
             }
@@ -185,6 +185,8 @@ public sealed class OfflineBackupCoordinator
         Guid backupId = Guid.NewGuid();
         string? partialDir = null;
         string? sessionMarkerPath = null;
+        string? allocatedWimTempDir = null;
+        string? externalWimTempMarker = null;
 
         try
         {
@@ -193,16 +195,27 @@ public sealed class OfflineBackupCoordinator
 
             DeviceSnapshot snapshot = _deviceEnumerator.Enumerate(cancellationToken);
 
-            if (request.BootSource.Kind == BootSourceKind.PhysicalDisk &&
-                request.BootSource.BootDiskNumber == request.SourceDiskNumber)
+            // 优先按源 Windows 分区唯一 GUID 在非保护硬盘上定位（防止拔插 U 盘引起盘号漂移），再退回原盘号核对
+            DiskInfo? sourceDisk = snapshot.Disks.FirstOrDefault(d =>
+                d.DiskNumber == request.SourceDiskNumber &&
+                d.Partitions.Any(p => p.UniqueGuid == request.SourceWindowsPartitionGuid));
+
+            sourceDisk ??= snapshot.Disks.FirstOrDefault(d =>
+                d.Partitions.Any(p => p.UniqueGuid == request.SourceWindowsPartitionGuid));
+
+            sourceDisk ??= snapshot.Disks.FirstOrDefault(d => d.DiskNumber == request.SourceDiskNumber);
+
+            if (sourceDisk is null)
+            {
+                throw BackupSharedPipeline.CreateError(SysBackErrorId.DeviceIdentityChanged, "未找到指定的离线系统物理硬盘。");
+            }
+
+            if (request.BootSource.IsDiskProtectedBootMedia(sourceDisk))
             {
                 throw BackupSharedPipeline.CreateError(
                     SysBackErrorId.BootDiskConflict,
                     "不能将当前正在运行的救援 U 盘自身作为离线系统备份来源。");
             }
-
-            DiskInfo sourceDisk = snapshot.Disks.FirstOrDefault(d => d.DiskNumber == request.SourceDiskNumber)
-                ?? throw BackupSharedPipeline.CreateError(SysBackErrorId.DeviceIdentityChanged, "未找到指定的离线系统物理硬盘。");
 
             PartitionInfo sourceWinPart = sourceDisk.Partitions.FirstOrDefault(p => p.UniqueGuid == request.SourceWindowsPartitionGuid)
                 ?? throw BackupSharedPipeline.CreateError(SysBackErrorId.DeviceIdentityChanged, "未找到指定的离线 Windows 系统分区。");
@@ -244,7 +257,7 @@ public sealed class OfflineBackupCoordinator
             }
 
             // Optional separate WinRE mount for size inspection & capture
-            PartitionInfo? winRePart = sourceDisk.Partitions.FirstOrDefault(p => p.TypeGuid == BackupSharedPipeline.WinRePartitionTypeGuid);
+            PartitionInfo? winRePart = BackupSharedPipeline.SelectAssociatedWinRePartition(sourceDisk, sourceWinPart);
             VolumeInfo? winReVol = winRePart is not null ? FindSingleExtentVolume(snapshot, sourceDisk.DiskNumber, winRePart) : null;
             string? mountedWinReRoot = winReVol is not null ? SafeTryResolveMount(winReVol, sessionMounts) : null;
 
@@ -308,6 +321,11 @@ public sealed class OfflineBackupCoordinator
                 Message = $"Starting offline backup {backupId:D} of disk {sourceDisk.DiskNumber}."
             }, cancellationToken).ConfigureAwait(false);
 
+            using UsbTargetWriteCacheScope usbWriteCache = UsbTargetWriteCacheScope.TryEnableForTargetVolume(
+                snapshot,
+                preflight.SourceDisk.DiskNumber,
+                preflight.TargetVolume);
+
             DateTimeOffset nowUtc = _timeProvider.GetUtcNow();
             (string finalDir, string allocPartialDir, string stem, string marker) =
                 BackupSharedPipeline.AllocateExclusivePartialDirectory(
@@ -320,8 +338,23 @@ public sealed class OfflineBackupCoordinator
             sessionMarkerPath = marker;
             string wimPathInPartial = Path.Combine(partialDir, stem + ".wim");
             string jsonPathInPartial = Path.Combine(partialDir, stem + ".json");
-            string wimTempDir = Path.Combine(partialDir, ".wimtemp");
-            Directory.CreateDirectory(wimTempDir);
+
+            // 若目标位于 USB 移动硬盘，按需挂载本机尚未分配盘符的内置 NVMe/SATA 数据分区，以便将暂存或整包构建分流至内置高速盘
+            if (TryMountFastInternalScratchVolumesBestEffort(snapshot, preflight, sessionMounts))
+            {
+                snapshot = _deviceEnumerator.Enumerate(cancellationToken);
+            }
+
+            WimStagingAllocation staging = BackupSharedPipeline.AllocateOptimalWimStagingPlan(
+                snapshot,
+                preflight,
+                partialDir,
+                stem,
+                operationId);
+            string activeCaptureWimPath = staging.CaptureWimPath;
+            string wimTempDir = staging.WimTempDirectory;
+            allocatedWimTempDir = staging.ExternalWorkspaceDirectory;
+            externalWimTempMarker = staging.ExternalSessionMarkerPath;
 
             var manifestImages = new List<ManifestImage>();
             var imageSources = new List<ImageCaptureSource>();
@@ -331,26 +364,28 @@ public sealed class OfflineBackupCoordinator
             ReportStage(progress, BackupWorkflowStage.CapturingWindows, 15, "正在打包离线 Windows 系统分区…");
             DateTimeOffset winCapUtc = _timeProvider.GetUtcNow();
 
-            long lastOfflineSizeTick = 0;
             long cachedOfflineWimBytes = 0;
-            var winProg = new SynchronousProgress<WimProgress>(p =>
+            using var sizeSampleTimer = new Timer(_ =>
             {
-                long now = Environment.TickCount64;
-                if (now - lastOfflineSizeTick >= 600)
+                try
                 {
-                    lastOfflineSizeTick = now;
-                    try
+                    var fi = new FileInfo(activeCaptureWimPath);
+                    if (fi.Exists)
                     {
-                        cachedOfflineWimBytes = File.Exists(wimPathInPartial) ? new FileInfo(wimPathInPartial).Length : 0;
-                    }
-                    catch
-                    {
-                        // Ignore transient stat error
+                        Volatile.Write(ref cachedOfflineWimBytes, fi.Length);
                     }
                 }
+                catch
+                {
+                    // Ignore transient background stat error
+                }
+            }, null, TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(2000));
 
-                string? detail = cachedOfflineWimBytes > 1024 * 1024
-                    ? $"{p.CurrentPath} · 已写入 {(cachedOfflineWimBytes / (1024.0 * 1024.0 * 1024.0)):F2} GB"
+            var winProg = new SynchronousProgress<WimProgress>(p =>
+            {
+                long writtenBytes = Volatile.Read(ref cachedOfflineWimBytes);
+                string? detail = writtenBytes > 1024 * 1024
+                    ? $"{p.CurrentPath} · 已写入 {(writtenBytes / (1024.0 * 1024.0 * 1024.0)):F2} GB"
                     : p.CurrentPath;
 
                 int scaled = p.Percent is int pct ? 15 + (pct * 58 / 100) : 45;
@@ -360,10 +395,11 @@ public sealed class OfflineBackupCoordinator
             WimImageInfo winImg = await _wimEngine.CaptureImageAsync(new WimCaptureRequest
             {
                 SourceRootPath = mountedWinRoot,
-                WimPath = wimPathInPartial,
+                WimPath = activeCaptureWimPath,
                 TemporaryPath = wimTempDir,
                 BackupId = backupId,
-                Role = ImageRole.Windows
+                Role = ImageRole.Windows,
+                Compression = request.Compression
             }, winProg, cancellationToken).ConfigureAwait(false);
 
             // Re-verify dirty state stayed clean throughout capture
@@ -409,7 +445,7 @@ public sealed class OfflineBackupCoordinator
                 WimImageInfo espImg = await _wimEngine.AppendImageAsync(new WimAppendRequest
                 {
                     SourceRootPath = espSrcRoot,
-                    WimPath = wimPathInPartial,
+                    WimPath = activeCaptureWimPath,
                     TemporaryPath = wimTempDir,
                     BackupId = backupId,
                     Role = ImageRole.Esp
@@ -446,7 +482,7 @@ public sealed class OfflineBackupCoordinator
                 WimImageInfo reImg = await _wimEngine.AppendImageAsync(new WimAppendRequest
                 {
                     SourceRootPath = reSrcRoot,
-                    WimPath = wimPathInPartial,
+                    WimPath = activeCaptureWimPath,
                     TemporaryPath = wimTempDir,
                     BackupId = backupId,
                     Role = ImageRole.WinRe
@@ -467,20 +503,37 @@ public sealed class OfflineBackupCoordinator
                 await WriteStepResultAsync(activeJournal, operationId, 3, "append-winre-offline", cancellationToken).ConfigureAwait(false);
             }
 
-            // Step 4: Reopen WIM, compute full SHA-256, write & read-back manifest marked CaptureMethod.Offline!
+            // Step 4: Reopen WIM, commit staged WIM / flush USB cache & compute full SHA-256, write & read-back manifest!
             await WriteStepIntentAsync(activeJournal, operationId, 4, "hash-and-write-manifest", cancellationToken).ConfigureAwait(false);
-            ReportStage(progress, BackupWorkflowStage.HashingWim, 83, "正在计算离线备份文件完整性校验值…");
+            string hashStageMsg = staging.IsStagedOnFastLocalVolume
+                ? "正在以大块顺序高速写入移动硬盘并同步计算校验值"
+                : "正在完整读取并核对备份文件";
+            ReportStage(progress, BackupWorkflowStage.HashingWim, 83, $"{hashStageMsg}…");
 
-            WimInfo reopened = await _wimEngine.ReadInfoAsync(wimPathInPartial, cancellationToken).ConfigureAwait(false);
+            WimInfo reopened = await _wimEngine.ReadInfoAsync(activeCaptureWimPath, cancellationToken).ConfigureAwait(false);
             if (reopened.Images.Count != manifestImages.Count)
             {
                 throw BackupSharedPipeline.CreateError(SysBackErrorId.BackupInvalid, "重新打开离线备份 WIM 时映像数量不一致。");
             }
 
-            (long wimBytes, string wimSha256) = await BackupSharedPipeline.ComputeWimSizeAndSha256Async(
-                wimPathInPartial,
-                pct => ReportStage(progress, BackupWorkflowStage.HashingWim, 83 + (pct * 11 / 100), "正在完整读取并核对备份文件…"),
-                cancellationToken).ConfigureAwait(false);
+            if (!staging.IsStagedOnFastLocalVolume)
+            {
+                usbWriteCache.FlushTargetToPhysicalMediaBestEffort(wimPathInPartial);
+            }
+
+            (long wimBytes, string wimSha256, FileIdentityInfo hashedWimIdentity) =
+                await _sharedPipeline.CommitStagedWimAndComputeSha256Async(
+                    staging,
+                    operationId,
+                    pct => ReportStage(progress, BackupWorkflowStage.HashingWim, 83 + (pct * 13 / 100), $"{hashStageMsg}（{pct}%）…"),
+                    cancellationToken).ConfigureAwait(false);
+
+            if (staging.IsStagedOnFastLocalVolume)
+            {
+                allocatedWimTempDir = null;
+                externalWimTempMarker = null;
+                usbWriteCache.FlushTargetToPhysicalMediaBestEffort(wimPathInPartial);
+            }
 
             WinReManifest winReManifest = BuildOfflineWinReManifest(capturedWinReIndex, offlineOsMeta);
             BackupSource sourceMeta = BackupSharedPipeline.BuildBackupSourceMetadata(
@@ -517,28 +570,34 @@ public sealed class OfflineBackupCoordinator
                 Wim = new WimManifest
                 {
                     FileSizeBytes = wimBytes,
-                    Compression = WimCompression.Lzx,
+                    Compression = reopened.Compression,
                     Sha256 = wimSha256
                 }
             };
 
-            ReportStage(progress, BackupWorkflowStage.WritingManifest, 95, "正在写入并回读离线备份清单…");
+            ReportStage(progress, BackupWorkflowStage.WritingManifest, 97, "正在写入并回读离线备份清单…");
             await BackupSharedPipeline.WriteFlushAndReadBackManifestAsync(jsonPathInPartial, manifest, cancellationToken).ConfigureAwait(false);
             await WriteStepResultAsync(activeJournal, operationId, 4, "hash-and-write-manifest", cancellationToken).ConfigureAwait(false);
 
-            // Step 5: Atomic publish & full handle-locked verification
+            // Step 5: Atomic publish & fast handle-locked identity/metadata verification (no redundant second 50+ GB USB read)
             await WriteStepIntentAsync(activeJournal, operationId, 5, "publish-and-verify-offline-backup", cancellationToken).ConfigureAwait(false);
-            ReportStage(progress, BackupWorkflowStage.VerifyingPublishedBackup, 97, "正在发布并执行完整回读核验…");
+            ReportStage(progress, BackupWorkflowStage.VerifyingPublishedBackup, 99, "正在发布并锁定复核备份完整性…");
 
-            BackupFileIdentity publishedId = await _sharedPipeline.PublishAndVerifyDirectoryAsync(
+            BackupFileIdentity publishedId = await _sharedPipeline.PublishAndVerifyDirectoryAfterHashingAsync(
                 partialDir,
                 sessionMarkerPath,
-                wimTempDir,
+                staging.ExternalWorkspaceDirectory ?? wimTempDir,
+                externalWimTempMarker,
+                operationId,
                 finalDir,
+                hashedWimIdentity,
+                wimSha256,
                 cancellationToken).ConfigureAwait(false);
 
             partialDir = null;
             sessionMarkerPath = null;
+            allocatedWimTempDir = null;
+            externalWimTempMarker = null;
 
             await WriteStepResultAsync(activeJournal, operationId, 5, "publish-and-verify-offline-backup", cancellationToken).ConfigureAwait(false);
             await activeJournal.WriteEventAsync(new OperationJournalEntry
@@ -569,6 +628,7 @@ public sealed class OfflineBackupCoordinator
         }
         catch (Exception ex)
         {
+            BackupSharedPipeline.TryCleanupExternalWimTempDirectory(allocatedWimTempDir, externalWimTempMarker, operationId);
             BackupSharedPipeline.TryCleanupSessionPartialDirectory(partialDir, sessionMarkerPath, operationId);
             Exception classified = BackupSharedPipeline.ClassifyRuntimeFailure(ex);
             SysBackError? err = (classified as SysBackException)?.Error;
@@ -599,29 +659,41 @@ public sealed class OfflineBackupCoordinator
     public static void VerifyNotHibernatedOrFastStartupOrThrow(string mountedWindowsRootPath)
     {
         string hiberPath = Path.Combine(mountedWindowsRootPath.TrimEnd('\\') + "\\", "hiberfil.sys");
-        if (!File.Exists(hiberPath))
-        {
-            return;
-        }
-
-        var fi = new FileInfo(hiberPath);
-        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw BackupSharedPipeline.CreateError(
-                SysBackErrorId.UnsupportedFile,
-                "离线系统根目录下的 hiberfil.sys 为异常重解析点，已停止离线备份。");
-        }
-
-        if (fi.Length < 4)
-        {
-            return;
-        }
 
         Span<byte> sig = stackalloc byte[4];
         try
         {
-            using var fs = new FileStream(hiberPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            fs.ReadExactly(sig);
+            if (!ProtectedFileAccess.TryOpenReadBackupSemantics(
+                    hiberPath,
+                    denyConcurrentWriters: false,
+                    out FileStream? fs,
+                    out bool isReparsePoint,
+                    out long fileLengthBytes,
+                    out _))
+            {
+                return;
+            }
+
+            using (fs)
+            {
+                if (isReparsePoint)
+                {
+                    throw BackupSharedPipeline.CreateError(
+                        SysBackErrorId.UnsupportedFile,
+                        "离线系统根目录下的 hiberfil.sys 为异常重解析点，已停止离线备份。");
+                }
+
+                if (fileLengthBytes < 4)
+                {
+                    return;
+                }
+
+                fs.ReadExactly(sig);
+            }
+        }
+        catch (SysBackException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -633,7 +705,8 @@ public sealed class OfflineBackupCoordinator
 
         string ascii4 = Encoding.ASCII.GetString(sig);
         if (string.Equals(ascii4, "hibr", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(ascii4, "wake", StringComparison.OrdinalIgnoreCase))
+            string.Equals(ascii4, "wake", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(ascii4, "rstr", StringComparison.OrdinalIgnoreCase))
         {
             throw BackupSharedPipeline.CreateError(
                 SysBackErrorId.VolumeInUse,
@@ -663,6 +736,69 @@ public sealed class OfflineBackupCoordinator
         }
     }
 
+    private bool TryMountFastInternalScratchVolumesBestEffort(
+        DeviceSnapshot snapshot,
+        BackupPreflightReport preflight,
+        TemporaryVolumeMountManager mountMgr)
+    {
+        if (_volumeMountResolver is not null)
+        {
+            return false;
+        }
+
+        bool targetIsUsb = preflight.TargetVolume.DiskExtents.Any(ext =>
+            BackupSharedPipeline.IsExternalOrUsbBackedDisk(snapshot.Disks.FirstOrDefault(d => d.DiskNumber == ext.DiskNumber)));
+        if (!targetIsUsb)
+        {
+            return false;
+        }
+
+        bool mountedAny = false;
+        foreach (VolumeInfo vol in snapshot.Volumes)
+        {
+            if (vol.DriveLetter.HasValue ||
+                vol.IsReadOnly ||
+                vol.IsOffline ||
+                vol.BitLockerState == BitLockerState.Locked ||
+                vol.DiskExtents.Count != 1 ||
+                (!string.Equals(vol.FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(vol.FileSystem, "exFAT", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (vol.VolumeGuid == preflight.SourceWindowsVolume.VolumeGuid ||
+                vol.VolumeGuid == preflight.SourceEspVolume?.VolumeGuid ||
+                vol.VolumeGuid == preflight.SourceWinReVolume?.VolumeGuid ||
+                vol.VolumeGuid == preflight.TargetVolume.VolumeGuid)
+            {
+                continue;
+            }
+
+            DiskInfo? hostDisk = snapshot.Disks.FirstOrDefault(d => d.DiskNumber == vol.DiskExtents[0].DiskNumber);
+            if (hostDisk is null ||
+                hostDisk.IsReadOnly ||
+                hostDisk.IsOffline ||
+                BackupSharedPipeline.IsExternalOrUsbBackedDisk(hostDisk) ||
+                hostDisk.BusType is not (StorageBusType.Nvme or StorageBusType.Sata or StorageBusType.Sas or StorageBusType.Scsi or StorageBusType.Raid))
+            {
+                continue;
+            }
+
+            if (TemporaryVolumeMountManager.IsHiddenSystemPartition(vol, snapshot))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(SafeTryResolveMount(vol, mountMgr)))
+            {
+                mountedAny = true;
+            }
+        }
+
+        return mountedAny;
+    }
+
     private static bool IsWinPeSelfVolume(VolumeInfo vol) =>
         vol.DriveLetter is 'X' or 'x' ||
         vol.DiskExtents.Count == 0 ||
@@ -671,9 +807,9 @@ public sealed class OfflineBackupCoordinator
     private static bool LooksLikeOfflineWindowsRoot(string rootPath)
     {
         string trimmed = rootPath.TrimEnd('\\') + "\\";
-        return File.Exists(Path.Combine(trimmed, @"Windows\System32\config\SYSTEM")) &&
-               File.Exists(Path.Combine(trimmed, @"Windows\System32\config\SOFTWARE")) &&
-               File.Exists(Path.Combine(trimmed, @"Windows\System32\winload.efi"));
+        return ProtectedFileAccess.FileExistsBackupSemantics(Path.Combine(trimmed, @"Windows\System32\config\SYSTEM")) &&
+               ProtectedFileAccess.FileExistsBackupSemantics(Path.Combine(trimmed, @"Windows\System32\config\SOFTWARE")) &&
+               ProtectedFileAccess.FileExistsBackupSemantics(Path.Combine(trimmed, @"Windows\System32\winload.efi"));
     }
 
     private static VolumeInfo? FindSingleExtentVolume(DeviceSnapshot snap, int diskNumber, PartitionInfo part) =>

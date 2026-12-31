@@ -764,8 +764,15 @@ public sealed class WindowsStorageExecutor : IStorageExecutor
         }
 
         int nativeCode = result.ExtendedErrorCode ?? unchecked((int)result.ReturnValue);
+        SysBackErrorId effectiveErrorId = result.ReturnValue switch
+        {
+            40001u or 40002u => SysBackErrorId.VolumeInUse, // Access denied / resource busy
+            41002u or 41003u or 41004u or 41005u or 41006u => SysBackErrorId.DeviceIdentityChanged, // Invalid disk/partition parameter or type (NOT insufficient space!)
+            _ => defaultErrorId
+        };
+
         throw CreateStorageException(
-            defaultErrorId,
+            effectiveErrorId,
             OperationPhase.WriteStarted,
             $"Storage WMI operation '{stepKey}' failed (rv={result.ReturnValue}, ext='{result.ExtendedStatusDescription ?? "none"}').",
             nativeCode);

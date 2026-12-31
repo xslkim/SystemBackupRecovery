@@ -84,14 +84,24 @@ public sealed class OnlineBackupCoordinator
 
     public BackupPreflightReport RunPreflight(
         OnlineBackupRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunPreflightWithSnapshot(request, cancellationToken).Report;
+
+    private (DeviceSnapshot Snapshot, BackupPreflightReport Report) RunPreflightWithSnapshot(
+        OnlineBackupRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         DeviceSnapshot snapshot = _deviceEnumerator.Enumerate(cancellationToken);
         VolumeInfo activeWinVol = LocateActiveWindowsVolume(snapshot, _systemInspector.ActiveWindowsRootPath);
 
-        PartitionInfo? winRePart = FindSourceDisk(snapshot, activeWinVol)
-            ?.Partitions.FirstOrDefault(p => p.TypeGuid == BackupSharedPipeline.WinRePartitionTypeGuid);
+        DiskInfo? sourceDisk = FindSourceDisk(snapshot, activeWinVol);
+        PartitionInfo? sourceWinPart = sourceDisk is not null && activeWinVol.DiskExtents.Count == 1
+            ? sourceDisk.Partitions.FirstOrDefault(p =>
+                p.PartitionNumber == activeWinVol.DiskExtents[0].PartitionNumber ||
+                p.OffsetBytes == activeWinVol.DiskExtents[0].OffsetBytes)
+            : null;
+        PartitionInfo? winRePart = BackupSharedPipeline.SelectAssociatedWinRePartition(sourceDisk, sourceWinPart);
         VolumeInfo? winReVol = winRePart is not null
             ? snapshot.Volumes.FirstOrDefault(v =>
                 v.DiskExtents.Count == 1 &&
@@ -103,13 +113,15 @@ public sealed class OnlineBackupCoordinator
             _systemInspector.ActiveWindowsRootPath,
             winReVol?.VolumePath);
 
-        return _sharedPipeline.EvaluatePreflight(
+        BackupPreflightReport report = _sharedPipeline.EvaluatePreflight(
             snapshot,
             activeWinVol,
             request.TargetRootDirectory,
             request.IncludeEspImage,
             request.IncludeSeparateWinReImage,
             osMeta);
+
+        return (snapshot, report);
     }
 
     public async Task<OnlineBackupResult> ExecuteAsync(
@@ -137,11 +149,13 @@ public sealed class OnlineBackupCoordinator
 
         string? partialDir = null;
         string? sessionMarkerPath = null;
+        string? allocatedWimTempDir = null;
+        string? externalWimTempMarker = null;
 
         try
         {
             ReportStage(progress, BackupWorkflowStage.Preflight, 0, "正在检查系统分区与备份目标磁盘…");
-            BackupPreflightReport preflight = RunPreflight(request, cancellationToken);
+            (DeviceSnapshot preflightSnapshot, BackupPreflightReport preflight) = RunPreflightWithSnapshot(request, cancellationToken);
 
             if (preflight.IsSamePhysicalDiskAsSource && !request.AcknowledgeSamePhysicalDiskRisk)
             {
@@ -183,6 +197,11 @@ public sealed class OnlineBackupCoordinator
                 Message = $"Online backup {backupId:D} started."
             }, cancellationToken).ConfigureAwait(false);
 
+            using UsbTargetWriteCacheScope usbWriteCache = UsbTargetWriteCacheScope.TryEnableForTargetVolume(
+                preflightSnapshot,
+                preflight.SourceDisk.DiskNumber,
+                preflight.TargetVolume);
+
             var allocated = BackupSharedPipeline.AllocateExclusivePartialDirectory(
                 request.TargetRootDirectory,
                 request.BackupNamePrefix,
@@ -211,8 +230,16 @@ public sealed class OnlineBackupCoordinator
 
             string wimPathInPartial = Path.Combine(partialDir, stem + ".wim");
             string jsonPathInPartial = Path.Combine(partialDir, stem + ".json");
-            string wimTempDir = Path.Combine(partialDir, ".wimtemp");
-            Directory.CreateDirectory(wimTempDir);
+            WimStagingAllocation staging = BackupSharedPipeline.AllocateOptimalWimStagingPlan(
+                preflightSnapshot,
+                preflight,
+                partialDir,
+                stem,
+                operationId);
+            string activeCaptureWimPath = staging.CaptureWimPath;
+            string wimTempDir = staging.WimTempDirectory;
+            allocatedWimTempDir = staging.ExternalWorkspaceDirectory;
+            externalWimTempMarker = staging.ExternalSessionMarkerPath;
 
             var manifestImages = new List<ManifestImage>(3);
             var imageSources = new List<ImageCaptureSource>(3);
@@ -248,8 +275,23 @@ public sealed class OnlineBackupCoordinator
                     preflight.SourceWinReVolume?.VolumePath);
 
                 ReportStage(progress, BackupWorkflowStage.CapturingWindows, 15, "正在建立全盘文件与去重索引…");
-                long lastSizeSampleTick = 0;
                 long cachedWimBytes = 0;
+                using var sizeSampleTimer = new Timer(_ =>
+                {
+                    try
+                    {
+                        var fi = new FileInfo(activeCaptureWimPath);
+                        if (fi.Exists)
+                        {
+                            Volatile.Write(ref cachedWimBytes, fi.Length);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore transient background stat error
+                    }
+                }, null, TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(2000));
+
                 var winProgress = new ProgressAdapter(p =>
                 {
                     if (!_systemInspector.IsSnapshotPathReadable(snapshot.DevicePath))
@@ -263,22 +305,9 @@ public sealed class OnlineBackupCoordinator
                         });
                     }
 
-                    long now = Environment.TickCount64;
-                    if (now - lastSizeSampleTick >= 600)
-                    {
-                        lastSizeSampleTick = now;
-                        try
-                        {
-                            cachedWimBytes = File.Exists(wimPathInPartial) ? new FileInfo(wimPathInPartial).Length : 0;
-                        }
-                        catch
-                        {
-                            // Ignore transient stat error
-                        }
-                    }
-
-                    string? itemDetail = cachedWimBytes > 1024 * 1024
-                        ? $"{p.CurrentPath} · 已写入 {FormatGiB(cachedWimBytes)}"
+                    long writtenBytes = Volatile.Read(ref cachedWimBytes);
+                    string? itemDetail = writtenBytes > 1024 * 1024
+                        ? $"{p.CurrentPath} · 已写入 {FormatGiB(writtenBytes)}"
                         : p.CurrentPath;
 
                     int scaled = p.Percent is int pct ? 15 + (pct * 55 / 100) : 40;
@@ -289,10 +318,11 @@ public sealed class OnlineBackupCoordinator
                     new WimCaptureRequest
                     {
                         SourceRootPath = snapshot.DevicePath,
-                        WimPath = wimPathInPartial,
+                        WimPath = activeCaptureWimPath,
                         TemporaryPath = wimTempDir,
                         BackupId = backupId,
-                        Role = ImageRole.Windows
+                        Role = ImageRole.Windows,
+                        Compression = request.Compression
                     },
                     winProgress,
                     cancellationToken).ConfigureAwait(false);
@@ -354,7 +384,7 @@ public sealed class OnlineBackupCoordinator
                     new WimAppendRequest
                     {
                         SourceRootPath = preflight.SourceEspVolume.VolumePath,
-                        WimPath = wimPathInPartial,
+                        WimPath = activeCaptureWimPath,
                         TemporaryPath = wimTempDir,
                         BackupId = backupId,
                         Role = ImageRole.Esp
@@ -402,7 +432,7 @@ public sealed class OnlineBackupCoordinator
                     new WimAppendRequest
                     {
                         SourceRootPath = preflight.SourceWinReVolume.VolumePath,
-                        WimPath = wimPathInPartial,
+                        WimPath = activeCaptureWimPath,
                         TemporaryPath = wimTempDir,
                         BackupId = backupId,
                         Role = ImageRole.WinRe
@@ -431,11 +461,14 @@ public sealed class OnlineBackupCoordinator
                 await WriteStepResultAsync(activeJournal, operationId, 3, "append-winre-volume", cancellationToken).ConfigureAwait(false);
             }
 
-            // Step 4: Reopen WIM to verify image indices, compute full SHA-256, write & read-back JSON
-            ReportStage(progress, BackupWorkflowStage.HashingWim, 82, "正在计算备份文件完整性校验值…");
+            // Step 4: Reopen WIM to verify image indices, commit staged WIM / flush USB cache & compute full SHA-256, write & read-back JSON
+            string hashStageMsg = staging.IsStagedOnFastLocalVolume
+                ? "正在以大块顺序高速写入移动硬盘并同步计算校验值"
+                : "正在校验备份文件数据摘要";
+            ReportStage(progress, BackupWorkflowStage.HashingWim, 82, $"{hashStageMsg}…");
             await WriteStepIntentAsync(activeJournal, operationId, 4, "hash-and-write-manifest", cancellationToken).ConfigureAwait(false);
 
-            WimInfo reopenedInfo = await _wimEngine.ReadInfoAsync(wimPathInPartial, cancellationToken).ConfigureAwait(false);
+            WimInfo reopenedInfo = await _wimEngine.ReadInfoAsync(activeCaptureWimPath, cancellationToken).ConfigureAwait(false);
             if (reopenedInfo.Images.Count != manifestImages.Count)
             {
                 throw BackupSharedPipeline.CreateError(
@@ -443,10 +476,24 @@ public sealed class OnlineBackupCoordinator
                     "重新打开 WIM 核对映像索引数量时发现不一致。");
             }
 
-            var (wimBytes, wimSha256) = await BackupSharedPipeline.ComputeWimSizeAndSha256Async(
-                wimPathInPartial,
-                pct => ReportStage(progress, BackupWorkflowStage.HashingWim, 82 + (pct * 12 / 100), "正在校验 WIM 数据摘要…"),
-                cancellationToken).ConfigureAwait(false);
+            if (!staging.IsStagedOnFastLocalVolume)
+            {
+                usbWriteCache.FlushTargetToPhysicalMediaBestEffort(wimPathInPartial);
+            }
+
+            var (wimBytes, wimSha256, hashedWimIdentity) =
+                await _sharedPipeline.CommitStagedWimAndComputeSha256Async(
+                    staging,
+                    operationId,
+                    pct => ReportStage(progress, BackupWorkflowStage.HashingWim, 82 + (pct * 14 / 100), $"{hashStageMsg}（{pct}%）…"),
+                    cancellationToken).ConfigureAwait(false);
+
+            if (staging.IsStagedOnFastLocalVolume)
+            {
+                allocatedWimTempDir = null;
+                externalWimTempMarker = null;
+                usbWriteCache.FlushTargetToPhysicalMediaBestEffort(wimPathInPartial);
+            }
 
             WinReManifest winReManifest = BuildWinReManifest(
                 capturedSeparateWinReIndex,
@@ -487,12 +534,12 @@ public sealed class OnlineBackupCoordinator
                 Wim = new WimManifest
                 {
                     FileSizeBytes = wimBytes,
-                    Compression = WimCompression.Lzx,
+                    Compression = reopenedInfo.Compression,
                     Sha256 = wimSha256
                 }
             };
 
-            ReportStage(progress, BackupWorkflowStage.WritingManifest, 95, "正在写入并回读备份清单…");
+            ReportStage(progress, BackupWorkflowStage.WritingManifest, 97, "正在写入并回读备份清单…");
             await BackupSharedPipeline.WriteFlushAndReadBackManifestAsync(
                 jsonPathInPartial,
                 manifest,
@@ -500,20 +547,26 @@ public sealed class OnlineBackupCoordinator
 
             await WriteStepResultAsync(activeJournal, operationId, 4, "hash-and-write-manifest", cancellationToken).ConfigureAwait(false);
 
-            // Step 5: Atomic directory rename (.partial -> final) and full handle-locked verification
-            ReportStage(progress, BackupWorkflowStage.VerifyingPublishedBackup, 97, "正在执行最终发布与完整性复核…");
+            // Step 5: Atomic directory rename (.partial -> final) and fast handle-locked identity/metadata verification
+            ReportStage(progress, BackupWorkflowStage.VerifyingPublishedBackup, 99, "正在执行最终发布与完整性复核…");
             await WriteStepIntentAsync(activeJournal, operationId, 5, "publish-and-verify-backup", cancellationToken).ConfigureAwait(false);
 
-            BackupFileIdentity publishedIdentity = await _sharedPipeline.PublishAndVerifyDirectoryAsync(
+            BackupFileIdentity publishedIdentity = await _sharedPipeline.PublishAndVerifyDirectoryAfterHashingAsync(
                 partialDir,
                 sessionMarkerPath,
-                wimTempDir,
+                staging.ExternalWorkspaceDirectory ?? wimTempDir,
+                externalWimTempMarker,
+                operationId,
                 finalDir,
+                hashedWimIdentity,
+                wimSha256,
                 cancellationToken).ConfigureAwait(false);
 
             // Partial directory was successfully renamed to finalDir
             partialDir = null;
             sessionMarkerPath = null;
+            allocatedWimTempDir = null;
+            externalWimTempMarker = null;
 
             await WriteStepResultAsync(activeJournal, operationId, 5, "publish-and-verify-backup", cancellationToken).ConfigureAwait(false);
             await activeJournal.WriteEventAsync(new OperationJournalEntry
@@ -544,6 +597,7 @@ public sealed class OnlineBackupCoordinator
         }
         catch (Exception ex)
         {
+            BackupSharedPipeline.TryCleanupExternalWimTempDirectory(allocatedWimTempDir, externalWimTempMarker, operationId);
             BackupSharedPipeline.TryCleanupSessionPartialDirectory(partialDir, sessionMarkerPath, operationId);
             Exception classified = BackupSharedPipeline.ClassifyRuntimeFailure(ex);
 

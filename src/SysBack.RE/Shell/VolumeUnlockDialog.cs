@@ -56,13 +56,30 @@ public sealed class VolumeUnlockDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        root.Controls.Add(new Label
+        var headRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        headRow.Controls.Add(new Label
         {
             AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            Text = "选择要解锁的 BitLocker 加密分区（密钥与密码仅在内存中用于本次解锁，绝不保存或写入日志）：",
-            Margin = new Padding(0, 0, 0, 8)
-        }, 0, 0);
+            Font = new Font(Font.FontFamily, Font.Size * 1.1f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            Text = "🔑 选择要解锁的加密分区",
+            Margin = new Padding(0, 4, 10, 0)
+        });
+        headRow.Controls.Add(new StatusPillControl(
+            "✓ 密钥仅留内存",
+            StatusPillTone.Safe,
+            "输入的 48 位恢复密钥或移动硬盘密码仅在内存中用于本次解锁，完成后立即擦除，绝不写入任何文件或日志。")
+        {
+            Margin = Padding.Empty
+        });
+        root.Controls.Add(headRow, 0, 0);
 
         _volumeSelector = new ComboBox
         {

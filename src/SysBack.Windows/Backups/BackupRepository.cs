@@ -14,7 +14,7 @@ namespace SysBack.Windows.Backups;
 public sealed class BackupRepository
 {
     private const string PartialDirectorySuffix = ".partial";
-    private const int HashChunkSizeBytes = 1024 * 1024;
+    private const int HashChunkSizeBytes = 16 * 1024 * 1024;
     private static ReadOnlySpan<byte> WimMagicSignature => "MSWIM\0\0\0"u8;
 
     private readonly IWimEngine _wimEngine;
@@ -150,7 +150,7 @@ public sealed class BackupRepository
 
             // Cross-check WIM header and XML descriptions via IWimEngine (opens GENERIC_READ, compatible with wimLock).
             WimInfo wimInfo = await _wimEngine.ReadInfoAsync(wimPath, cancellationToken).ConfigureAwait(false);
-            if (wimInfo.FileSizeBytes != manifest.Wim.FileSizeBytes || wimInfo.Compression != WimCompression.Lzx)
+            if (wimInfo.FileSizeBytes != manifest.Wim.FileSizeBytes || wimInfo.Compression != manifest.Wim.Compression)
             {
                 throw CreateBackupInvalid("WIM header compression or byte size conflicts with manifest.");
             }
@@ -203,6 +203,92 @@ public sealed class BackupRepository
             jsonLock?.Dispose();
             dirGuard?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// 备份刚刚在同一卷完成全量 SHA-256 顺序读取并执行原子目录改名（<c>.partial</c> → 正式目录）后的快速发布复核。
+    /// 打开防替换只读句柄核对同一卷、清单完整性、WIM 头与 XML 跨文件一致性；若底层 128 位文件 ID、卷标识与长度完全未变，
+    /// 则直接复用刚测得的 SHA-256，避免在外置移动硬盘上重复读取数十 GB 的 WIM 文件第二次。
+    /// </summary>
+    public async Task<BackupFileIdentity> VerifyPublishedAfterHashingAsync(
+        string backupDirectoryOrFilePath,
+        FileIdentityInfo preMoveHashedWimIdentity,
+        string preMoveWimSha256,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preMoveHashedWimIdentity);
+        ArgumentException.ThrowIfNullOrWhiteSpace(preMoveWimSha256);
+        ThrowIfCanceled(cancellationToken);
+
+        var (dirPath, wimPath, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
+
+        using SafeFileHandle dirGuard = OpenDirectoryGuardHandleNoFollow(dirPath);
+        using LockedFileIdentity jsonLock = _identityResolver.OpenReadAndResolve(jsonPath, disallowReparsePoint: true);
+        using LockedFileIdentity wimLock = _identityResolver.OpenReadAndResolve(wimPath, disallowReparsePoint: true);
+
+        if (jsonLock.Identity.VolumeGuid != wimLock.Identity.VolumeGuid ||
+            jsonLock.Identity.VolumeSerialNumber != wimLock.Identity.VolumeSerialNumber)
+        {
+            throw CreateBackupInvalid("Backup WIM and JSON files do not reside on the same underlying volume.");
+        }
+
+        long jsonLen = jsonLock.Identity.FileSizeBytes;
+        if (jsonLen <= 0 || jsonLen > BackupManifestSerializer.MaxManifestBytes)
+        {
+            throw CreateBackupInvalid("Manifest JSON file size is invalid or exceeds maximum allowed size.");
+        }
+
+        byte[] jsonBytes = ReadAllBytesFromHandle(jsonLock.Handle, checked((int)jsonLen));
+        string manifestSha256 = Convert.ToHexString(SHA256.HashData(jsonBytes)).ToLowerInvariant();
+        BackupManifest manifest = BackupManifestSerializer.Deserialize(jsonBytes);
+
+        long wimLen = wimLock.Identity.FileSizeBytes;
+        if (wimLen != manifest.Wim.FileSizeBytes)
+        {
+            throw CreateBackupInvalid(
+                $"WIM file size ({wimLen}) conflicts with manifest wim.fileSizeBytes ({manifest.Wim.FileSizeBytes}).");
+        }
+
+        VerifyWimHeaderMagic(wimLock.Handle, wimLen);
+
+        WimInfo wimInfo = await _wimEngine.ReadInfoAsync(wimPath, cancellationToken).ConfigureAwait(false);
+        if (wimInfo.FileSizeBytes != manifest.Wim.FileSizeBytes || wimInfo.Compression != manifest.Wim.Compression)
+        {
+            throw CreateBackupInvalid("WIM header compression or byte size conflicts with manifest.");
+        }
+
+        WimXmlDocument xmlDoc = MapWimInfoToXmlDocument(wimInfo);
+        WimXmlMetadata.ValidateAgainstManifest(manifest, xmlDoc);
+
+        string actualWimSha256;
+        if (wimLock.Identity.HasSameFileIdentity(preMoveHashedWimIdentity) &&
+            wimLock.Identity.FileSizeBytes == preMoveHashedWimIdentity.FileSizeBytes)
+        {
+            actualWimSha256 = preMoveWimSha256.ToLowerInvariant();
+        }
+        else
+        {
+            actualWimSha256 = await ComputeSha256FromLockedHandleAsync(
+                wimLock.Handle,
+                wimLen,
+                progress: null,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!string.Equals(actualWimSha256, manifest.Wim.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw CreateBackupInvalid(
+                $"WIM SHA-256 digest mismatch (expected {manifest.Wim.Sha256}, actual {actualWimSha256}).");
+        }
+
+        return new BackupFileIdentity
+        {
+            BackupId = manifest.BackupId,
+            WimFileSizeBytes = wimLen,
+            WimSha256 = actualWimSha256,
+            ManifestFileSizeBytes = jsonLen,
+            ManifestSha256 = manifestSha256
+        };
     }
 
     public async Task<BackupDeletionPlan> PrepareDeleteAsync(
@@ -556,28 +642,63 @@ public sealed class BackupRepository
         return Task.Run(() =>
         {
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            byte[] buffer = new byte[HashChunkSizeBytes];
+            if (totalBytes <= 0)
+            {
+                return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            }
+
+            byte[] activeBuf = new byte[HashChunkSizeBytes];
+            byte[] nextBuf = new byte[HashChunkSizeBytes];
             long offset = 0;
 
-            while (offset < totalBytes)
+            ThrowIfCanceled(cancellationToken);
+            int initialToRead = (int)Math.Min(activeBuf.Length, totalBytes);
+            int activeLen = RandomAccess.Read(wimHandle, activeBuf.AsSpan(0, initialToRead), 0);
+            if (activeLen <= 0)
+            {
+                throw CreateBackupInvalid($"Unexpected EOF while hashing WIM at offset 0 of {totalBytes}.");
+            }
+
+            while (activeLen > 0)
             {
                 ThrowIfCanceled(cancellationToken);
-                int toRead = (int)Math.Min(buffer.Length, totalBytes - offset);
-                int read = RandomAccess.Read(wimHandle, buffer.AsSpan(0, toRead), offset);
-                if (read <= 0)
+
+                byte[] bufToHash = activeBuf;
+                int lenToHash = activeLen;
+                long nextOffset = offset + lenToHash;
+                byte[] bufForNextRead = nextBuf;
+
+                Task<int>? nextReadTask = null;
+                if (nextOffset < totalBytes)
                 {
-                    throw CreateBackupInvalid(
-                        $"Unexpected EOF while hashing WIM at offset {offset} of {totalBytes}.");
+                    int nextToRead = (int)Math.Min(bufForNextRead.Length, totalBytes - nextOffset);
+                    nextReadTask = Task.Run(() => RandomAccess.Read(wimHandle, bufForNextRead.AsSpan(0, nextToRead), nextOffset));
                 }
 
-                sha.AppendData(buffer, 0, read);
-                offset += read;
+                sha.AppendData(bufToHash, 0, lenToHash);
+                offset = nextOffset;
 
                 if (progress is not null)
                 {
-                    int pct = totalBytes > 0 ? (int)((offset * 100L) / totalBytes) : 100;
+                    int pct = (int)((offset * 100L) / totalBytes);
                     progress.Report(new BackupVerificationProgress(offset, totalBytes, Math.Clamp(pct, 0, 100)));
                 }
+
+                if (nextReadTask is not null)
+                {
+                    activeLen = nextReadTask.GetAwaiter().GetResult();
+                    if (activeLen <= 0)
+                    {
+                        throw CreateBackupInvalid(
+                            $"Unexpected EOF while hashing WIM at offset {offset} of {totalBytes}.");
+                    }
+                }
+                else
+                {
+                    activeLen = 0;
+                }
+
+                (activeBuf, nextBuf) = (nextBuf, activeBuf);
             }
 
             return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();

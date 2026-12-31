@@ -260,8 +260,12 @@ public sealed class SharedUiControlsTests
                 form.PerformLayout();
 
                 // Verify footer buttons fit completely inside 1024x768 without horizontal overflow or clipping
-                Assert.True(wizard.FooterPanel.Width <= form.ClientSize.Width);
-                Assert.True(wizard.NextButton.Right <= wizard.FooterPanel.ClientSize.Width);
+                Assert.True(
+                    wizard.FooterPanel.Width <= form.ClientSize.Width,
+                    $"FooterPanel.Width ({wizard.FooterPanel.Width}) > form.ClientSize.Width ({form.ClientSize.Width}) at scale={scaleFactor}");
+                Assert.True(
+                    wizard.NextButton.Right <= wizard.FooterPanel.ClientSize.Width,
+                    $"NextButton.Right ({wizard.NextButton.Right}) > FooterPanel.ClientSize.Width ({wizard.FooterPanel.ClientSize.Width}), form.Size={form.Size}, form.ClientSize={form.ClientSize}, scale={scaleFactor}, dpi={form.DeviceDpi}");
                 Assert.True(wizard.CancelButton.Left >= 0);
                 Assert.True(wizard.CancelButton.Height >= wizard.CancelButton.Font.Height);
 
@@ -362,6 +366,152 @@ public sealed class SharedUiControlsTests
                 Assert.Contains("780 MB", dlProgress.StatusDetailText, StringComparison.Ordinal);
                 Assert.Contains("01:12", dlProgress.StatusDetailText, StringComparison.Ordinal);
             }
+        });
+    }
+
+    [Fact]
+    public void VolumeDirectoryBrowser_FullMode_ListsFilesAndFolders_FiltersHidden_SupportsSingleClickSelect_AndManagementCallbacks()
+    {
+        RunOnSta(() =>
+        {
+            var volumes = new List<BrowserVolumeItem>
+            {
+                new("E:", "E: 备份盘（剩余 412 GB）", IsSelectable: true),
+                new("C:", "C: 系统盘（不可选）", IsSelectable: false),
+            };
+
+            var dirEntries = new Dictionary<string, List<BrowserFileSystemEntry>>(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"E:\"] =
+                [
+                    new BrowserFileSystemEntry("SysBack", @"E:\SysBack", BrowserEntryKind.Directory, null, DateTimeOffset.Now),
+                    new BrowserFileSystemEntry("隐藏文件夹", @"E:\隐藏文件夹", BrowserEntryKind.Directory, null, DateTimeOffset.Now, IsHiddenOrSystem: true),
+                    new BrowserFileSystemEntry("nvme.inf", @"E:\nvme.inf", BrowserEntryKind.File, 4096, DateTimeOffset.Now),
+                    new BrowserFileSystemEntry("readme.txt", @"E:\readme.txt", BrowserEntryKind.File, 1024, DateTimeOffset.Now),
+                ],
+                [@"E:\SysBack"] =
+                [
+                    new BrowserFileSystemEntry("backup.wim", @"E:\SysBack\backup.wim", BrowserEntryKind.File, 1024L * 1024 * 512, DateTimeOffset.Now),
+                ],
+            };
+
+            var callbacks = new BrowserFileSystemCallbacks(
+                ListEntries: (dir, includeHidden) =>
+                {
+                    if (!dirEntries.TryGetValue(dir, out List<BrowserFileSystemEntry>? list))
+                    {
+                        return [];
+                    }
+
+                    return list.Where(e => includeHidden || !e.IsHiddenOrSystem).ToArray();
+                },
+                CreateDirectory: (parent, name) =>
+                {
+                    string full = parent.EndsWith('\\') ? parent + name : parent + @"\" + name;
+                    dirEntries[parent].Add(new BrowserFileSystemEntry(name, full, BrowserEntryKind.Directory, null, DateTimeOffset.Now));
+                    dirEntries[full] = [];
+                    return new BrowserOperationResult(true, ResultPath: full);
+                },
+                RenameEntry: (fullPath, newName) =>
+                {
+                    string parent = Path.GetDirectoryName(fullPath) ?? @"E:\";
+                    if (parent.Length == 2 && parent[1] == ':')
+                    {
+                        parent += @"\";
+                    }
+
+                    List<BrowserFileSystemEntry> list = dirEntries[parent];
+                    int idx = list.FindIndex(e => string.Equals(e.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+                    if (idx < 0)
+                    {
+                        return new BrowserOperationResult(false, "Not found");
+                    }
+
+                    string nextPath = parent.EndsWith('\\') ? parent + newName : parent + @"\" + newName;
+                    list[idx] = list[idx] with { Name = newName, FullPath = nextPath };
+                    return new BrowserOperationResult(true, ResultPath: nextPath);
+                },
+                DeleteEntry: (fullPath, _) =>
+                {
+                    string parent = Path.GetDirectoryName(fullPath) ?? @"E:\";
+                    if (parent.Length == 2 && parent[1] == ':')
+                    {
+                        parent += @"\";
+                    }
+
+                    dirEntries[parent].RemoveAll(e => string.Equals(e.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+                    return new BrowserOperationResult(true);
+                });
+
+            using var form = CreateTestHostForm(900, 560);
+            var browser = new VolumeDirectoryBrowserControl(volumes, callbacks) { Dock = DockStyle.Fill };
+            form.Controls.Add(browser);
+            form.Show();
+
+            Assert.True(browser.SelectVolumeByRoot("E:"));
+            Assert.Equal(@"E:\", browser.CurrentPath);
+
+            // Default hides hidden items -> 3 visible (SysBack, nvme.inf, readme.txt)
+            Assert.Equal(3, browser.VisibleEntries.Count);
+
+            // Toggle show hidden -> 4 visible
+            browser.IncludeHiddenAndSystem = true;
+            Assert.Equal(4, browser.VisibleEntries.Count);
+
+            // Search filter narrows down cleanly
+            browser.SearchFilterText = "inf";
+            Assert.Single(browser.VisibleEntries);
+            Assert.Equal("nvme.inf", browser.VisibleEntries[0].Name);
+            browser.SearchFilterText = string.Empty;
+
+            // Single-click folder updates EffectiveSelectedDirectoryPath without entering it
+            Assert.True(browser.SelectEntryByName("SysBack"));
+            Assert.Equal(@"E:\", browser.CurrentPath);
+            Assert.Equal(@"E:\SysBack", browser.EffectiveSelectedDirectoryPath);
+
+            // Single-click file updates SelectedFilePath
+            Assert.True(browser.SelectEntryByName("nvme.inf"));
+            Assert.Equal(@"E:\nvme.inf", browser.SelectedFilePath);
+
+            // Create -> Rename -> Delete round-trip
+            Assert.True(browser.TryCreateNewFolder("新文件夹").Succeeded);
+            Assert.Equal("新文件夹", browser.SelectedEntry?.Name);
+            Assert.True(browser.TryRenameSelected("备份专柜").Succeeded);
+            Assert.Equal("备份专柜", browser.SelectedEntry?.Name);
+            Assert.True(browser.TryDeleteSelected().Succeeded);
+            Assert.DoesNotContain(browser.VisibleEntries, e => e.Name == "备份专柜");
+
+            // NavigateToDirectoryIfWithinVolume walks existing folders cleanly and stops at deepest existing parent
+            Assert.True(browser.NavigateToDirectoryIfWithinVolume(@"E:\SysBack\NotYetCreatedSub"));
+            Assert.Equal(@"E:\SysBack", browser.CurrentPath);
+
+            // Hover tooltips on browser contain zero forbidden technical terms
+            foreach (string tip in HoverHelp.CollectAllBoundHoverTexts(browser))
+            {
+                Assert.Empty(UiTerminologyCatalog.FindForbiddenMainUiTerms(tip));
+            }
+        });
+    }
+
+    [Fact]
+    public void HoverHelpAndIconActionTile_BindAndExposeCleanChineseTooltipsWithoutForbiddenTerms()
+    {
+        RunOnSta(() =>
+        {
+            using var form = CreateTestHostForm(900, 600);
+            var tile = new IconActionTileButton(
+                FeatureIconKind.UsbDrive,
+                "制作救援盘(&2)",
+                "制作可启动的救援 U 盘，电脑无法开机或换新硬盘时用于离线恢复。");
+            var pill = new StatusPillControl("✓ 已保护", StatusPillTone.Safe, "当前启动盘已锁定保护，不会被误选为恢复目标。");
+
+            form.Controls.Add(tile);
+            form.Controls.Add(pill);
+            form.Show();
+
+            IReadOnlyList<string> bound = HoverHelp.CollectAllBoundHoverTexts(form);
+            Assert.Equal(2, bound.Count);
+            Assert.All(bound, tip => Assert.Empty(UiTerminologyCatalog.FindForbiddenMainUiTerms(tip)));
         });
     }
 

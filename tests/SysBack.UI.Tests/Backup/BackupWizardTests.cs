@@ -333,4 +333,242 @@ public sealed class BackupWizardTests
 
         public IReadOnlyList<string> ListSubdirectoriesSafe(string parentPath) => [];
     }
+
+    [Fact]
+    public void BackupLocationRecommender_PrioritizesExternalHddAndSecondInternalDisk_AllowsSameDisk_AndDeprioritizesRescueUsbDataPartition()
+    {
+        const long mib = 1024L * 1024;
+        const long gib = 1024L * mib;
+
+        var snap = new DeviceSnapshot
+        {
+            EnumerationId = Guid.NewGuid(),
+            EnumeratedUtc = DateTimeOffset.UtcNow,
+            Disks =
+            [
+                new DiskInfo
+                {
+                    DiskNumber = 0,
+                    UniqueId = "SYS-NVME-0",
+                    Model = "System NVMe",
+                    PartitionStyle = PartitionStyle.Gpt,
+                    SizeBytes = 1000 * gib,
+                    LogicalSectorSize = 512,
+                    PhysicalSectorSize = 4096,
+                    BusType = StorageBusType.Nvme,
+                    IsDynamic = false,
+                    IsStorageSpaces = false,
+                    IsVirtual = false,
+                    IsReadOnly = false,
+                    IsOffline = false,
+                    IsSystem = true,
+                    IsBoot = true,
+                    Partitions =
+                    [
+                        new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 300 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, IsReadOnly = false },
+                        new PartitionInfo { PartitionNumber = 2, OffsetBytes = 301 * gib, LengthBytes = 600 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, IsReadOnly = false }
+                    ]
+                },
+                new DiskInfo
+                {
+                    DiskNumber = 1,
+                    UniqueId = "SECOND-SATA-1",
+                    Model = "Second Internal SSD",
+                    PartitionStyle = PartitionStyle.Gpt,
+                    SizeBytes = 1000 * gib,
+                    LogicalSectorSize = 512,
+                    PhysicalSectorSize = 4096,
+                    BusType = StorageBusType.Sata,
+                    IsDynamic = false,
+                    IsStorageSpaces = false,
+                    IsVirtual = false,
+                    IsReadOnly = false,
+                    IsOffline = false,
+                    IsSystem = false,
+                    IsBoot = false,
+                    Partitions =
+                    [
+                        new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 900 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, IsReadOnly = false }
+                    ]
+                },
+                new DiskInfo
+                {
+                    DiskNumber = 2,
+                    UniqueId = "RESCUE-USB-2",
+                    Model = "Rescue USB 128G",
+                    PartitionStyle = PartitionStyle.Mbr,
+                    SizeBytes = 120 * gib,
+                    LogicalSectorSize = 512,
+                    PhysicalSectorSize = 512,
+                    BusType = StorageBusType.Usb,
+                    IsDynamic = false,
+                    IsStorageSpaces = false,
+                    IsVirtual = false,
+                    IsReadOnly = false,
+                    IsOffline = false,
+                    IsSystem = false,
+                    IsBoot = false,
+                    Partitions =
+                    [
+                        new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 1 * gib, IsReadOnly = false },
+                        new PartitionInfo { PartitionNumber = 2, OffsetBytes = (1 * gib) + (1 * mib), LengthBytes = 115 * gib, IsReadOnly = false }
+                    ]
+                },
+                new DiskInfo
+                {
+                    DiskNumber = 3,
+                    UniqueId = "EXT-HDD-3",
+                    Model = "WD Elements Portable",
+                    PartitionStyle = PartitionStyle.Gpt,
+                    SizeBytes = 2000 * gib,
+                    LogicalSectorSize = 512,
+                    PhysicalSectorSize = 4096,
+                    BusType = StorageBusType.Usb,
+                    IsDynamic = false,
+                    IsStorageSpaces = false,
+                    IsVirtual = false,
+                    IsReadOnly = false,
+                    IsOffline = false,
+                    IsSystem = false,
+                    IsBoot = false,
+                    Partitions =
+                    [
+                        new PartitionInfo { PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 1900 * gib, TypeGuid = LayoutConstants.GptBasicDataTypeGuid, IsReadOnly = false }
+                    ]
+                }
+            ],
+            Volumes =
+            [
+                new VolumeInfo { VolumeGuid = Guid.NewGuid(), DriveLetter = 'C', MountPoints = [@"C:\"], FileSystem = "NTFS", Label = "Windows", SizeBytes = 300 * gib, FreeBytes = 200 * gib, IsReadOnly = false, IsOffline = false, BitLockerState = BitLockerState.NotEncrypted, DiskExtents = [new VolumeDiskExtent { DiskNumber = 0, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 300 * gib }] },
+                new VolumeInfo { VolumeGuid = Guid.NewGuid(), DriveLetter = 'D', MountPoints = [@"D:\"], FileSystem = "NTFS", Label = "LocalData", SizeBytes = 600 * gib, FreeBytes = 500 * gib, IsReadOnly = false, IsOffline = false, BitLockerState = BitLockerState.NotEncrypted, DiskExtents = [new VolumeDiskExtent { DiskNumber = 0, PartitionNumber = 2, OffsetBytes = 301 * gib, LengthBytes = 600 * gib }] },
+                new VolumeInfo { VolumeGuid = Guid.NewGuid(), DriveLetter = 'E', MountPoints = [@"E:\"], FileSystem = "NTFS", Label = "SecondSSD", SizeBytes = 900 * gib, FreeBytes = 800 * gib, IsReadOnly = false, IsOffline = false, BitLockerState = BitLockerState.NotEncrypted, DiskExtents = [new VolumeDiskExtent { DiskNumber = 1, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 900 * gib }] },
+                new VolumeInfo { VolumeGuid = Guid.NewGuid(), DriveLetter = null, MountPoints = [], FileSystem = "FAT32", Label = "SYSBACK_PE", SizeBytes = 1 * gib, FreeBytes = 350 * mib, IsReadOnly = false, IsOffline = false, BitLockerState = BitLockerState.NotEncrypted, DiskExtents = [new VolumeDiskExtent { DiskNumber = 2, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 1 * gib }] },
+                new VolumeInfo { VolumeGuid = Guid.NewGuid(), DriveLetter = 'F', MountPoints = [@"F:\"], FileSystem = "NTFS", Label = "SYSBACK_DATA", SizeBytes = 115 * gib, FreeBytes = 110 * gib, IsReadOnly = false, IsOffline = false, BitLockerState = BitLockerState.NotEncrypted, DiskExtents = [new VolumeDiskExtent { DiskNumber = 2, PartitionNumber = 2, OffsetBytes = (1 * gib) + (1 * mib), LengthBytes = 115 * gib }] },
+                new VolumeInfo { VolumeGuid = Guid.NewGuid(), DriveLetter = 'G', MountPoints = [@"G:\"], FileSystem = "NTFS", Label = "ExternalBackup", SizeBytes = 1900 * gib, FreeBytes = 1500 * gib, IsReadOnly = false, IsOffline = false, BitLockerState = BitLockerState.NotEncrypted, DiskExtents = [new VolumeDiskExtent { DiskNumber = 3, PartitionNumber = 1, OffsetBytes = 1 * mib, LengthBytes = 1900 * gib }] }
+            ]
+        };
+
+        IReadOnlyList<BackupTargetCandidate> candidates = BackupLocationRecommender.BuildCandidates(
+            snap,
+            @"C:\",
+            estimatedRequiredBytes: 50 * gib);
+
+        // Order of selectable volumes: G:\ (External HDD) -> E:\ (Second Internal SSD) -> D:\ (Same Disk Partition) -> F:\ (Rescue USB Data)
+        BackupTargetCandidate[] selectable = candidates.Where(c => c.IsSelectable).ToArray();
+        Assert.Equal(4, selectable.Length);
+        Assert.Equal(@"G:\", selectable[0].RootPath);
+        Assert.True(selectable[0].IsRecommended);
+        Assert.True(selectable[0].IsExternalDrive);
+
+        Assert.Equal(@"E:\", selectable[1].RootPath);
+        Assert.True(selectable[1].IsRecommended);
+        Assert.False(selectable[1].IsExternalDrive);
+
+        Assert.Equal(@"D:\", selectable[2].RootPath);
+        Assert.False(selectable[2].IsRecommended);
+        Assert.True(selectable[2].IsSamePhysicalDiskAsSource);
+
+        Assert.Equal(@"F:\", selectable[3].RootPath);
+        Assert.False(selectable[3].IsRecommended);
+        Assert.Contains("救援 U 盘", selectable[3].TitleText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MainAppHomeAndBackupWizard_PrioritizePromptingOfflineBackupViaRescueUsb()
+    {
+        RunOnSta(() =>
+        {
+            // 1. HomeView prioritizes recommending Rescue USB offline backup even when 0 backups exist
+            using var homeForm = new Form { Width = 960, Height = 640 };
+            var home = new HomeView("v1.0.0-rc13");
+            homeForm.Controls.Add(home);
+            homeForm.Show();
+            home.UpdateReadinessState(validBackupCount: 0);
+            Application.DoEvents();
+
+            var mediaTile = Assert.IsType<IconActionTileButton>(home.MediaEntryButton);
+            var backupTile = Assert.IsType<IconActionTileButton>(home.BackupEntryButton);
+            Assert.True(mediaTile.IsRecommended);
+            Assert.Contains("离线备份", mediaTile.BadgeText, StringComparison.Ordinal);
+            Assert.False(backupTile.IsRecommended);
+
+            string homeTexts = CollectAllTexts(home);
+            Assert.Contains("离线备份", homeTexts, StringComparison.Ordinal);
+            Assert.Empty(SysBack.Core.Text.UiTerminologyCatalog.FindForbiddenMainUiTerms(homeTexts));
+
+            // 2. BackupWizardView Step 1 prominently prompts offline backup first and offers 1-click navigation to Media Maker
+            var gate1 = new ManualResetEventSlim(false);
+            var gate2 = new ManualResetEventSlim(true);
+            var backend = new BlockingPreflightBackend(gate1, gate2);
+            bool navigatedToMediaMaker = false;
+
+            using var wizForm = new Form { Width = 960, Height = 660 };
+            var wizard = new BackupWizardView(
+                backend,
+                onReturnHome: () => { },
+                onNavigateMediaMaker: () => navigatedToMediaMaker = true);
+            wizForm.Controls.Add(wizard);
+            wizForm.Show();
+            Application.DoEvents();
+
+            string step1Texts = CollectAllTexts(wizard.Shell.BodyPanel);
+            Assert.Contains("优先推荐", step1Texts, StringComparison.Ordinal);
+            Assert.Contains("离线备份", step1Texts, StringComparison.Ordinal);
+            Assert.Empty(SysBack.Core.Text.UiTerminologyCatalog.FindForbiddenMainUiTerms(step1Texts));
+
+            Button? goMediaBtn = FindButtonContainingText(wizard.Shell.BodyPanel, "制作救援 U 盘");
+            Assert.NotNull(goMediaBtn);
+            goMediaBtn!.PerformClick();
+            Assert.True(navigatedToMediaMaker);
+        });
+    }
+
+    private static string CollectAllTexts(Control root)
+    {
+        var list = new List<string>();
+        void Visit(Control c)
+        {
+            if (!c.Visible)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(c.Text))
+            {
+                list.Add(c.Text);
+            }
+
+            if (c is IconActionTileButton tile && !string.IsNullOrWhiteSpace(tile.BadgeText))
+            {
+                list.Add(tile.BadgeText);
+            }
+
+            foreach (Control child in c.Controls)
+            {
+                Visit(child);
+            }
+        }
+
+        Visit(root);
+        return string.Join("\n", list);
+    }
+
+    private static Button? FindButtonContainingText(Control root, string substring)
+    {
+        foreach (Control child in root.Controls)
+        {
+            if (child is Button btn && btn.Visible && btn.Text.Contains(substring, StringComparison.Ordinal))
+            {
+                return btn;
+            }
+
+            Button? nested = FindButtonContainingText(child, substring);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
 }

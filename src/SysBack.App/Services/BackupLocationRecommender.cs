@@ -21,6 +21,8 @@ public sealed record BackupTargetCandidate
 
     public required bool IsSamePhysicalDiskAsSource { get; init; }
 
+    public bool IsExternalDrive { get; init; }
+
     public required long? FreeBytes { get; init; }
 
     public required long? TotalBytes { get; init; }
@@ -54,6 +56,12 @@ public static class BackupLocationRecommender
         long safeNeedBytes = Math.Max(estimatedRequiredBytes, 1024L * 1024 * 1024);
         string needText = FormatGigabytes(safeNeedBytes);
 
+        HashSet<int> rescueUsbDiskNumbers = snapshot.Volumes
+            .Where(v => string.Equals(v.Label?.Trim(), "SYSBACK_PE", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(v.FileSystem?.Trim(), "FAT32", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(v => v.DiskExtents.Select(e => e.DiskNumber))
+            .ToHashSet();
+
         var list = new List<BackupTargetCandidate>();
 
         foreach (VolumeInfo vol in snapshot.Volumes)
@@ -81,7 +89,8 @@ public static class BackupLocationRecommender
                               vol.DiskExtents.Any(e => e.DiskNumber == sdn);
 
             bool isExternalBus = disk?.BusType is StorageBusType.Usb or StorageBusType.Sd or StorageBusType.Mmc or StorageBusType.Ieee1394;
-            string volumeDisplay = BuildVolumeHeader(mountRoot, vol, disk, isExternalBus, isSameDisk, isSourceWin);
+            bool isRescueUsbDisk = disk is not null && rescueUsbDiskNumbers.Contains(disk.DiskNumber);
+            string volumeDisplay = BuildVolumeHeader(mountRoot, vol, disk, isExternalBus, isSameDisk, isSourceWin, isRescueUsbDisk);
             string defaultCatalog = Path.Combine(mountRoot, "SysBack");
 
             if (isSourceWin)
@@ -104,14 +113,16 @@ public static class BackupLocationRecommender
 
             if (part?.TypeGuid == BackupSharedPipeline.EspPartitionTypeGuid ||
                 part?.TypeGuid == BackupSharedPipeline.WinRePartitionTypeGuid ||
-                part?.TypeGuid == BackupSharedPipeline.MsrPartitionTypeGuid)
+                part?.TypeGuid == BackupSharedPipeline.MsrPartitionTypeGuid ||
+                (string.Equals(vol.Label?.Trim(), "SYSBACK_PE", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(vol.FileSystem?.Trim(), "FAT32", StringComparison.OrdinalIgnoreCase)))
             {
                 list.Add(new BackupTargetCandidate
                 {
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"{mountRoot} 是系统专用小分区，不能存备份 → 请改选移动硬盘或其他大分区。",
+                    ReasonAndNextStepText = $"{mountRoot} 是系统或救援启动专用分区，不能存备份 → 请改选移动硬盘或其他大分区。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
@@ -155,10 +166,11 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"{mountRoot} 为跨盘合并卷或虚拟磁盘文件 → 请改选普通移动硬盘。",
+                    ReasonAndNextStepText = $"{mountRoot} 为跨盘合并卷或虚拟磁盘文件 → 请改选本机其他普通分区或移动硬盘。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
+                    IsExternalDrive = isExternalBus,
                     FreeBytes = vol.FreeBytes,
                     TotalBytes = vol.SizeBytes,
                     SortRank = 88
@@ -175,10 +187,11 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[不可选] {volumeDisplay}",
-                    ReasonAndNextStepText = $"{mountRoot} 分区格式不支持超过 4 GB 的大文件 → 请换用大容量格式的移动硬盘。",
+                    ReasonAndNextStepText = $"{mountRoot} 分区格式不支持超过 4 GB 的大文件 → 请改选其他大容量分区（NTFS/exFAT）或移动硬盘。",
                     IsSelectable = false,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = isSameDisk,
+                    IsExternalDrive = isExternalBus,
                     FreeBytes = vol.FreeBytes,
                     TotalBytes = vol.SizeBytes,
                     SortRank = 82
@@ -205,7 +218,24 @@ public static class BackupLocationRecommender
                 continue;
             }
 
-            if (!isSameDisk && isExternalBus)
+            if (!isSameDisk && isRescueUsbDisk)
+            {
+                list.Add(new BackupTargetCandidate
+                {
+                    RootPath = mountRoot,
+                    DefaultCatalogDirectory = defaultCatalog,
+                    TitleText = volumeDisplay,
+                    ReasonAndNextStepText = $"[!] 这是救援 U 盘上的日常资料区（约需 {needText}）；存入系统备份后该 U 盘将受保护无法重做启动盘，建议优先存到独立移动硬盘。",
+                    IsSelectable = true,
+                    IsRecommended = false,
+                    IsSamePhysicalDiskAsSource = false,
+                    IsExternalDrive = true,
+                    FreeBytes = vol.FreeBytes,
+                    TotalBytes = vol.SizeBytes,
+                    SortRank = 45
+                });
+            }
+            else if (!isSameDisk && isExternalBus)
             {
                 list.Add(new BackupTargetCandidate
                 {
@@ -216,6 +246,7 @@ public static class BackupLocationRecommender
                     IsSelectable = true,
                     IsRecommended = true,
                     IsSamePhysicalDiskAsSource = false,
+                    IsExternalDrive = true,
                     FreeBytes = vol.FreeBytes,
                     TotalBytes = vol.SizeBytes,
                     SortRank = 10
@@ -228,10 +259,11 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = $"[推荐] {volumeDisplay}",
-                    ReasonAndNextStepText = $"[✓] 与系统盘物理分开的另一块硬盘，空间充足（约需 {needText}）。",
+                    ReasonAndNextStepText = $"[✓] 本机另一块独立硬盘，与系统盘物理分开，空间充足可直接备份（约需 {needText}）。",
                     IsSelectable = true,
                     IsRecommended = true,
                     IsSamePhysicalDiskAsSource = false,
+                    IsExternalDrive = false,
                     FreeBytes = vol.FreeBytes,
                     TotalBytes = vol.SizeBytes,
                     SortRank = 20
@@ -244,10 +276,11 @@ public static class BackupLocationRecommender
                     RootPath = mountRoot,
                     DefaultCatalogDirectory = defaultCatalog,
                     TitleText = volumeDisplay,
-                    ReasonAndNextStepText = $"[!] 与系统在同一块硬盘，硬盘坏了会一起丢失（约需 {needText}）→ 建议存到移动硬盘。",
+                    ReasonAndNextStepText = $"[!] 当前系统硬盘上的其他分区，支持直接备份（约需 {needText}）；勾选同盘风险提示即可继续，建议事后另存一份到外置盘。",
                     IsSelectable = true,
                     IsRecommended = false,
                     IsSamePhysicalDiskAsSource = true,
+                    IsExternalDrive = false,
                     FreeBytes = vol.FreeBytes,
                     TotalBytes = vol.SizeBytes,
                     SortRank = 40
@@ -274,15 +307,18 @@ public static class BackupLocationRecommender
         DiskInfo? disk,
         bool isExternalBus,
         bool isSameDisk,
-        bool isSourceWin)
+        bool isSourceWin,
+        bool isRescueUsbDisk)
     {
         string roleTag = isSourceWin
             ? "当前系统分区"
-            : isExternalBus
-                ? "外置移动硬盘"
-                : isSameDisk
-                    ? "本机硬盘其他分区"
-                    : "另一块内置硬盘";
+            : isRescueUsbDisk
+                ? "救援 U 盘资料区"
+                : isExternalBus
+                    ? "外置移动硬盘"
+                    : isSameDisk
+                        ? "本机硬盘其他分区"
+                        : "另一块内置硬盘";
 
         string labelPart = string.IsNullOrWhiteSpace(vol.Label)
             ? mountRoot.TrimEnd('\\')

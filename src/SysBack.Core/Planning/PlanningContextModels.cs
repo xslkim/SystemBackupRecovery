@@ -38,7 +38,9 @@ public enum BootSourceKind
 {
     PhysicalDisk,
     OpticalDrive,
-    UnknownOrAmbiguous
+    UnknownOrAmbiguous,
+    /// <summary>已在 64 位 UEFI WinPE 启动阶段唯一校验过救援启动介质，后续用户已将其安全拔出（WinPE 在内存 X: 中独立运行）。</summary>
+    DetachedAfterRamdiskBoot
 }
 
 /// <summary>当前 WinPE 会话的启动源核实结果（PLAN.md §5.1 第 1 项）。</summary>
@@ -50,7 +52,11 @@ public sealed record BootSourceResolution
         Guid? opticalVolumeGuid,
         string? diagnosticReason,
         bool isWinPeX64,
-        bool isUefiBoot)
+        bool isUefiBoot,
+        string? bootDiskUniqueId = null,
+        string? bootDiskDeviceInstanceId = null,
+        string? bootMediaId = null,
+        IReadOnlyList<int>? additionalProtectedRescueDiskNumbers = null)
     {
         Kind = kind;
         BootDiskNumber = bootDiskNumber;
@@ -58,6 +64,12 @@ public sealed record BootSourceResolution
         DiagnosticReason = diagnosticReason;
         IsWinPeX64 = isWinPeX64;
         IsUefiBoot = isUefiBoot;
+        BootDiskUniqueId = string.IsNullOrWhiteSpace(bootDiskUniqueId) ? null : bootDiskUniqueId.Trim();
+        BootDiskDeviceInstanceId = string.IsNullOrWhiteSpace(bootDiskDeviceInstanceId) ? null : bootDiskDeviceInstanceId.Trim();
+        BootMediaId = string.IsNullOrWhiteSpace(bootMediaId) ? null : bootMediaId.Trim();
+        AdditionalProtectedRescueDiskNumbers = additionalProtectedRescueDiskNumbers is { Count: > 0 }
+            ? additionalProtectedRescueDiskNumbers.Distinct().OrderBy(n => n).ToArray()
+            : [];
     }
 
     public BootSourceKind Kind { get; }
@@ -72,11 +84,107 @@ public sealed record BootSourceResolution
 
     public bool IsUefiBoot { get; init; } = true;
 
-    public static BootSourceResolution UniquePhysicalDisk(int bootDiskNumber, bool isWinPeX64 = true, bool isUefiBoot = true) =>
-        new(BootSourceKind.PhysicalDisk, bootDiskNumber, null, null, isWinPeX64, isUefiBoot);
+    /// <summary>启动时已校验救援物理盘的硬件唯一标识（用于拔插 U 盘后防盘号复用误判）。</summary>
+    public string? BootDiskUniqueId { get; }
 
-    public static BootSourceResolution UniqueOpticalDrive(Guid opticalVolumeGuid, bool isWinPeX64 = true, bool isUefiBoot = true) =>
-        new(BootSourceKind.OpticalDrive, null, opticalVolumeGuid, null, isWinPeX64, isUefiBoot);
+    /// <summary>启动时已校验救援物理盘的设备实例路径（用于拔插 U 盘后动态跟踪）。</summary>
+    public string? BootDiskDeviceInstanceId { get; }
+
+    /// <summary>救援介质 <c>SysBack\media-marker.json</c> 中的唯一介质 ID。</summary>
+    public string? BootMediaId { get; }
+
+    /// <summary>当前在位且携带有效救援介质标记的其他物理盘号列表（一律受整盘保护）。</summary>
+    public IReadOnlyList<int> AdditionalProtectedRescueDiskNumbers { get; }
+
+    public bool IsDiskProtectedBootMedia(DiskInfo disk)
+    {
+        ArgumentNullException.ThrowIfNull(disk);
+
+        if (AdditionalProtectedRescueDiskNumbers.Contains(disk.DiskNumber))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(BootDiskUniqueId) &&
+            !string.IsNullOrWhiteSpace(disk.UniqueId) &&
+            string.Equals(disk.UniqueId.Trim(), BootDiskUniqueId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(BootDiskDeviceInstanceId) &&
+            !string.IsNullOrWhiteSpace(disk.DeviceInstanceId) &&
+            string.Equals(disk.DeviceInstanceId.Trim(), BootDiskDeviceInstanceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (Kind == BootSourceKind.PhysicalDisk && BootDiskNumber == disk.DiskNumber)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    public bool IsDiskNumberProtectedBootMedia(int diskNumber) =>
+        (Kind == BootSourceKind.PhysicalDisk && BootDiskNumber == diskNumber) ||
+        AdditionalProtectedRescueDiskNumbers.Contains(diskNumber);
+
+    public static BootSourceResolution UniquePhysicalDisk(
+        int bootDiskNumber,
+        bool isWinPeX64 = true,
+        bool isUefiBoot = true,
+        string? bootDiskUniqueId = null,
+        string? bootDiskDeviceInstanceId = null,
+        string? bootMediaId = null,
+        IReadOnlyList<int>? additionalProtectedRescueDiskNumbers = null) =>
+        new(
+            BootSourceKind.PhysicalDisk,
+            bootDiskNumber,
+            null,
+            null,
+            isWinPeX64,
+            isUefiBoot,
+            bootDiskUniqueId,
+            bootDiskDeviceInstanceId,
+            bootMediaId,
+            additionalProtectedRescueDiskNumbers);
+
+    public static BootSourceResolution UniqueOpticalDrive(
+        Guid opticalVolumeGuid,
+        bool isWinPeX64 = true,
+        bool isUefiBoot = true,
+        string? bootMediaId = null,
+        IReadOnlyList<int>? additionalProtectedRescueDiskNumbers = null) =>
+        new(
+            BootSourceKind.OpticalDrive,
+            null,
+            opticalVolumeGuid,
+            null,
+            isWinPeX64,
+            isUefiBoot,
+            bootMediaId: bootMediaId,
+            additionalProtectedRescueDiskNumbers: additionalProtectedRescueDiskNumbers);
+
+    public static BootSourceResolution DetachedAfterRamdiskBoot(
+        string? bootDiskUniqueId = null,
+        string? bootDiskDeviceInstanceId = null,
+        string? bootMediaId = null,
+        IReadOnlyList<int>? additionalProtectedRescueDiskNumbers = null,
+        bool isWinPeX64 = true,
+        bool isUefiBoot = true) =>
+        new(
+            BootSourceKind.DetachedAfterRamdiskBoot,
+            null,
+            null,
+            "Startup-verified rescue media was safely unplugged after WinPE loaded into RAM.",
+            isWinPeX64,
+            isUefiBoot,
+            bootDiskUniqueId,
+            bootDiskDeviceInstanceId,
+            bootMediaId,
+            additionalProtectedRescueDiskNumbers);
 
     public static BootSourceResolution UnknownOrAmbiguous(string reason, bool isWinPeX64 = true, bool isUefiBoot = true) =>
         new(BootSourceKind.UnknownOrAmbiguous, null, null, reason, isWinPeX64, isUefiBoot);

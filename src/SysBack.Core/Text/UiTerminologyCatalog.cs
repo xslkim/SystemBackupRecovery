@@ -15,6 +15,7 @@ public static partial class UiTerminologyCatalog
     public const string AppStatusHasBackupNoMedia = "已有系统备份，还没有制作救援 U 盘";
     public const string AppStatusMediaUnverified = "救援 U 盘尚未验证";
 
+    public const string ReHomeEntryBackup = "备份这台电脑";
     public const string ReHomeEntryRestore = "恢复这台电脑";
     public const string ReHomeEntryDryRun = "先检查，不改动硬盘";
     public const string ReHomeEntryMoreTools = "更多工具";
@@ -90,6 +91,7 @@ public static partial class UiTerminologyCatalog
         AppStatusNoBackupNoMedia,
         AppStatusHasBackupNoMedia,
         AppStatusMediaUnverified,
+        ReHomeEntryBackup,
         ReHomeEntryRestore,
         ReHomeEntryDryRun,
         ReHomeEntryMoreTools,

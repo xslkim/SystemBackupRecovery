@@ -707,11 +707,28 @@ public enum FeatureIconKind
     UsbDrive,
     ArchiveBox,
     SafeInspect,
-    Toolbox
+    Toolbox,
+    OfflineBackup,
+    BootRepair,
+    FolderBrowse,
+    UnlockKey,
+    DriverChip,
+    RescanRefresh,
+    DiagnosticsDoc,
+    ModeARestore,
+    ModeBWipe,
+    PowerRestart,
+    PowerOff,
+    GuidePrint,
+    WarningShield,
+    CheckCircle,
+    InfoCircle,
+    CloudDownload,
+    ImportFolder
 }
 
 /// <summary>
-/// 首页与功能入口的高精度矢量图标徽章（对应原型图 1 的品牌盾牌图标与三张入口卡片图标）。
+/// 首页与功能入口的高精度矢量图标徽章（纯 GDI+ 抗锯齿绘制，零外部图标资源依赖）。
 /// </summary>
 public sealed class FeatureIconBadge : Control
 {
@@ -737,23 +754,33 @@ public sealed class FeatureIconBadge : Control
         Graphics g = e.Graphics;
         g.Clear(UiGraphics.ResolveOpaqueParentBackColor(this, UiTheme.CardBack));
         g.SmoothingMode = SmoothingMode.AntiAlias;
-
         var tileRect = new Rectangle(1, 1, Width - 3, Height - 3);
-        int radius = Math.Max(10, Width / 4);
+        DrawGlyphInRect(g, tileRect, _kind, Enabled);
+    }
 
-        switch (_kind)
+    public static void DrawGlyphInRect(Graphics g, Rectangle tileRect, FeatureIconKind kind, bool enabled = true)
+    {
+        if (tileRect.Width <= 8 || tileRect.Height <= 8)
+        {
+            return;
+        }
+
+        int radius = Math.Max(10, tileRect.Width / 4);
+        Color mutedBg = Color.FromArgb(241, 245, 249);
+        Color mutedFg = Color.FromArgb(148, 163, 184);
+
+        switch (kind)
         {
             case FeatureIconKind.BrandShieldDrive:
             {
                 using GraphicsPath tilePath = UiGraphics.CreateRoundedPath(tileRect, radius);
                 using var grad = new LinearGradientBrush(
                     tileRect,
-                    Color.FromArgb(59, 130, 246),
-                    Color.FromArgb(29, 78, 216),
+                    enabled ? Color.FromArgb(59, 130, 246) : mutedFg,
+                    enabled ? Color.FromArgb(29, 78, 216) : mutedFg,
                     LinearGradientMode.ForwardDiagonal);
                 g.FillPath(grad, tilePath);
                 DrawShieldGlyph(g, tileRect, Color.White, fill: true, drawCheck: false);
-                // Small drive badge at bottom-right
                 var drv = new Rectangle(tileRect.Left + (tileRect.Width * 52 / 100), tileRect.Top + (tileRect.Height * 56 / 100), tileRect.Width * 30 / 100, tileRect.Height * 22 / 100);
                 using var bluePen = new Pen(Color.FromArgb(29, 78, 216), 1.6f);
                 using var whiteBrush = new SolidBrush(Color.White);
@@ -763,16 +790,38 @@ public sealed class FeatureIconBadge : Control
             }
 
             case FeatureIconKind.ShieldCheck:
+            case FeatureIconKind.ModeARestore:
             {
-                FillSoftTile(g, tileRect, radius, Color.FromArgb(219, 234, 254));
-                DrawShieldGlyph(g, tileRect, UiTheme.BrandAccent, fill: true, drawCheck: true);
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(219, 234, 254) : mutedBg);
+                DrawShieldGlyph(g, tileRect, enabled ? UiTheme.BrandAccent : mutedFg, fill: true, drawCheck: true);
+                break;
+            }
+
+            case FeatureIconKind.SafeInspect:
+            case FeatureIconKind.CheckCircle:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(209, 250, 229) : mutedBg);
+                DrawShieldGlyph(g, tileRect, enabled ? Color.FromArgb(5, 150, 105) : mutedFg, fill: true, drawCheck: true);
+                break;
+            }
+
+            case FeatureIconKind.ModeBWipe:
+            case FeatureIconKind.WarningShield:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? UiTheme.DangerBannerBack : mutedBg);
+                DrawShieldGlyph(g, tileRect, enabled ? UiTheme.DangerAccent : mutedFg, fill: true, drawCheck: false);
+                float cx = tileRect.Left + (tileRect.Width / 2f);
+                using var warnPen = new Pen(Color.White, 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLine(warnPen, cx, tileRect.Top + (tileRect.Height * 0.36f), cx, tileRect.Top + (tileRect.Height * 0.56f));
+                using var dotBrush = new SolidBrush(Color.White);
+                g.FillEllipse(dotBrush, cx - 1.8f, tileRect.Top + (tileRect.Height * 0.62f), 3.6f, 3.6f);
                 break;
             }
 
             case FeatureIconKind.UsbDrive:
             {
-                FillSoftTile(g, tileRect, radius, Color.FromArgb(204, 251, 241));
-                Color teal = Color.FromArgb(13, 148, 136);
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(204, 251, 241) : mutedBg);
+                Color teal = enabled ? Color.FromArgb(13, 148, 136) : mutedFg;
                 int cx = tileRect.Left + (tileRect.Width / 2);
                 int plugW = Math.Max(10, tileRect.Width * 28 / 100);
                 int plugH = Math.Max(7, tileRect.Height * 16 / 100);
@@ -792,19 +841,147 @@ public sealed class FeatureIconBadge : Control
                 break;
             }
 
-            case FeatureIconKind.SafeInspect:
+            case FeatureIconKind.OfflineBackup:
+            case FeatureIconKind.CloudDownload:
             {
-                FillSoftTile(g, tileRect, radius, Color.FromArgb(209, 250, 229));
-                DrawShieldGlyph(g, tileRect, Color.FromArgb(5, 150, 105), fill: true, drawCheck: true);
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(219, 234, 254) : mutedBg);
+                Color fg = enabled ? UiTheme.BrandAccent : mutedFg;
+                float cx = tileRect.Left + (tileRect.Width / 2f);
+                float cy = tileRect.Top + (tileRect.Height / 2f);
+                using var pen = new Pen(fg, 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+                bool down = kind == FeatureIconKind.CloudDownload;
+                float topY = cy - (tileRect.Height * 0.22f);
+                float botY = cy + (tileRect.Height * 0.14f);
+                g.DrawLine(pen, cx, topY, cx, botY);
+                if (down)
+                {
+                    g.DrawLines(pen, [new PointF(cx - 7, botY - 6), new PointF(cx, botY), new PointF(cx + 7, botY - 6)]);
+                }
+                else
+                {
+                    g.DrawLines(pen, [new PointF(cx - 7, topY + 6), new PointF(cx, topY), new PointF(cx + 7, topY + 6)]);
+                }
+
+                g.DrawLine(pen, cx - 11, cy + (tileRect.Height * 0.24f), cx + 11, cy + (tileRect.Height * 0.24f));
                 break;
             }
 
+            case FeatureIconKind.BootRepair:
             case FeatureIconKind.Toolbox:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(224, 231, 255) : mutedBg);
+                Color fg = enabled ? Color.FromArgb(67, 56, 202) : mutedFg;
+                float cx = tileRect.Left + (tileRect.Width / 2f);
+                float cy = tileRect.Top + (tileRect.Height / 2f);
+                float r = tileRect.Width * 0.22f;
+                using var pen = new Pen(fg, 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawArc(pen, cx - r, cy - r, r * 2, r * 2, 40, 280);
+                g.DrawLine(pen, cx, cy - r - 3, cx, cy - 2);
+                break;
+            }
+
+            case FeatureIconKind.FolderBrowse:
+            case FeatureIconKind.ImportFolder:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(254, 243, 199) : mutedBg);
+                Color fg = enabled ? Color.FromArgb(217, 119, 6) : mutedFg;
+                int w = Math.Max(18, tileRect.Width * 52 / 100);
+                int h = Math.Max(14, tileRect.Height * 38 / 100);
+                int left = tileRect.Left + ((tileRect.Width - w) / 2);
+                int top = tileRect.Top + ((tileRect.Height - h) / 2) + 2;
+                using var brush = new SolidBrush(fg);
+                g.FillRectangle(brush, left, top - 4, w * 45 / 100, 5);
+                using GraphicsPath folderPath = UiGraphics.CreateRoundedPath(new Rectangle(left, top, w, h), 3);
+                g.FillPath(brush, folderPath);
+                break;
+            }
+
+            case FeatureIconKind.UnlockKey:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(254, 243, 199) : mutedBg);
+                Color fg = enabled ? Color.FromArgb(180, 83, 9) : mutedFg;
+                int cx = tileRect.Left + (tileRect.Width / 2);
+                int cy = tileRect.Top + (tileRect.Height / 2);
+                int bw = Math.Max(16, tileRect.Width * 40 / 100);
+                int bh = Math.Max(12, tileRect.Height * 30 / 100);
+                using var pen = new Pen(fg, 2.2f);
+                g.DrawArc(pen, cx - (bw / 3), cy - bh + 1, (bw * 2) / 3, bh, 180, 180);
+                using GraphicsPath lockBody = UiGraphics.CreateRoundedPath(new Rectangle(cx - (bw / 2), cy - 2, bw, bh), 3);
+                using var b = new SolidBrush(fg);
+                g.FillPath(b, lockBody);
+                break;
+            }
+
+            case FeatureIconKind.DriverChip:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(237, 233, 254) : mutedBg);
+                Color fg = enabled ? Color.FromArgb(109, 40, 217) : mutedFg;
+                int sz = Math.Max(16, tileRect.Width * 40 / 100);
+                var core = new Rectangle(tileRect.Left + ((tileRect.Width - sz) / 2), tileRect.Top + ((tileRect.Height - sz) / 2), sz, sz);
+                using var pen = new Pen(fg, 2f);
+                using GraphicsPath p = UiGraphics.CreateRoundedPath(core, 3);
+                g.DrawPath(pen, p);
+                g.DrawLine(pen, core.Left + 4, core.Top - 4, core.Left + 4, core.Top);
+                g.DrawLine(pen, core.Right - 4, core.Top - 4, core.Right - 4, core.Top);
+                g.DrawLine(pen, core.Left + 4, core.Bottom, core.Left + 4, core.Bottom + 4);
+                g.DrawLine(pen, core.Right - 4, core.Bottom, core.Right - 4, core.Bottom + 4);
+                g.DrawLine(pen, core.Left - 4, core.Top + 4, core.Left, core.Top + 4);
+                g.DrawLine(pen, core.Left - 4, core.Bottom - 4, core.Left, core.Bottom - 4);
+                g.DrawLine(pen, core.Right, core.Top + 4, core.Right + 4, core.Top + 4);
+                g.DrawLine(pen, core.Right, core.Bottom - 4, core.Right + 4, core.Bottom - 4);
+                break;
+            }
+
+            case FeatureIconKind.RescanRefresh:
+            case FeatureIconKind.PowerRestart:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(224, 242, 254) : mutedBg);
+                Color fg = enabled ? Color.FromArgb(2, 132, 199) : mutedFg;
+                float cx = tileRect.Left + (tileRect.Width / 2f);
+                float cy = tileRect.Top + (tileRect.Height / 2f);
+                float r = tileRect.Width * 0.22f;
+                using var pen = new Pen(fg, 2.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawArc(pen, cx - r, cy - r, r * 2, r * 2, -45, 290);
+                g.DrawLines(pen, [new PointF(cx + r - 5, cy - r - 1), new PointF(cx + r + 1, cy - r + 4), new PointF(cx + r - 5, cy - r + 6)]);
+                break;
+            }
+
+            case FeatureIconKind.PowerOff:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? UiTheme.DangerBannerBack : mutedBg);
+                Color fg = enabled ? UiTheme.DangerAccent : mutedFg;
+                float cx = tileRect.Left + (tileRect.Width / 2f);
+                float cy = tileRect.Top + (tileRect.Height / 2f);
+                float r = tileRect.Width * 0.22f;
+                using var pen = new Pen(fg, 2.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawArc(pen, cx - r, cy - r, r * 2, r * 2, -55, 290);
+                g.DrawLine(pen, cx, cy - r - 3, cx, cy - 1);
+                break;
+            }
+
+            case FeatureIconKind.DiagnosticsDoc:
+            case FeatureIconKind.GuidePrint:
+            case FeatureIconKind.InfoCircle:
+            {
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(241, 245, 249) : mutedBg);
+                Color fg = enabled ? Color.FromArgb(51, 65, 85) : mutedFg;
+                int w = Math.Max(16, tileRect.Width * 42 / 100);
+                int h = Math.Max(20, tileRect.Height * 50 / 100);
+                var docRect = new Rectangle(tileRect.Left + ((tileRect.Width - w) / 2), tileRect.Top + ((tileRect.Height - h) / 2), w, h);
+                using var pen = new Pen(fg, 2f);
+                using GraphicsPath p = UiGraphics.CreateRoundedPath(docRect, 3);
+                g.DrawPath(pen, p);
+                g.DrawLine(pen, docRect.Left + 4, docRect.Top + 7, docRect.Right - 4, docRect.Top + 7);
+                g.DrawLine(pen, docRect.Left + 4, docRect.Top + 12, docRect.Right - 4, docRect.Top + 12);
+                g.DrawLine(pen, docRect.Left + 4, docRect.Top + 17, docRect.Right - 7, docRect.Top + 17);
+                break;
+            }
+
             case FeatureIconKind.ArchiveBox:
             default:
             {
-                FillSoftTile(g, tileRect, radius, Color.FromArgb(241, 245, 249));
-                Color slate = Color.FromArgb(71, 85, 105);
+                FillSoftTile(g, tileRect, radius, enabled ? Color.FromArgb(241, 245, 249) : mutedBg);
+                Color slate = enabled ? Color.FromArgb(71, 85, 105) : mutedFg;
                 int w = Math.Max(18, tileRect.Width * 48 / 100);
                 int h = Math.Max(14, tileRect.Height * 36 / 100);
                 int left = tileRect.Left + ((tileRect.Width - w) / 2);
@@ -1023,7 +1200,7 @@ public static class UiLayoutHelper
 /// </summary>
 public sealed partial class WizardShellControl : UserControl
 {
-    [GeneratedRegex(@"第\s*(\d+)\s*(?:/|步.*共)\s*(\d+)\s*步[：:\s]*(.*)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"第\s*(\d+)\s*(?:/|步\s*[（(]?\s*共)\s*(\d+)\s*步\s*[）)]?[：:\s]*(.*)$", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedStepRegex();
 
     private readonly StepperHeaderCard _stepperHeader;
@@ -1096,6 +1273,7 @@ public sealed partial class WizardShellControl : UserControl
         FontChanged += (_, _) =>
         {
             topHost.Height = Math.Max(66, (Font.Height * 3) + 16);
+            FooterPanel.PerformLayout();
             RefreshStepperHeader();
         };
 

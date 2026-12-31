@@ -44,6 +44,7 @@ public sealed class DiskLayoutBarControl : Control
     private readonly List<DiskBarSegmentViewModel> _segments = [];
     private string _diskTitle = string.Empty;
     private int _selectedIndex;
+    private int _hoveredIndex = -1;
 
     public DiskLayoutBarControl()
     {
@@ -143,37 +144,89 @@ public sealed class DiskLayoutBarControl : Control
         }
     }
 
-    protected override void OnMouseDown(MouseEventArgs e)
+    protected override void OnMouseMove(MouseEventArgs e)
     {
-        base.OnMouseDown(e);
-        Focus();
-        if (_segments.Count <= 1)
+        base.OnMouseMove(e);
+        int hit = HitTestSegment(e.Location);
+        if (hit == _hoveredIndex)
         {
             return;
         }
 
-        int pad = 4;
+        _hoveredIndex = hit;
+        if (hit >= 0 && hit < _segments.Count)
+        {
+            DiskBarSegmentViewModel seg = _segments[hit];
+            DiskSegmentBadgeDescriptor badge = GetVisualBadgeDescriptor(seg.Impact);
+            string tip = $"{seg.Title}（{seg.CapacityText}）\n状态：{badge.ChineseStatusLabel}\n{DescribeImpactTooltip(seg.Impact)}";
+            HoverHelp.ShowNow(this, tip, PointToScreen(new Point(e.X, Height + 2)));
+        }
+        else
+        {
+            HoverHelp.HideAll();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hoveredIndex = -1;
+        HoverHelp.HideAll();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        int hit = HitTestSegment(e.Location);
+        if (hit >= 0 && hit < _segments.Count)
+        {
+            _selectedIndex = hit;
+            UpdateAccessibilityMetadata();
+            Invalidate();
+        }
+    }
+
+    private int HitTestSegment(Point pt)
+    {
+        if (_segments.Count == 0)
+        {
+            return -1;
+        }
+
+        int pad = 2;
         int lineHeight = Math.Max(18, Font.Height + 2);
         int barTop = 2 + lineHeight + 5;
         int barHeight = Math.Max(36, Font.Height + 20);
+        if (pt.Y < barTop || pt.Y > barTop + barHeight)
+        {
+            return -1;
+        }
+
         var barArea = new Rectangle(pad, barTop, Math.Max(40, Width - (2 * pad)), barHeight);
         int[] widths = CalculateSegmentWidths(barArea.Width, gap: 3);
-
         int x = barArea.Left;
         for (int i = 0; i < _segments.Count; i++)
         {
             int w = widths[i];
-            if (e.X >= x && e.X <= x + w)
+            if (pt.X >= x && pt.X <= x + w)
             {
-                _selectedIndex = i;
-                UpdateAccessibilityMetadata();
-                Invalidate();
-                break;
+                return i;
             }
 
             x += w + 3;
         }
+
+        return -1;
     }
+
+    private static string DescribeImpactTooltip(DiskSegmentImpactKind impact) => impact switch
+    {
+        DiskSegmentImpactKind.Cleared => "该分区将被格式化或清空，原有文件会永久丢失。",
+        DiskSegmentImpactKind.Updated => "该分区将被新建或写入更新后的启动/系统配置。",
+        DiskSegmentImpactKind.Preserved => "该分区不会被格式化或改动，原有个人文件保持原样。",
+        _ => "无法读取该分区内容（可能已加密或为其他系统格式），继续清盘会永久删除。"
+    };
 
     protected override void OnGotFocus(EventArgs e)
     {
@@ -311,6 +364,22 @@ public sealed class DiskLayoutBarControl : Control
             using (var fillBrush = new SolidBrush(fill))
             {
                 g.FillPath(fillBrush, segPath);
+            }
+
+            // 叠加精致的非颜色斜纹/点阵微纹理（满足无障碍非颜色编码与设计稿一致）
+            if (seg.Impact is DiskSegmentImpactKind.Cleared or DiskSegmentImpactKind.Updated)
+            {
+                Region prevHatchClip = g.Clip;
+                g.SetClip(segPath, CombineMode.Intersect);
+                HatchStyle hatchStyle = seg.Impact == DiskSegmentImpactKind.Cleared
+                    ? HatchStyle.BackwardDiagonal
+                    : HatchStyle.Percent10;
+                Color hatchFore = seg.Impact == DiskSegmentImpactKind.Cleared
+                    ? Color.FromArgb(46, 225, 29, 72)
+                    : Color.FromArgb(42, 255, 255, 255);
+                using var hatchBrush = new HatchBrush(hatchStyle, hatchFore, Color.Transparent);
+                g.FillRectangle(hatchBrush, rect);
+                g.Clip = prevHatchClip;
             }
 
             if (leftStripe is Color stripe)

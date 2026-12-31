@@ -6,6 +6,7 @@ using SysBack.Core.Diagnostics;
 using SysBack.Core.Manifest;
 using SysBack.Windows.Backup;
 using SysBack.Windows.Boot;
+using SysBack.Windows.Files;
 
 namespace SysBack.Windows.OfflineBackup;
 
@@ -38,7 +39,8 @@ public sealed class Win32OfflineSourceSystemInspector : IOfflineSourceSystemInsp
         string softwareHivePath = Path.Combine(root, @"Windows\System32\config\SOFTWARE");
         string winloadEfiPath = Path.Combine(root, @"Windows\System32\winload.efi");
 
-        if (!File.Exists(softwareHivePath) || !File.Exists(winloadEfiPath))
+        if (!ProtectedFileAccess.FileExistsBackupSemantics(softwareHivePath) ||
+            !ProtectedFileAccess.FileExistsBackupSemantics(winloadEfiPath))
         {
             throw CreateMetaError(
                 SysBackErrorId.VersionUnsupported,
@@ -171,8 +173,12 @@ public sealed class Win32OfflineSourceSystemInspector : IOfflineSourceSystemInsp
 
     private static void VerifyOfflineBinaryIsX64(string peBinaryPath)
     {
-        using var fs = new FileStream(peBinaryPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        if (fs.Length < 256)
+        using FileStream fs = ProtectedFileAccess.OpenReadBackupSemanticsOrThrow(
+            peBinaryPath,
+            disallowReparsePoint: true,
+            denyConcurrentWriters: false,
+            out long fileLen);
+        if (fileLen < 256)
         {
             throw CreateMetaError(SysBackErrorId.VersionUnsupported, "离线系统启动文件已损坏。");
         }
@@ -185,7 +191,7 @@ public sealed class Win32OfflineSourceSystemInspector : IOfflineSourceSystemInsp
         }
 
         int peOffset = BitConverter.ToInt32(mz.Slice(60, 4));
-        if (peOffset < 64 || peOffset + 6 > fs.Length)
+        if (peOffset < 64 || peOffset + 6 > fileLen)
         {
             throw CreateMetaError(SysBackErrorId.VersionUnsupported, "离线系统启动文件 PE 头部无效。");
         }
@@ -202,18 +208,8 @@ public sealed class Win32OfflineSourceSystemInspector : IOfflineSourceSystemInsp
         }
     }
 
-    private static long? TryGetNonZeroFileLength(string path)
-    {
-        try
-        {
-            var fi = new FileInfo(path);
-            return fi.Exists && fi.Length > 0 ? fi.Length : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    private static long? TryGetNonZeroFileLength(string path) =>
+        ProtectedFileAccess.TryGetNonZeroFileLengthBackupSemantics(path);
 
     private static SysBackException CreateMetaError(SysBackErrorId id, string detail) =>
         new(new SysBackError
@@ -233,6 +229,7 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
     private const uint GenericRead = 0x80000000;
     private const uint FileShareRead = 0x00000001;
     private const uint FileShareWrite = 0x00000002;
+    private const uint FileShareDelete = 0x00000004;
     private const uint OpenExisting = 3;
 
     private const uint FsctlIsVolumeDirty = 0x00090078;
@@ -253,7 +250,7 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
         using SafeFileHandle hVol = CreateFileW(
             devicePath,
             GenericRead,
-            FileShareRead | FileShareWrite,
+            FileShareRead | FileShareWrite | FileShareDelete,
             IntPtr.Zero,
             OpenExisting,
             0,
@@ -331,7 +328,13 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
             foreach (string rel in requiredHives)
             {
                 string full = Path.Combine(root, rel);
-                if (!File.Exists(full))
+                if (!ProtectedFileAccess.TryOpenReadBackupSemantics(
+                        full,
+                        denyConcurrentWriters: true,
+                        out FileStream? hiveStream,
+                        out bool isReparse,
+                        out _,
+                        out _) || hiveStream is null)
                 {
                     foreach (FileStream s in heldStreams)
                     {
@@ -342,15 +345,45 @@ public sealed class Win32OfflineVolumeHealthAndLockProvider : IOfflineVolumeHeal
                     return null;
                 }
 
-                heldStreams.Add(new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read));
+                if (isReparse)
+                {
+                    hiveStream.Dispose();
+                    foreach (FileStream s in heldStreams)
+                    {
+                        s.Dispose();
+                    }
+
+                    failureReason = $"离线系统核心注册表文件（{Path.GetFileName(rel)}）为异常重解析点，已停止备份。";
+                    return null;
+                }
+
+                heldStreams.Add(hiveStream);
             }
 
             foreach (string rel in optionalHives)
             {
                 string full = Path.Combine(root, rel);
-                if (File.Exists(full))
+                if (ProtectedFileAccess.TryOpenReadBackupSemantics(
+                        full,
+                        denyConcurrentWriters: true,
+                        out FileStream? hiveStream,
+                        out bool isReparse,
+                        out _,
+                        out _) && hiveStream is not null)
                 {
-                    heldStreams.Add(new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read));
+                    if (isReparse)
+                    {
+                        hiveStream.Dispose();
+                        foreach (FileStream s in heldStreams)
+                        {
+                            s.Dispose();
+                        }
+
+                        failureReason = $"离线系统注册表文件（{Path.GetFileName(rel)}）为异常重解析点，已停止备份。";
+                        return null;
+                    }
+
+                    heldStreams.Add(hiveStream);
                 }
             }
 

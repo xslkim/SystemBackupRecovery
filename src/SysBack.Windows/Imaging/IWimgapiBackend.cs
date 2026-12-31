@@ -78,8 +78,10 @@ public static class WimgapiConstants
     public const uint WimMsg = 0x8000 + 0x1476;
     public const uint WimMsgProgress = WimMsg + 2;
     public const uint WimMsgProcess = WimMsg + 3;
-    public const uint WimMsgScanning = WimMsg + 5;
+    public const uint WimMsgScanning = WimMsg + 4;
+    public const uint WimMsgSetRange = WimMsg + 5;
     public const uint WimMsgSetPos = WimMsg + 6;
+    public const uint WimMsgCompress = WimMsg + 8;
     public const uint WimMsgError = WimMsg + 9;
     public const uint WimMsgRetry = WimMsg + 11;
     public const uint WimMsgWarning = WimMsg + 15;

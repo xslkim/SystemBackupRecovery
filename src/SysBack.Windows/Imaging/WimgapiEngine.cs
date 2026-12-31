@@ -64,6 +64,7 @@ public sealed class WimgapiEngine : IWimEngine
             request.TemporaryPath,
             request.BackupId,
             request.Role,
+            request.Compression,
             createNewWim: true,
             progress,
             cancellationToken);
@@ -91,6 +92,7 @@ public sealed class WimgapiEngine : IWimEngine
             request.TemporaryPath,
             request.BackupId,
             request.Role,
+            WimCompression.Xpress,
             createNewWim: false,
             progress,
             cancellationToken);
@@ -134,11 +136,13 @@ public sealed class WimgapiEngine : IWimEngine
                     throw CreateWimFailed(attrErr, $"WIMGetAttributes failed with Win32 error {attrErr}.");
                 }
 
-                if (rawInfo.CompressionType != WimgapiConstants.CompressLzx)
+                WimCompression parsedCompression = rawInfo.CompressionType switch
                 {
-                    throw CreateBackupInvalid(
-                        $"Unsupported WIM compression type {rawInfo.CompressionType}; only LZX is supported.");
-                }
+                    WimgapiConstants.CompressXpress => WimCompression.Xpress,
+                    WimgapiConstants.CompressLzx => WimCompression.Lzx,
+                    _ => throw CreateBackupInvalid(
+                        $"Unsupported WIM compression type {rawInfo.CompressionType}; only XPRESS and LZX are supported.")
+                };
 
                 if (!_backend.GetImageInformation(hWim, out byte[] xmlBytes, out int xmlErr))
                 {
@@ -169,7 +173,7 @@ public sealed class WimgapiEngine : IWimEngine
                 {
                     WimPath = fullPath,
                     FileSizeBytes = fileSize,
-                    Compression = WimCompression.Lzx,
+                    Compression = parsedCompression,
                     Images = images
                 };
             }
@@ -236,6 +240,7 @@ public sealed class WimgapiEngine : IWimEngine
                     WimOperation.Apply,
                     request.TargetRootPath.TrimEnd('\\'),
                     enableCaptureExclusions: false,
+                    isFastCompression: true,
                     progress,
                     cancellationToken);
                 WimgapiMessageProc callbackDelegate = cbState.HandleMessage;
@@ -291,6 +296,7 @@ public sealed class WimgapiEngine : IWimEngine
         string temporaryPath,
         Guid backupId,
         ImageRole role,
+        WimCompression compression,
         bool createNewWim,
         IProgress<WimProgress>? progress,
         CancellationToken cancellationToken)
@@ -324,12 +330,23 @@ public sealed class WimgapiEngine : IWimEngine
             string captureSource = NormalizeCaptureSourceRoot(sourceRootPath);
             string sourceNoSlash = captureSource.TrimEnd('\\');
 
+            uint rawCompression = compression switch
+            {
+                WimCompression.Xpress => WimgapiConstants.CompressXpress,
+                WimCompression.Lzx => WimgapiConstants.CompressLzx,
+                _ => throw new ArgumentOutOfRangeException(nameof(compression), compression, "Unsupported WIM compression.")
+            };
+
+            // Omit WIM_FLAG_VERIFY on WIMCreateFile during Capture/Append (matching Microsoft DISM default & winpe.wim):
+            // avoids synchronous per-chunk integrity-table overhead and full-WIM re-read on Append, while WIM still
+            // embeds 20-byte SHA-1 hashes for every file (verified by WIMApplyImage + WIM_FLAG_VERIFY) and SysBack
+            // computes full end-to-end SHA-256 over the closed WIM archive.
             IntPtr hWim = _backend.CreateFile(
                 fullWimPath,
                 WimgapiConstants.GenericRead | WimgapiConstants.GenericWrite,
                 createNewWim ? WimgapiConstants.CreateNew : WimgapiConstants.OpenExisting,
-                WimgapiConstants.FlagVerify,
-                WimgapiConstants.CompressLzx,
+                0,
+                createNewWim ? rawCompression : 0,
                 out _,
                 out int openErr);
             if (hWim == IntPtr.Zero)
@@ -348,6 +365,7 @@ public sealed class WimgapiEngine : IWimEngine
                     operation,
                     sourceNoSlash,
                     enableCaptureExclusions: true,
+                    isFastCompression: compression == WimCompression.Xpress,
                     progress,
                     cancellationToken);
                 WimgapiMessageProc callbackDelegate = cbState.HandleMessage;
@@ -360,7 +378,9 @@ public sealed class WimgapiEngine : IWimEngine
 
                 try
                 {
-                    const uint captureFlags = WimgapiConstants.FlagNoRpFix | WimgapiConstants.FlagSupportEa;
+                    // Omit WIM_FLAG_SUPPORT_EA on Capture/Append (matching default DISM /Capture-Image & PLAN.md §3.6):
+                    // avoids hundreds of thousands of extra synchronous NtQueryEaFile syscalls across all files on C:.
+                    const uint captureFlags = WimgapiConstants.FlagNoRpFix;
                     IntPtr hImage = _backend.CaptureImage(hWim, captureSource, captureFlags, out int capErr);
                     if (hImage == IntPtr.Zero)
                     {
@@ -643,23 +663,27 @@ public sealed class WimgapiEngine : IWimEngine
         private readonly WimOperation _operation;
         private readonly string _sourceRootNoSlash;
         private readonly bool _enableCaptureExclusions;
+        private readonly string _packVerb;
         private readonly IProgress<WimProgress>? _progress;
         private readonly char[] _pathScratch = new char[4096];
         private string? _currentRelativePath;
         private long _processedEntryCount;
         private int _lastPercent;
+        private bool _hasReportedProgressPercent;
         private long _lastProgressReportTick;
 
         public CallbackState(
             WimOperation operation,
             string sourceRootNoSlash,
             bool enableCaptureExclusions,
+            bool isFastCompression,
             IProgress<WimProgress>? progress,
             CancellationToken cancellationToken)
         {
             _operation = operation;
             _sourceRootNoSlash = sourceRootNoSlash;
             _enableCaptureExclusions = enableCaptureExclusions;
+            _packVerb = isFastCompression ? "正在极速打包" : "正在高压缩打包";
             _progress = progress;
             CancellationToken = cancellationToken;
         }
@@ -711,7 +735,7 @@ public sealed class WimgapiEngine : IWimEngine
 
                                     string status = _lastPercent == 0
                                         ? $"正在建立全盘文件与去重索引（已扫描 {count:N0} 个文件）"
-                                        : $"正在高压缩打包（已处理 {count:N0} 个文件）";
+                                        : $"{_packVerb}（已处理 {count:N0} 个文件）";
 
                                     _progress.Report(new WimProgress
                                     {
@@ -720,6 +744,20 @@ public sealed class WimgapiEngine : IWimEngine
                                         CurrentPath = status
                                     });
                                 }
+                            }
+                        }
+
+                        return WimgapiConstants.WimMsgSuccess;
+                    }
+
+                    case WimgapiConstants.WimMsgCompress:
+                    {
+                        if (_enableCaptureExclusions && wParam != IntPtr.Zero && lParam != IntPtr.Zero)
+                        {
+                            ReadOnlySpan<char> fullSpan = ReadUtf16Span(wParam, out _);
+                            if (WimExclusionPolicy.ShouldSkipCompressionForPathSpan(fullSpan))
+                            {
+                                Marshal.WriteInt32(lParam, 0);
                             }
                         }
 
@@ -754,17 +792,25 @@ public sealed class WimgapiEngine : IWimEngine
                         if (_progress is not null)
                         {
                             int pct = (int)Math.Clamp(wParam.ToInt64(), 0, 100);
-                            _lastPercent = pct;
-                            _lastProgressReportTick = Environment.TickCount64;
-                            string? summary = _processedEntryCount > 0
-                                ? $"正在高压缩打包（已处理 {_processedEntryCount:N0} 个文件）"
-                                : _currentRelativePath;
-                            _progress.Report(new WimProgress
+                            long now = Environment.TickCount64;
+                            if (!_hasReportedProgressPercent ||
+                                pct != _lastPercent ||
+                                pct == 100 ||
+                                now - _lastProgressReportTick >= 400)
                             {
-                                Operation = _operation,
-                                Percent = pct,
-                                CurrentPath = summary
-                            });
+                                _hasReportedProgressPercent = true;
+                                _lastPercent = pct;
+                                _lastProgressReportTick = now;
+                                string? summary = _processedEntryCount > 0
+                                    ? $"{_packVerb}（已处理 {_processedEntryCount:N0} 个文件）"
+                                    : _currentRelativePath;
+                                _progress.Report(new WimProgress
+                                {
+                                    Operation = _operation,
+                                    Percent = pct,
+                                    CurrentPath = summary
+                                });
+                            }
                         }
 
                         return WimgapiConstants.WimMsgSuccess;
@@ -801,23 +847,27 @@ public sealed class WimgapiEngine : IWimEngine
 
         private ReadOnlySpan<char> ReadUtf16Span(IntPtr ptr, out string? fallbackAllocated)
         {
-            int len = 0;
-            int max = _pathScratch.Length;
-            while (len < max)
+            nuint rawLen = wcslen(ptr);
+            if (rawLen == 0)
             {
-                short ch = Marshal.ReadInt16(ptr, len * 2);
-                if (ch == 0)
-                {
-                    fallbackAllocated = null;
-                    return _pathScratch.AsSpan(0, len);
-                }
+                fallbackAllocated = null;
+                return ReadOnlySpan<char>.Empty;
+            }
 
-                _pathScratch[len++] = (char)ch;
+            if (rawLen <= (nuint)_pathScratch.Length)
+            {
+                int len = (int)rawLen;
+                Marshal.Copy(ptr, _pathScratch, 0, len);
+                fallbackAllocated = null;
+                return _pathScratch.AsSpan(0, len);
             }
 
             fallbackAllocated = Marshal.PtrToStringUni(ptr) ?? string.Empty;
             return fallbackAllocated.AsSpan();
         }
+
+        [DllImport("ucrtbase.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern nuint wcslen(IntPtr str);
 
         private void RecordUnreadableFileError(IntPtr wParamPath, IntPtr lParamWin32Err)
         {

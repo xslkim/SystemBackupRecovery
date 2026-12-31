@@ -460,6 +460,7 @@ function New-SysBackStartnetCmdContent {
         "setlocal",
         "echo [SysBack] Initializing Windows PE hardware and network environment...",
         "wpeinit",
+        "powercfg /s 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c >nul 2>&1",
         "wpeutil WaitForRemovableStorage",
         "wpeutil UpdateBootInfo",
         "if not exist `"X:\Program Files\SysBack\RE\$ReExecutableName`" (",

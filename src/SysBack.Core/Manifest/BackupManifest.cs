@@ -191,7 +191,8 @@ public sealed record WinReManifest
 
 public enum WimCompression
 {
-    Lzx
+    Lzx,
+    Xpress
 }
 
 /// <summary>WIM 文件描述（§3.2 wim）。</summary>

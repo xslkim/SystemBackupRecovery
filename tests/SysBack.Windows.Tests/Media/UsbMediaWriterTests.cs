@@ -107,6 +107,7 @@ public sealed class UsbMediaWriterTests : IDisposable
 
     [Theory]
     [InlineData("unmounted-nested-backup")]
+    [InlineData("orphaned-schema-version-manifest")]
     [InlineData("residual-partial")]
     [InlineData("locked-volume")]
     [InlineData("unmountable-volume")]
@@ -123,6 +124,12 @@ public sealed class UsbMediaWriterTests : IDisposable
             Directory.CreateDirectory(customNested);
             File.WriteAllText(Path.Combine(customNested, "HomePc.wim"), "WIM");
             File.WriteAllText(Path.Combine(customNested, "HomePc.json"), "{\"formatVersion\":1,\"backupId\":\"11111111-1111-1111-1111-111111111111\"}");
+        }
+        else if (scenario == "orphaned-schema-version-manifest")
+        {
+            string customNested = Path.Combine(unmountedRoot, @"SysBack\SysBack_20261231_001");
+            Directory.CreateDirectory(customNested);
+            File.WriteAllText(Path.Combine(customNested, "SysBack_20261231_001.json"), "{\"schemaVersion\":1,\"minReaderVersion\":1,\"backupId\":\"22222222-2222-2222-2222-222222222222\"}");
         }
         else if (scenario == "residual-partial")
         {
@@ -151,7 +158,7 @@ public sealed class UsbMediaWriterTests : IDisposable
 
         Assert.False(res.IsEligible);
         Assert.NotNull(res.RejectionError);
-        if (scenario is "unmounted-nested-backup" or "residual-partial")
+        if (scenario is "unmounted-nested-backup" or "orphaned-schema-version-manifest" or "residual-partial")
         {
             Assert.NotEmpty(res.DetectedBackups);
             Assert.Equal(SysBackErrorId.SourceConflict, res.RejectionError!.Id);

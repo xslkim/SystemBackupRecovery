@@ -42,7 +42,7 @@ public static class OperationPlanBuilder
 
         foreach (DiskInfo disk in snapshot.Disks)
         {
-            if (bootSource.Kind == BootSourceKind.PhysicalDisk && bootSource.BootDiskNumber == disk.DiskNumber)
+            if (bootSource.IsDiskProtectedBootMedia(disk))
             {
                 continue;
             }
@@ -747,10 +747,22 @@ public static class OperationPlanBuilder
 
         foreach (VolumeInfo vol in usbVolumes)
         {
-            if (vol.BitLockerState == BitLockerState.Locked
-                || vol.IsOffline
-                || string.IsNullOrWhiteSpace(vol.FileSystem))
+            if (vol.BitLockerState == BitLockerState.Locked || vol.IsOffline)
             {
+                return PlanningEvaluationResult<OperationPlan>.Failure(
+                    SysBackErrorId.VolumeInUse,
+                    "Candidate USB disk contains a locked or uninspectable volume; refusing to clear.");
+            }
+
+            if (string.IsNullOrWhiteSpace(vol.FileSystem))
+            {
+                // Removable USB flash drives with 0 partitions expose a synthetic whole-disk RAW placeholder volume (Offset == 0)
+                if (usbDisk.Partitions.Count == 0 &&
+                    vol.DiskExtents.All(e => e.DiskNumber != usbDisk.DiskNumber || e.OffsetBytes == 0))
+                {
+                    continue;
+                }
+
                 return PlanningEvaluationResult<OperationPlan>.Failure(
                     SysBackErrorId.VolumeInUse,
                     "Candidate USB disk contains a locked or uninspectable volume; refusing to clear.");
@@ -1092,14 +1104,29 @@ public static class OperationPlanBuilder
 
         if (bootSource.Kind == BootSourceKind.PhysicalDisk)
         {
-            if (bootSource.BootDiskNumber is null
-                || snapshot.Disks.All(d => d.DiskNumber != bootSource.BootDiskNumber.Value))
+            DiskInfo? bootDisk = bootSource.BootDiskNumber is int bootNum
+                ? snapshot.Disks.FirstOrDefault(d => d.DiskNumber == bootNum)
+                : null;
+            if (bootDisk is null)
             {
                 error = new SysBackError
                 {
                     Id = SysBackErrorId.BootDiskConflict,
                     Phase = OperationPhase.Verified,
                     Detail = "Resolved WinPE physical boot disk was not found in current device snapshot.",
+                };
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(bootSource.BootDiskUniqueId) &&
+                !string.IsNullOrWhiteSpace(bootDisk.UniqueId) &&
+                !string.Equals(bootDisk.UniqueId.Trim(), bootSource.BootDiskUniqueId, StringComparison.OrdinalIgnoreCase))
+            {
+                error = new SysBackError
+                {
+                    Id = SysBackErrorId.BootDiskConflict,
+                    Phase = OperationPhase.Verified,
+                    Detail = "Physical disk number previously held by WinPE boot USB now belongs to a different disk; refresh boot source before writing.",
                 };
                 return false;
             }
@@ -1117,6 +1144,16 @@ public static class OperationPlanBuilder
                 };
                 return false;
             }
+        }
+        else if (bootSource.Kind != BootSourceKind.DetachedAfterRamdiskBoot)
+        {
+            error = new SysBackError
+            {
+                Id = SysBackErrorId.BootDiskConflict,
+                Phase = OperationPhase.Verified,
+                Detail = $"Unsupported WinPE boot source kind '{bootSource.Kind}'.",
+            };
+            return false;
         }
 
         error = null;
@@ -1142,7 +1179,7 @@ public static class OperationPlanBuilder
             return false;
         }
 
-        if (bootSource.Kind == BootSourceKind.PhysicalDisk && bootSource.BootDiskNumber == targetDiskNumber)
+        if (bootSource.IsDiskProtectedBootMedia(targetDisk))
         {
             error = new SysBackError
             {
@@ -1244,16 +1281,15 @@ public static class OperationPlanBuilder
     {
         var ranges = new List<ProtectedRange>();
 
-        if (bootSource.Kind == BootSourceKind.PhysicalDisk && bootSource.BootDiskNumber is int bootDiskNum)
+        foreach (DiskInfo disk in snapshot.Disks)
         {
-            DiskInfo? bootDisk = snapshot.Disks.FirstOrDefault(d => d.DiskNumber == bootDiskNum);
-            if (bootDisk is not null)
+            if (bootSource.IsDiskProtectedBootMedia(disk))
             {
                 ranges.Add(new ProtectedRange
                 {
                     Reason = "boot-media",
-                    DiskNumber = bootDiskNum,
-                    Range = new ByteRange(0, bootDisk.SizeBytes),
+                    DiskNumber = disk.DiskNumber,
+                    Range = new ByteRange(0, disk.SizeBytes),
                 });
             }
         }

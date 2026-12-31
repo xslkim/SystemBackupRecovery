@@ -8,8 +8,8 @@ using SysBack.Windows.Boot;
 namespace SysBack.App.PostRestore;
 
 /// <summary>
-/// P1 恢复后首次启动检查窗口（PLAN.md §3.5、docs/ux/app-flows-and-wireframes.md P1、TASKS.md T45）。
-/// 单页只读展示四张状态卡（电脑启动状态、系统盘符位置、Windows 自带的恢复功能、硬盘加密状态），默认聚焦“关闭(&amp;C)”。
+/// P1 恢复后首次启动检查窗口（对照设计稿 11-app-post-restore.jpg 重构；PLAN.md §3.5、TASKS.md T45）。
+/// 2×2 极简四张图标状态卡（电脑启动状态、系统盘符、自带恢复功能、硬盘加密），详细建议与操作说明统一通过悬停浮层展示；默认聚焦“关闭(&amp;C)”。
 /// </summary>
 public sealed class PostRestoreCheckForm : Form
 {
@@ -34,8 +34,8 @@ public sealed class PostRestoreCheckForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        MinimumSize = new Size(820, 560);
-        ClientSize = new Size(900, 600);
+        MinimumSize = new Size(820, 520);
+        ClientSize = new Size(880, 560);
         BackColor = UiTheme.CanvasBack;
         StartPosition = FormStartPosition.CenterScreen;
         AcceptButton = null;
@@ -45,7 +45,7 @@ public sealed class PostRestoreCheckForm : Form
             Dock = DockStyle.Fill,
             ColumnCount = 1,
             RowCount = 5,
-            Padding = new Padding(18, 14, 18, 14)
+            Padding = new Padding(22, 16, 22, 14)
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -54,29 +54,35 @@ public sealed class PostRestoreCheckForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var headerPanel = new TableLayoutPanel
+        var headerRow = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 1
+            BackColor = Color.Transparent,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 12)
         };
-        headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        headerPanel.Controls.Add(new Label
+        headerRow.Controls.Add(new FeatureIconBadge(FeatureIconKind.ShieldCheck, size: 36)
+        {
+            Margin = new Padding(0, 0, 10, 0)
+        });
+        headerRow.Controls.Add(new Label
         {
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.3f, FontStyle.Bold),
-            Text = "系统恢复后首次启动检查",
-            Margin = new Padding(0, 0, 0, 4)
+            Font = new Font(Font.FontFamily, Font.Size * 1.35f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            Text = "恢复后检查",
+            Margin = new Padding(0, 5, 10, 0)
         });
-        headerPanel.Controls.Add(new Label
+        headerRow.Controls.Add(new StatusPillControl(
+            "✓ 只读核对",
+            StatusPillTone.Safe,
+            "本窗口仅做只读状态检查，不会修改任何硬盘分区；将鼠标悬停在任意卡片上可查看详细建议。")
         {
-            AutoSize = true,
-            ForeColor = SystemColors.GrayText,
-            Text = "本窗口仅做只读状态核对，不会修改任何硬盘分区。确认各项正常后即可关闭本窗口开始日常使用。",
-            Margin = new Padding(0, 0, 0, 10)
+            Margin = new Padding(0, 4, 0, 0)
         });
-        root.Controls.Add(headerPanel, 0, 0);
+        root.Controls.Add(headerRow, 0, 0);
 
         _cardsHost = new Panel
         {
@@ -84,7 +90,7 @@ public sealed class PostRestoreCheckForm : Form
             AutoScroll = true,
             BackColor = UiTheme.CanvasBack
         };
-        SysBack.UI.Controls.UiLayoutHelper.AttachAutoScrollReflow(_cardsHost);
+        UiLayoutHelper.AttachAutoScrollReflow(_cardsHost);
         root.Controls.Add(_cardsHost, 0, 1);
 
         _actionNoticeLabel = new Label
@@ -92,7 +98,8 @@ public sealed class PostRestoreCheckForm : Form
             AutoSize = true,
             Visible = false,
             Font = new Font(Font, FontStyle.Bold),
-            Margin = new Padding(0, 8, 0, 6)
+            ForeColor = UiTheme.BrandAccentPressed,
+            Margin = new Padding(0, 6, 0, 4)
         };
         root.Controls.Add(_actionNoticeLabel, 0, 2);
 
@@ -109,22 +116,27 @@ public sealed class PostRestoreCheckForm : Form
         };
         root.Controls.Add(_detailsBox, 0, 3);
 
-        var footer = new FlowLayoutPanel
+        var footer = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = true,
-            Margin = new Padding(0, 6, 0, 0)
+            ColumnCount = 4,
+            RowCount = 1,
+            Margin = new Padding(0, 8, 0, 0)
         };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         CloseButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(108, 36),
-            Padding = new Padding(12, 4, 12, 4),
-            Margin = new Padding(0, 0, 8, 0),
+            MinimumSize = new Size(104, 36),
+            Padding = new Padding(14, 4, 14, 4),
             Text = "关闭(&C)",
             TabIndex = 0,
         };
@@ -134,20 +146,21 @@ public sealed class PostRestoreCheckForm : Form
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(168, 36),
+            MinimumSize = new Size(146, 36),
             Padding = new Padding(12, 4, 12, 4),
-            Margin = new Padding(0, 0, 8, 0),
+            Margin = new Padding(8, 0, 8, 0),
             Text = "立即启用恢复功能(&E)",
             TabIndex = 1,
             Visible = false
         };
+        HoverHelp.Bind(EnableWinReButton, "点击将以管理员权限激活 Windows 自带恢复功能，完成后自动刷新状态。", includeChildren: false);
         EnableWinReButton.Click += (_, _) => HandleEnableWinReClicked();
 
         RefreshButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(118, 36),
+            MinimumSize = new Size(106, 36),
             Padding = new Padding(12, 4, 12, 4),
             Margin = new Padding(0, 0, 8, 0),
             Text = "重新检查(&R)",
@@ -159,21 +172,32 @@ public sealed class PostRestoreCheckForm : Form
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(128, 36),
+            MinimumSize = new Size(112, 36),
             Padding = new Padding(12, 4, 12, 4),
-            Text = "显示详细信息(&D)",
+            Text = "详细信息(&D)",
             TabIndex = 3,
         };
+        HoverHelp.Bind(_toggleDetailsButton, "展开或收起恢复后检查技术摘要。", includeChildren: false);
         _toggleDetailsButton.Click += (_, _) =>
         {
             _detailsBox.Visible = !_detailsBox.Visible;
-            _toggleDetailsButton.Text = _detailsBox.Visible ? "收起详细信息(&D)" : "显示详细信息(&D)";
+            _toggleDetailsButton.Text = _detailsBox.Visible ? "收起详情(&D)" : "详细信息(&D)";
         };
 
-        footer.Controls.Add(CloseButton);
-        footer.Controls.Add(EnableWinReButton);
-        footer.Controls.Add(RefreshButton);
-        footer.Controls.Add(_toggleDetailsButton);
+        var leftFooter = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = Padding.Empty
+        };
+        leftFooter.Controls.Add(CloseButton);
+        leftFooter.Controls.Add(EnableWinReButton);
+
+        footer.Controls.Add(leftFooter, 0, 0);
+        footer.Controls.Add(new Panel { Width = 1, Height = 1 }, 1, 0);
+        footer.Controls.Add(RefreshButton, 2, 0);
+        footer.Controls.Add(_toggleDetailsButton, 3, 0);
         root.Controls.Add(footer, 0, 4);
 
         Controls.Add(root);
@@ -184,7 +208,7 @@ public sealed class PostRestoreCheckForm : Form
 
         Shown += (_, _) =>
         {
-            SysBack.UI.Controls.UiLayoutHelper.ClampFormToWorkingArea(this);
+            UiLayoutHelper.ClampFormToWorkingArea(this);
             FocusSafeCloseButton();
         };
         FocusSafeCloseButton();
@@ -220,21 +244,26 @@ public sealed class PostRestoreCheckForm : Form
         Control[] old = _cardsHost.Controls.Cast<Control>().ToArray();
         _cardsHost.Controls.Clear();
 
-        var stack = new TableLayoutPanel
+        var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 1
+            ColumnCount = 2,
+            RowCount = 2,
+            BackColor = Color.Transparent
         };
-        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        stack.Controls.Add(CreateStatusCardControl(report.BootCard));
-        stack.Controls.Add(CreateStatusCardControl(report.DriveLetterCard));
-        stack.Controls.Add(CreateStatusCardControl(report.WinReCard));
-        stack.Controls.Add(CreateStatusCardControl(report.BitLockerCard));
+        grid.Controls.Add(CreateStatusCardControl(report.BootCard, FeatureIconKind.PowerRestart, new Padding(0, 0, 8, 12)), 0, 0);
+        grid.Controls.Add(CreateStatusCardControl(report.DriveLetterCard, FeatureIconKind.ArchiveBox, new Padding(8, 0, 0, 12)), 1, 0);
+        grid.Controls.Add(CreateStatusCardControl(report.WinReCard, FeatureIconKind.BootRepair, new Padding(0, 0, 8, 8)), 0, 1);
+        grid.Controls.Add(CreateStatusCardControl(report.BitLockerCard, FeatureIconKind.UnlockKey, new Padding(8, 0, 0, 8)), 1, 1);
 
-        _cardsHost.Controls.Add(stack);
+        _cardsHost.Controls.Add(grid);
         _cardsHost.ResumeLayout();
 
         foreach (Control c in old)
@@ -246,57 +275,60 @@ public sealed class PostRestoreCheckForm : Form
         _detailsBox.Text = report.TechnicalSummary.Replace("\n", Environment.NewLine, StringComparison.Ordinal);
     }
 
-    private Control CreateStatusCardControl(PostRestoreStatusCard card)
+    private Control CreateStatusCardControl(PostRestoreStatusCard card, FeatureIconKind iconKind, Padding margin)
     {
-        (Color fill, Color border, Color accent) = card.Severity switch
+        (Color fill, Color border, Color accent, StatusPillTone tone) = card.Severity switch
         {
-            PostRestoreCardSeverity.Healthy => (UiTheme.CardBack, UiTheme.CardBorder, UiTheme.EmeraldAccent),
-            PostRestoreCardSeverity.ActionNeeded => (UiTheme.DangerBannerBack, UiTheme.DangerBannerBorder, UiTheme.DangerAccent),
-            _ => (UiTheme.WarnBannerBack, UiTheme.WarnBannerBorder, UiTheme.AmberAccent)
+            PostRestoreCardSeverity.Healthy => (UiTheme.CardBack, UiTheme.CardBorder, UiTheme.EmeraldAccent, StatusPillTone.Safe),
+            PostRestoreCardSeverity.ActionNeeded => (UiTheme.DangerBannerBack, UiTheme.DangerBannerBorder, UiTheme.DangerAccent, StatusPillTone.Danger),
+            _ => (UiTheme.WarnBannerBack, UiTheme.WarnBannerBorder, UiTheme.AmberAccent, StatusPillTone.Warning)
         };
 
         var panel = new ModernCardTable
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 10,
+            MinimumSize = new Size(220, 118),
+            CornerRadius = 12,
             CardFillColor = fill,
             BorderColor = border,
             LeftAccentColor = accent,
-            Padding = new Padding(18, 12, 16, 12),
-            Margin = new Padding(0, 0, 0, 10),
-            ColumnCount = 1
+            Padding = new Padding(18, 14, 16, 14),
+            Margin = margin,
+            ColumnCount = 2,
+            RowCount = 2,
+            Cursor = Cursors.Help
         };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var icon = new FeatureIconBadge(iconKind, size: 42)
+        {
+            Margin = new Padding(0, 2, 12, 0),
+            Anchor = AnchorStyles.Left
+        };
+        panel.Controls.Add(icon, 0, 0);
+        panel.SetRowSpan(icon, 2);
 
         panel.Controls.Add(new Label
         {
             AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
+            Font = new Font(Font.FontFamily, Font.Size * 1.06f, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             BackColor = Color.Transparent,
-            Text = $"{card.Title}  —  {card.BadgeText}",
-            Margin = new Padding(0, 0, 0, 4)
-        });
+            Text = card.Title,
+            Margin = new Padding(0, 2, 0, 8)
+        }, 1, 0);
 
-        panel.Controls.Add(new Label
+        panel.Controls.Add(new StatusPillControl(card.BadgeText, tone)
         {
-            AutoSize = true,
-            ForeColor = UiTheme.TextPrimary,
-            BackColor = Color.Transparent,
-            Text = card.SummaryText,
-            Margin = new Padding(0, 0, 0, 4)
-        });
+            Margin = Padding.Empty
+        }, 1, 1);
 
-        panel.Controls.Add(new Label
-        {
-            AutoSize = true,
-            ForeColor = UiTheme.TextSecondary,
-            BackColor = Color.Transparent,
-            Text = $"建议：{card.NextStepAdvice}"
-        });
-
+        HoverHelp.Bind(panel, $"{card.SummaryText}\n建议：{card.NextStepAdvice}", includeChildren: true);
         return panel;
     }
 

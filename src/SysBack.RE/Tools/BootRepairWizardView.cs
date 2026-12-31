@@ -143,7 +143,7 @@ public sealed class BootRepairWizardView : UserControl
         Shell.NextButton.Enabled = false;
         Shell.CancelButton.Text = "取消(&C)";
 
-        DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: false);
+        DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: true);
         var root = CreateScrollColumn();
 
         root.Controls.Add(new Label
@@ -167,8 +167,7 @@ public sealed class BootRepairWizardView : UserControl
 
         foreach (DiskInfo disk in snap.Disks.OrderBy(d => d.DiskNumber))
         {
-            if (_workspace.StartupReport.BootSource.Kind == BootSourceKind.PhysicalDisk &&
-                _workspace.StartupReport.BootSource.BootDiskNumber == disk.DiskNumber)
+            if (_workspace.StartupReport.BootSource.IsDiskProtectedBootMedia(disk))
             {
                 root.Controls.Add(new Label
                 {
@@ -224,17 +223,30 @@ public sealed class BootRepairWizardView : UserControl
             Margin = new Padding(0, 8, 0, 0)
         };
 
+        var inlineUnlockHint = new Label
+        {
+            AutoSize = true,
+            Visible = false,
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.SafeBannerFore,
+            Margin = new Padding(0, 4, 0, 4)
+        };
+
         Button unlockBtn = CreateActionButton("解锁加密分区(&U)...");
         unlockBtn.Click += (_, _) =>
         {
             IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
-            if (locked.Count > 0)
+            if (locked.Count == 0)
             {
-                using var dlg = new VolumeUnlockDialog(_workspace, locked);
-                if (dlg.ShowDialog(FindForm()) == DialogResult.OK && dlg.AnyVolumeUnlocked)
-                {
-                    LoadStep1SelectTarget();
-                }
+                inlineUnlockHint.Text = "[✓] 当前没有发现处于加密锁定状态的分区，无需解锁。";
+                inlineUnlockHint.Visible = true;
+                return;
+            }
+
+            using var dlg = new VolumeUnlockDialog(_workspace, locked);
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK && dlg.AnyVolumeUnlocked)
+            {
+                LoadStep1SelectTarget();
             }
         };
 
@@ -248,6 +260,7 @@ public sealed class BootRepairWizardView : UserControl
         toolsRow.Controls.Add(unlockBtn);
         toolsRow.Controls.Add(rescanBtn);
         root.Controls.Add(toolsRow);
+        root.Controls.Add(inlineUnlockHint);
 
         SwapBody(root);
     }
@@ -409,13 +422,11 @@ public sealed class BootRepairWizardView : UserControl
             RePlanningHelper.BuildBootRepairImpactSegments(snap, disk, winGuid, espGuid));
         root.Controls.Add(bar);
 
-        root.Controls.Add(new Label
+        root.Controls.Add(new StatusPillControl(
+            "✓ 仅更新启动分区 · 绝不格式化系统与资料盘（悬停查看步骤）",
+            StatusPillTone.Safe,
+            "1. 先将目标启动分区中的现有启动文件完整备份到独立暂存盘并校验；\n2. 核对并修正目标系统的 C 盘盘符位置记录；\n3. 重建并核对电脑开机启动文件与启动菜单配置。")
         {
-            AutoSize = true,
-            Text = "本次启动修复将按顺序执行以下安全步骤：\n" +
-                   "  • 先将目标启动分区中的现有启动文件完整备份到独立暂存盘并核对校验值；\n" +
-                   "  • 核对并修正目标系统的盘符位置记录；\n" +
-                   "  • 重建并核对电脑开机启动文件与启动菜单配置（不会格式化您的 Windows 分区或其他资料分区）。",
             Margin = new Padding(0, 8, 0, 8)
         });
 
@@ -611,17 +622,16 @@ public sealed class BootRepairWizardView : UserControl
         return col;
     }
 
-    private static Button CreateActionButton(string text) => new()
-    {
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(148, 34),
-        Padding = new Padding(10, 4, 10, 4),
-        Margin = new Padding(0, 0, 8, 6),
-        Text = text,
-        UseMnemonic = true,
-        UseVisualStyleBackColor = true
-    };
+    private static Button CreateActionButton(string text) =>
+        new ModernButton(ModernButtonKind.Secondary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(138, 34),
+            Padding = new Padding(10, 4, 10, 4),
+            Margin = new Padding(0, 0, 8, 6),
+            Text = text,
+        };
 
     private void SwapBody(Control content)
     {

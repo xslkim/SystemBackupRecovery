@@ -37,6 +37,7 @@ public sealed class BackupWizardView : UserControl
     private bool _acknowledgeSameDiskRisk;
     private bool _includeWinRe = true;
     private bool _includeEspArchive;
+    private bool _useMaxCompression;
     private string _userNote = string.Empty;
 
     private BackupPreflightInspection? _latestPreflight;
@@ -244,37 +245,95 @@ public sealed class BackupWizardView : UserControl
 
         if (!string.IsNullOrWhiteSpace(_step1InlineNotice))
         {
-            var noticeCard = new ModernCardPanel
+            var noticePill = new StatusPillControl(_step1InlineNotice, StatusPillTone.Warning)
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                CornerRadius = 8,
-                CardFillColor = UiTheme.WarnBannerBack,
-                BorderColor = UiTheme.WarnBannerBorder,
-                LeftAccentColor = UiTheme.AmberAccent,
-                Padding = new Padding(14, 8, 14, 8),
                 Margin = new Padding(0, 0, 0, 10)
             };
-            noticeCard.Controls.Add(new Label
-            {
-                AutoSize = true,
-                Font = new Font(Font, FontStyle.Bold),
-                ForeColor = UiTheme.WarnBannerFore,
-                BackColor = Color.Transparent,
-                Text = _step1InlineNotice
-            });
-            body.Controls.Add(noticeCard);
+            body.Controls.Add(noticePill);
         }
 
-        body.Controls.Add(new Label
+        // 优先推荐离线备份引导卡片（简洁图标 + 标题 + 一键去制作救援 U 盘 / 已有 U 盘重启离线备份，详细说明放悬停）
+        var offlineRecCard = new ModernCardTable
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.BrandSoftBack,
+            BorderColor = UiTheme.CardHoverBorder,
+            LeftAccentColor = UiTheme.BrandAccent,
+            Padding = new Padding(14, 10, 14, 10),
+            Margin = new Padding(0, 0, 0, 10),
+            ColumnCount = 3,
+            RowCount = 1
+        };
+        offlineRecCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        offlineRecCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        offlineRecCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        offlineRecCard.Controls.Add(new FeatureIconBadge(FeatureIconKind.OfflineBackup, size: 34)
+        {
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 10, 0)
+        }, 0, 0);
+
+        var offlineRecLabel = new Label
         {
             AutoSize = true,
+            Anchor = AnchorStyles.Left,
             Font = new Font(Font, FontStyle.Bold),
-            ForeColor = UiTheme.TextPrimary,
-            Text = "建议保存到外置移动硬盘（电脑硬盘损坏时，备份依然安全）：",
-            Margin = new Padding(0, 0, 0, 8)
-        });
+            ForeColor = UiTheme.BrandAccentPressed,
+            BackColor = Color.Transparent,
+            Text = "★ 优先推荐：用救援 U 盘启动执行纯净离线备份",
+            Margin = new Padding(0, 2, 8, 2)
+        };
+        HoverHelp.Bind(
+            offlineRecCard,
+            "在救援 U 盘离线环境下 Windows 未运行，无后台程序、浏览器缓存或杀毒软件实时占用，备份更干净彻底；下方为不关机的在线热备份。",
+            includeChildren: false);
+        HoverHelp.Bind(
+            offlineRecLabel,
+            "在救援 U 盘离线环境下 Windows 未运行，无后台程序、浏览器缓存或杀毒软件实时占用，备份更干净彻底；下方为不关机的在线热备份。");
+        offlineRecCard.Controls.Add(offlineRecLabel, 1, 0);
+
+        var offlineActions = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            BackColor = Color.Transparent,
+            Anchor = AnchorStyles.Right,
+            Margin = Padding.Empty
+        };
+
+        var goMakeUsbBtn = new ModernButton(ModernButtonKind.Primary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(134, 32),
+            Padding = new Padding(10, 3, 10, 3),
+            Margin = new Padding(0, 0, 6, 0),
+            Text = "去制作救援 U 盘(&M)"
+        };
+        HoverHelp.Bind(goMakeUsbBtn, "立即前往制作可启动救援 U 盘，做好后从 U 盘启动即可在主界面直接离线备份这台电脑。", includeChildren: false);
+        goMakeUsbBtn.Click += (_, _) => _onNavigateMediaMaker();
+
+        var rebootOfflineBtn = new ModernButton(ModernButtonKind.Secondary)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(136, 32),
+            Padding = new Padding(10, 3, 10, 3),
+            Margin = Padding.Empty,
+            Text = "已有 U 盘 · 重启备份(&U)"
+        };
+        HoverHelp.Bind(rebootOfflineBtn, "已插好救援 U 盘时，点击彻底关闭混合休眠并重启进入蓝色启动菜单，从 U 盘执行纯净离线备份。", includeChildren: false);
+        rebootOfflineBtn.Click += (_, _) => PromptCleanRebootForOfflineBackup();
+
+        offlineActions.Controls.Add(goMakeUsbBtn);
+        offlineActions.Controls.Add(rebootOfflineBtn);
+        offlineRecCard.Controls.Add(offlineActions, 2, 0);
+        body.Controls.Add(offlineRecCard);
 
         foreach (BackupTargetCandidate candidate in _candidates)
         {
@@ -283,14 +342,11 @@ public sealed class BackupWizardView : UserControl
 
         if (_candidates.Count == 0 || !_candidates.Any(c => c.IsSelectable))
         {
-            body.Controls.Add(new Label
+            body.Controls.Add(new StatusPillControl(
+                "[!] 未检测到可用备份盘",
+                StatusPillTone.Warning,
+                "支持保存到外置移动硬盘、本机其他硬盘或当前硬盘的其他 NTFS/exFAT 分区；请确认空间充足后点击“扫描”刷新。")
             {
-                AutoSize = true,
-                Font = new Font(Font, FontStyle.Bold),
-                ForeColor = UiTheme.WarnBannerFore,
-                BackColor = UiTheme.WarnBannerBack,
-                Padding = new Padding(12, 8, 12, 8),
-                Text = "[!] 未检测到可用的移动硬盘或分区。请插上移动硬盘后点击“重新扫描”。",
                 Margin = new Padding(0, 4, 0, 8)
             });
         }
@@ -301,7 +357,7 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
-            Margin = new Padding(0, 4, 0, 6)
+            Margin = new Padding(0, 6, 0, 6)
         };
 
         _targetFolderValueLabel = new Label
@@ -310,30 +366,34 @@ public sealed class BackupWizardView : UserControl
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             Text = string.IsNullOrWhiteSpace(_selectedTargetDirectory)
-                ? "保存到：（尚未选择位置）"
-                : $"保存到：{_selectedTargetDirectory}",
-            Margin = new Padding(0, 8, 12, 6)
+                ? "未选位置"
+                : _selectedTargetDirectory,
+            Margin = new Padding(0, 8, 10, 6)
         };
+        HoverHelp.Bind(_targetFolderValueLabel, "当前备份保存目录；点击“浏览”可打开完整文件浏览器更改或新建文件夹。");
 
         var browseBtn = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(124, 34),
+            MinimumSize = new Size(88, 34),
             Padding = new Padding(10, 4, 10, 4),
-            Margin = new Padding(0, 0, 8, 0),
-            Text = "浏览文件夹(&R)...",
+            Margin = new Padding(0, 0, 6, 0),
+            Text = "浏览(&R)",
         };
+        HoverHelp.Bind(browseBtn, "打开完整文件浏览器，查看或选择其他备份文件夹。", includeChildren: false);
         browseBtn.Click += (_, _) => OpenCustomFolderPicker();
 
         var rescanBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(108, 34),
+            MinimumSize = new Size(84, 34),
             Padding = new Padding(10, 4, 10, 4),
-            Text = "重新扫描(&F)",
+            Margin = new Padding(0, 0, 6, 0),
+            Text = "扫描(&F)",
         };
+        HoverHelp.Bind(rescanBtn, "重新枚举当前连接的硬盘与分区。", includeChildren: false);
         rescanBtn.Click += (_, _) => ReloadStep1DevicesAndRender();
 
         folderBar.Controls.Add(_targetFolderValueLabel);
@@ -352,7 +412,7 @@ public sealed class BackupWizardView : UserControl
                 CardFillColor = UiTheme.WarnBannerBack,
                 BorderColor = UiTheme.WarnBannerBorder,
                 LeftAccentColor = UiTheme.AmberAccent,
-                Padding = new Padding(14, 10, 14, 10),
+                Padding = new Padding(14, 8, 14, 8),
                 Margin = new Padding(0, 4, 0, 8)
             };
 
@@ -363,9 +423,10 @@ public sealed class BackupWizardView : UserControl
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = UiTheme.WarnBannerFore,
                 BackColor = Color.Transparent,
-                Text = "我知道备份与系统在同一块硬盘上（硬盘坏了会同时丢失），事后会另存到移动硬盘(&K)",
+                Text = "已知悉同盘风险，事后另存外置盘(&K)",
                 UseMnemonic = true
             };
+            HoverHelp.Bind(_sameDiskRiskCheckBox, "该分区与当前 Windows 在同一块物理硬盘上；整盘损坏时备份也会同时丢失，建议另存到移动硬盘。");
             _sameDiskRiskCheckBox.CheckedChanged += (_, _) =>
             {
                 _acknowledgeSameDiskRisk = _sameDiskRiskCheckBox.Checked;
@@ -385,6 +446,7 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             Visible = false,
             Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.DangerBannerFore,
             Margin = new Padding(0, 2, 0, 8)
         };
         body.Controls.Add(_step1InlineConflictLabel);
@@ -396,14 +458,14 @@ public sealed class BackupWizardView : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
             RowCount = 1,
-            Margin = new Padding(0, 4, 0, 8)
+            Margin = new Padding(0, 2, 0, 8)
         };
         noteRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         noteRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         noteRow.Controls.Add(new Label
         {
             AutoSize = true,
-            Text = "备注（可选）：",
+            Text = "备注：",
             Anchor = AnchorStyles.Left,
             Margin = new Padding(0, 4, 8, 4)
         }, 0, 0);
@@ -413,14 +475,14 @@ public sealed class BackupWizardView : UserControl
             Dock = DockStyle.Top,
             MaxLength = 200,
             Text = _userNote,
-            PlaceholderText = "例如：装好常用办公软件后的干净系统"
+            PlaceholderText = "备注（可选）"
         };
+        HoverHelp.Bind(_noteTextBox, "为这份系统备份添加简短标记（如“装好办公软件后的干净系统”），方便以后识别。");
         _noteTextBox.TextChanged += (_, _) => _userNote = _noteTextBox.Text;
         noteRow.Controls.Add(_noteTextBox, 1, 0);
         body.Controls.Add(noteRow);
 
         body.Controls.Add(BuildAdvancedOptionsPanel());
-        body.Controls.Add(BuildOfflineFastBackupTipCard());
 
         Shell.BodyPanel.Controls.Add(body);
         Shell.BodyPanel.ResumeLayout();
@@ -457,10 +519,11 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 2
+            ColumnCount = 2,
+            RowCount = 1
         };
         inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        inner.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         if (candidate.IsSelectable)
         {
@@ -483,6 +546,14 @@ public sealed class BackupWizardView : UserControl
                 }
             };
             inner.Controls.Add(radio, 0, 0);
+            card.Click += (_, _) =>
+            {
+                if (!selected)
+                {
+                    ApplySelectedCandidate(candidate, candidate.DefaultCatalogDirectory, resetRiskAck: true);
+                    RenderStep1Body();
+                }
+            };
         }
         else
         {
@@ -496,38 +567,30 @@ public sealed class BackupWizardView : UserControl
             }, 0, 0);
         }
 
-        var subLabel = new Label
-        {
-            AutoSize = true,
-            Dock = DockStyle.Fill,
-            ForeColor = UiTheme.TextSecondary,
-            BackColor = Color.Transparent,
-            Text = candidate.ReasonAndNextStepText,
-            Margin = new Padding(22, 4, 4, 2)
-        };
-        if (candidate.IsSelectable)
-        {
-            subLabel.Cursor = Cursors.Hand;
-            subLabel.Click += (_, _) =>
-            {
-                if (!selected)
-                {
-                    ApplySelectedCandidate(candidate, candidate.DefaultCatalogDirectory, resetRiskAck: true);
-                    RenderStep1Body();
-                }
-            };
-            card.Click += (_, _) =>
-            {
-                if (!selected)
-                {
-                    ApplySelectedCandidate(candidate, candidate.DefaultCatalogDirectory, resetRiskAck: true);
-                    RenderStep1Body();
-                }
-            };
-        }
+        string badgeText = !candidate.IsSelectable
+            ? "🔒 不可选"
+            : candidate.IsRecommended && candidate.IsExternalDrive
+                ? "✓ 推荐外置盘"
+                : candidate.IsRecommended
+                    ? "✓ 独立内置盘"
+                    : candidate.IsSamePhysicalDiskAsSource
+                        ? "! 同盘其他分区"
+                        : "可用";
+        StatusPillTone badgeTone = !candidate.IsSelectable
+            ? StatusPillTone.Neutral
+            : candidate.IsRecommended
+                ? StatusPillTone.Brand
+                : candidate.IsSamePhysicalDiskAsSource
+                    ? StatusPillTone.Warning
+                    : StatusPillTone.Safe;
 
-        inner.Controls.Add(subLabel, 0, 1);
+        inner.Controls.Add(new StatusPillControl(badgeText, badgeTone)
+        {
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(8, 0, 0, 0)
+        }, 1, 0);
 
+        HoverHelp.Bind(card, candidate.ReasonAndNextStepText, includeChildren: true);
         card.Controls.Add(inner);
         return card;
     }
@@ -573,7 +636,7 @@ public sealed class BackupWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
-            RowCount = 3
+            RowCount = 4
         };
         inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -607,9 +670,19 @@ public sealed class BackupWizardView : UserControl
         };
         espChk.CheckedChanged += (_, _) => _includeEspArchive = espChk.Checked;
 
+        var maxCompChk = new CheckBox
+        {
+            AutoSize = true,
+            Checked = _useMaxCompression,
+            Text = "使用极限高压缩（体积约再小 10%，但耗时会增加数倍；默认使用极速压缩）",
+            Margin = new Padding(0, 4, 0, 0)
+        };
+        maxCompChk.CheckedChanged += (_, _) => _useMaxCompression = maxCompChk.Checked;
+
         inner.Controls.Add(winReChk, 0, 0);
         inner.Controls.Add(winReWarnLabel, 0, 1);
         inner.Controls.Add(espChk, 0, 2);
+        inner.Controls.Add(maxCompChk, 0, 3);
         detailPanel.Controls.Add(inner);
 
         toggleBtn.Click += (_, _) =>
@@ -631,7 +704,7 @@ public sealed class BackupWizardView : UserControl
         using var dlg = new DirectoryPickerDialog(
             "选择保存系统备份的文件夹",
             volumes,
-            _backend.ListSubdirectoriesSafe,
+            _backend.CreateFileBrowserCallbacks(allowManagement: true),
             _selectedTargetDirectory,
             allowAppendSubfolderName: true);
 
@@ -869,66 +942,93 @@ public sealed class BackupWizardView : UserControl
             includedLines.Add($"• {UiTerminologyCatalog.PartitionBootDisplayName}原始文件留档");
         }
 
-        body.Controls.Add(CreateSectionCard(
-            "[✓] 本次会备份：",
-            string.Join(Environment.NewLine, includedLines)));
-
         string excludedDataText = inspection.OtherLocalDataVolumeDescriptions.Count > 0
-            ? $"• 其他分区（{string.Join("、", inspection.OtherLocalDataVolumeDescriptions)}）里的个人文件不会进入系统备份，请另行保管。"
-            : "• 系统盘以外的其他分区或硬盘文件不会进入系统备份，请另行保管。";
+            ? $"其他分区（{string.Join("、", inspection.OtherLocalDataVolumeDescriptions)}）里的个人文件不会进入系统备份，请另行保管。"
+            : "系统盘以外的其他分区或硬盘文件不会进入系统备份，请另行保管。";
 
-        body.Controls.Add(CreateSectionCard(
-            "[!] 不会备份（重要资料请另存）：",
-            excludedDataText));
-
-        if (report.SourceEncryption == SourceEncryptionState.UnlockedCaptured)
+        // 3 张横向极简图标摘要卡（对照设计稿 03-app-backup-step2.jpg），详细说明放悬停浮层
+        var summaryGrid = new TableLayoutPanel
         {
-            body.Controls.Add(CreateHighlightBox(
-                "[!] 硬盘加密提醒",
-                $"当前 {winLetter} 开启了 BitLocker 加密，本次备份将以未加密形式保存。请保管好移动硬盘，并提前存好 48 位恢复密钥（可在 https://aka.ms/myrecoverykey 查询）。"));
-        }
-
-        if (report.IsSamePhysicalDiskAsSource)
-        {
-            body.Controls.Add(CreateHighlightBox(
-                "[!] 同盘存放提醒",
-                "备份与当前系统在同一块硬盘上；备份完成后建议再复制一份到外置移动硬盘。"));
-        }
-
-        string summaryLine =
-            $"保存到：{_selectedTargetDirectory}　｜　预计约需：{BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}" +
-            (string.IsNullOrWhiteSpace(_userNote) ? string.Empty : $"　｜　备注：{BackupNoteStore.SanitizeNote(_userNote)}");
-        body.Controls.Add(new Label
-        {
-            AutoSize = true,
-            Font = new Font(Font, FontStyle.Bold),
-            ForeColor = UiTheme.TextPrimary,
-            Text = summaryLine,
-            Margin = new Padding(0, 4, 0, 8)
-        });
-
-        var moreNotesBtn = new ModernButton(ModernButtonKind.Subtle)
-        {
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(160, 32),
-            Padding = new Padding(10, 3, 10, 3),
-            Text = "▶ 查看更多备份说明(&I)",
-            Margin = new Padding(0, 0, 0, 6)
+            ColumnCount = 3,
+            RowCount = 1,
+            Margin = new Padding(0, 0, 0, 12)
         };
-        var moreNotesPanel = CreateSectionCard(
-            "补充说明：",
-            "• 休眠与虚拟内存临时文件会自动跳过以节省空间。\n" +
-            "• 旧版 WSL 1 子系统的特殊扩展属性不保留（主流 WSL 2 不受影响）。\n" +
-            "• 备份期间会自动阻止电脑睡眠，请勿关机或拔下硬盘。");
-        moreNotesPanel.Visible = false;
-        moreNotesBtn.Click += (_, _) =>
+        summaryGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        summaryGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+        summaryGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+
+        summaryGrid.Controls.Add(CreateCompactScopeCard(
+            FeatureIconKind.CheckCircle,
+            "包含内容",
+            $"{winLetter} ({usedText})",
+            StatusPillTone.Safe,
+            string.Join(Environment.NewLine, includedLines),
+            new Padding(0, 0, 8, 0)), 0, 0);
+
+        summaryGrid.Controls.Add(CreateCompactScopeCard(
+            FeatureIconKind.ArchiveBox,
+            "不包含",
+            inspection.OtherLocalDataVolumeDescriptions.Count > 0 ? $"{inspection.OtherLocalDataVolumeDescriptions.Count} 个资料分区" : "其他资料分区",
+            StatusPillTone.Neutral,
+            excludedDataText,
+            new Padding(4, 0, 4, 0)), 1, 0);
+
+        string encTitle = report.SourceEncryption == SourceEncryptionState.UnlockedCaptured ? "加密提醒" : (report.IsSamePhysicalDiskAsSource ? "同盘提醒" : "存储安全");
+        string encBadge = report.SourceEncryption == SourceEncryptionState.UnlockedCaptured
+            ? "BitLocker 已解锁"
+            : (report.IsSamePhysicalDiskAsSource ? "! 同盘存放" : "✓ 外置独立盘");
+        StatusPillTone encTone = (report.SourceEncryption == SourceEncryptionState.UnlockedCaptured || report.IsSamePhysicalDiskAsSource)
+            ? StatusPillTone.Warning
+            : StatusPillTone.Safe;
+        string encTip = report.SourceEncryption == SourceEncryptionState.UnlockedCaptured
+            ? $"当前 {winLetter} 开启了 BitLocker 加密，本次备份将以未加密形式保存；请保管好移动硬盘并留存 48 位恢复密钥（https://aka.ms/myrecoverykey）。"
+            : (report.IsSamePhysicalDiskAsSource
+                ? "备份与当前系统在同一块硬盘上；完成后建议另存一份到移动硬盘。"
+                : "保存到独立外置硬盘，且备份期间自动防睡眠。");
+
+        summaryGrid.Controls.Add(CreateCompactScopeCard(
+            FeatureIconKind.UnlockKey,
+            encTitle,
+            encBadge,
+            encTone,
+            encTip,
+            new Padding(8, 0, 0, 0)), 2, 0);
+
+        body.Controls.Add(summaryGrid);
+
+        var destBar = new FlowLayoutPanel
         {
-            moreNotesPanel.Visible = !moreNotesPanel.Visible;
-            moreNotesBtn.Text = moreNotesPanel.Visible ? "▼ 收起备份说明(&I)" : "▶ 查看更多备份说明(&I)";
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = new Padding(0, 2, 0, 8)
         };
-        body.Controls.Add(moreNotesBtn);
-        body.Controls.Add(moreNotesPanel);
+        destBar.Controls.Add(new StatusPillControl(
+            $"📁 {_selectedTargetDirectory}",
+            StatusPillTone.Brand,
+            $"备份保存目录：{_selectedTargetDirectory}" + (string.IsNullOrWhiteSpace(_userNote) ? string.Empty : $"\n备注：{BackupNoteStore.SanitizeNote(_userNote)}"))
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        });
+        destBar.Controls.Add(new StatusPillControl(
+            $"预计 {BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TotalRequiredBytes)}",
+            StatusPillTone.Neutral,
+            $"目标盘当前可用：{BackupLocationRecommender.FormatGigabytes(report.SpaceEstimate.TargetAvailableFreeBytes)}")
+        {
+            Margin = new Padding(0, 0, 8, 4)
+        });
+        destBar.Controls.Add(new StatusPillControl(
+            "? 备份说明",
+            StatusPillTone.Neutral,
+            "• 休眠与虚拟内存临时文件会自动跳过。\n• 旧版 WSL 1 特殊扩展属性不保留（WSL 2 不受影响）。\n• 备份期间自动阻止电脑睡眠，请勿断电或拔盘。")
+        {
+            Margin = new Padding(0, 0, 0, 4)
+        });
+        body.Controls.Add(destBar);
 
         if (blockedByEfs || blockedByBattery || blockedBySpace)
         {
@@ -1178,12 +1278,75 @@ public sealed class BackupWizardView : UserControl
             summaryLines.Add("同盘提醒：  该备份存放在本机同一块物理硬盘上，强烈建议再复制整个备份文件夹到外置移动硬盘。");
         }
 
-        body.Controls.Add(CreateSectionCard("本次系统备份摘要：", string.Join(Environment.NewLine, summaryLines)));
+        var heroCard = new ModernCardTable
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 12,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.SafeBannerBorder,
+            LeftAccentColor = UiTheme.EmeraldAccent,
+            Padding = new Padding(18, 16, 18, 16),
+            Margin = new Padding(0, 0, 0, 12),
+            ColumnCount = 2,
+            RowCount = 2
+        };
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        // 独立展示“救援 U 盘尚未验证”卡片（PLAN.md §1.4 第 2 项、TASKS.md T24）
-        body.Controls.Add(CreateHighlightBox(
-            "[!] 救援 U 盘尚未验证",
-            "光有系统备份文件还不够——当电脑系统损坏无法进入 Windows 时，必须依靠救援 U 盘启动电脑才能把系统恢复回来。建议现在插入一个空闲 U 盘制作救援盘，并重启试用一次“先检查，不改动硬盘”。"));
+        var okIcon = new FeatureIconBadge(FeatureIconKind.CheckCircle, size: 52)
+        {
+            Margin = new Padding(0, 2, 14, 0),
+            Anchor = AnchorStyles.Left
+        };
+        heroCard.Controls.Add(okIcon, 0, 0);
+        heroCard.SetRowSpan(okIcon, 2);
+
+        heroCard.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Font.FontFamily, Font.Size * 1.25f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Text = "备份完成并已校验",
+            Margin = new Padding(0, 0, 0, 8)
+        }, 1, 0);
+
+        var pillsRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            WrapContents = true,
+            Margin = Padding.Empty
+        };
+        pillsRow.Controls.Add(new StatusPillControl($"🕒 {snapshotLocalTime}", StatusPillTone.Brand, "快照时间点：恢复系统时将精确回到这一时刻。") { Margin = new Padding(0, 0, 6, 4) });
+        pillsRow.Controls.Add(new StatusPillControl($"✓ {sizeText} · 已通过", StatusPillTone.Safe, $"保存位置：{result.BackupDirectoryPath}\n未包含：{excludedSummary}") { Margin = new Padding(0, 0, 6, 4) });
+        if (result.CapturedPlaintextFromUnlockedBitLocker)
+        {
+            pillsRow.Controls.Add(new StatusPillControl("! 明文加密提醒", StatusPillTone.Warning, "源系统开启了 BitLocker，备份以明文保存，请妥善保管移动硬盘与 48 位恢复密钥。") { Margin = new Padding(0, 0, 6, 4) });
+        }
+
+        if (result.IsSamePhysicalDiskAsSource)
+        {
+            pillsRow.Controls.Add(new StatusPillControl("! 同盘存放", StatusPillTone.Warning, "该备份与系统在同一块硬盘上，建议另存一份到外置移动硬盘。") { Margin = new Padding(0, 0, 6, 4) });
+        }
+
+        heroCard.Controls.Add(pillsRow, 1, 1);
+        HoverHelp.Bind(heroCard, string.Join(Environment.NewLine, summaryLines), includeChildren: false);
+        body.Controls.Add(heroCard);
+
+        // 独立展示“救援 U 盘尚未验证”精简条（悬停展示详细指引）
+        var mediaStrip = new StatusPillControl(
+            "[!] 救援 U 盘尚未验证（悬停查看原因 · 点击右下角立即制作）",
+            StatusPillTone.Warning,
+            "光有系统备份还不够——当电脑系统损坏无法进入 Windows 时，必须依靠救援 U 盘启动电脑才能把系统恢复回来。")
+        {
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        body.Controls.Add(mediaStrip);
 
         var toggleDetailsBtn = new ModernButton(ModernButtonKind.Subtle)
         {
@@ -1367,7 +1530,8 @@ public sealed class BackupWizardView : UserControl
         TargetRootDirectory = _selectedTargetDirectory,
         IncludeEspImage = _includeEspArchive,
         IncludeSeparateWinReImage = _includeWinRe,
-        AcknowledgeSamePhysicalDiskRisk = _acknowledgeSameDiskRisk
+        AcknowledgeSamePhysicalDiskRisk = _acknowledgeSameDiskRisk,
+        Compression = _useMaxCompression ? WimCompression.Lzx : WimCompression.Xpress
     };
 
     private string? EstimateRemainingTime(int? percent)
@@ -1429,53 +1593,6 @@ public sealed class BackupWizardView : UserControl
         return text;
     }
 
-    private Control BuildOfflineFastBackupTipCard()
-    {
-        var card = new ModernCardTable
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            CornerRadius = 8,
-            CardFillColor = UiTheme.BrandSoftBack,
-            BorderColor = UiTheme.CardBorder,
-            LeftAccentColor = UiTheme.BrandAccent,
-            Padding = new Padding(14, 10, 14, 10),
-            Margin = new Padding(0, 8, 0, 0),
-            ColumnCount = 2,
-            RowCount = 1
-        };
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        var tipLbl = new Label
-        {
-            AutoSize = true,
-            Dock = DockStyle.Fill,
-            ForeColor = UiTheme.TextPrimary,
-            BackColor = Color.Transparent,
-            Anchor = AnchorStyles.Left,
-            Margin = new Padding(0, 2, 12, 2),
-            Text = "💡 追求更快速度？做好救援 U 盘后，可插上 U 盘重启进入纯净环境做“离线极速备份”（完全避开系统后台与杀毒实时拦截，速度更快、系统更干净）。"
-        };
-
-        var rebootToUsbBtn = new ModernButton(ModernButtonKind.Secondary)
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(176, 32),
-            Padding = new Padding(10, 3, 10, 3),
-            Anchor = AnchorStyles.Right,
-            Text = "重启进 U 盘极速备份(&U)"
-        };
-        rebootToUsbBtn.Click += (_, _) => PromptCleanRebootForOfflineBackup();
-
-        card.Controls.Add(tipLbl, 0, 0);
-        card.Controls.Add(rebootToUsbBtn, 1, 0);
-        return card;
-    }
-
     private void PromptCleanRebootForOfflineBackup()
     {
         const string prompt =
@@ -1483,7 +1600,7 @@ public sealed class BackupWizardView : UserControl
             "操作步骤：\n" +
             "1. 请先插好已经制作完成的【救援 U 盘】与【外置备份移动硬盘】，并保存所有正在编辑的文档；\n" +
             "2. 电脑重启进入蓝色菜单后，选择“使用设备”并点选您的救援 U 盘；\n" +
-            "3. 进入救援中心后，点击“更多工具 → 备份这台电脑上的现有系统”即可全速打包。\n\n" +
+            "3. 进入救援中心后，直接点击主界面的“备份这台电脑”即可全速离线打包（启动后也可拔出 U 盘再插移动硬盘）。\n\n" +
             "是否确认已保存工作并立即重启？";
 
         if (MessageBox.Show(
@@ -1568,6 +1685,53 @@ public sealed class BackupWizardView : UserControl
             $"{step4Mark} 4. 保存{UiTerminologyCatalog.PartitionBootDisplayName}与{UiTerminologyCatalog.PartitionWinReDisplayName}",
             $"{step5Mark} 5. 完整读取并核对备份文件完整性"
         ]);
+    }
+
+    private static Control CreateCompactScopeCard(
+        FeatureIconKind iconKind,
+        string title,
+        string badgeText,
+        StatusPillTone tone,
+        string hoverTooltip,
+        Padding margin)
+    {
+        var card = new ModernCardTable
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(160, 108),
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(12, 12, 12, 12),
+            Margin = margin,
+            ColumnCount = 1,
+            RowCount = 3,
+            Cursor = Cursors.Help
+        };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        card.Controls.Add(new FeatureIconBadge(iconKind, size: 34)
+        {
+            Margin = new Padding(0, 0, 0, 6)
+        }, 0, 0);
+        card.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Control.DefaultFont, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Text = title,
+            Margin = new Padding(0, 0, 0, 6)
+        }, 0, 1);
+        card.Controls.Add(new StatusPillControl(badgeText, tone)
+        {
+            Margin = Padding.Empty
+        }, 0, 2);
+
+        HoverHelp.Bind(card, hoverTooltip, includeChildren: true);
+        return card;
     }
 
     private static ModernCardPanel CreateSectionCard(string heading, string bodyText)

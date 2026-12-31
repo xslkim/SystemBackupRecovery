@@ -265,6 +265,39 @@ public sealed class FileBackedOperationJournal : IOperationJournal, IDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// 热插拔场景（例如拔出承载会话日志的救援 U 盘）下主动检查日志载体是否仍在位；
+    /// 若已掉线则立即安全释放旧句柄并降级为内存缓冲，避免界面继续展示已失效的日志路径。
+    /// </summary>
+    public bool CheckBackingMediumOrDegrade()
+    {
+        lock (_sync)
+        {
+            if (_disposed || _isDegraded || _stream is null || string.IsNullOrWhiteSpace(_location))
+            {
+                return false;
+            }
+
+            try
+            {
+                string? root = Path.GetPathRoot(_location);
+                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+                {
+                    DegradeUnderLock();
+                    return true;
+                }
+
+                _stream.Flush(flushToDisk: true);
+                return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                DegradeUnderLock();
+                return true;
+            }
+        }
+    }
+
     public IReadOnlyList<OperationJournalEntry> GetBufferedEntries()
     {
         lock (_sync)

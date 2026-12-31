@@ -4,11 +4,11 @@ namespace SysBack.Core.Imaging;
 
 /// <summary>
 /// WIM 引擎（§3.6）：捕获、追加、读取信息和应用，全部支持进度与取消。
-/// 捕获、追加和应用均使用 LZX、WIM_FLAG_NO_RP_FIX；应用启用 WIM_FLAG_VERIFY。
+/// 默认采用高速 XPRESS 压缩（兼顾可选 LZX 高压缩），捕获、追加和应用均使用 WIM_FLAG_NO_RP_FIX；应用启用 WIM_FLAG_VERIFY。
 /// </summary>
 public interface IWimEngine
 {
-    /// <summary>创建新的 LZX WIM 并捕获首个 image（通常为 windows）。</summary>
+    /// <summary>创建新的 WIM（默认 XPRESS 高速压缩，可选 LZX）并捕获首个 image（通常为 windows）。</summary>
     Task<WimImageInfo> CaptureImageAsync(
         WimCaptureRequest request,
         IProgress<WimProgress>? progress = null,
@@ -69,6 +69,9 @@ public sealed record WimCaptureRequest
     public required Guid BackupId { get; init; }
 
     public required ImageRole Role { get; init; }
+
+    /// <summary>WIM 压缩算法；默认采用高速 <see cref="WimCompression.Xpress"/>（速度较 LZX 快 4–8 倍），亦支持 <see cref="WimCompression.Lzx"/>。</summary>
+    public WimCompression Compression { get; init; } = WimCompression.Xpress;
 }
 
 /// <summary>向已有 WIM 追加 image 的请求。</summary>
@@ -86,6 +89,9 @@ public sealed record WimAppendRequest
     public required Guid BackupId { get; init; }
 
     public required ImageRole Role { get; init; }
+
+    /// <summary>WIM 压缩算法；默认采用高速 <see cref="WimCompression.Xpress"/>（速度较 LZX 快 4–8 倍），亦支持 <see cref="WimCompression.Lzx"/>。</summary>
+    public WimCompression Compression { get; init; } = WimCompression.Xpress;
 }
 
 public sealed record WimApplyRequest

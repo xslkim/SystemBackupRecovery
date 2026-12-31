@@ -413,6 +413,48 @@ public sealed class BackupRepositoryTests
         }
     }
 
+    [Fact]
+    public async Task VerifyPublishedAfterHashingAsync_ReusesPreMoveSha256When128BitFileIdMatches_AndSupportsXpress()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempTestSandbox();
+        var backupId = Guid.NewGuid();
+        string partialDir = temp.CreateSubDir("SysBack_20261231_001.partial");
+        string finalDir = Path.Combine(temp.Root, "SysBack_20261231_001");
+
+        var pair = await WriteSyntheticBackupPairAsync(partialDir, "SysBack_20261231_001", backupId, 16384, ct);
+        BackupManifest xpressManifest = pair.Manifest with
+        {
+            Wim = pair.Manifest.Wim with { Compression = WimCompression.Xpress }
+        };
+        await File.WriteAllBytesAsync(
+            Path.Combine(partialDir, "SysBack_20261231_001.json"),
+            BackupManifestSerializer.SerializeToUtf8Bytes(xpressManifest),
+            ct);
+
+        WimInfo xpressWimInfo = pair.WimInfo with { Compression = WimCompression.Xpress };
+        var resolver = new SysBack.Windows.Files.WindowsFileIdentityResolver();
+        var repo = new BackupRepository(new StubWimEngine(xpressWimInfo), resolver);
+        var pipeline = new SysBack.Windows.Backup.BackupSharedPipeline(resolver, repo);
+
+        var (wimBytes, wimSha, wimIdBeforeMove) = await pipeline.ComputeLockedWimSizeSha256AndIdentityAsync(
+            Path.Combine(partialDir, "SysBack_20261231_001.wim"),
+            onPercent: null,
+            ct);
+        Assert.Equal(16384, wimBytes);
+        Assert.Equal(pair.ExpectedWimSha256, wimSha);
+
+        Directory.Move(partialDir, finalDir);
+
+        BackupFileIdentity verifiedId = await repo.VerifyPublishedAfterHashingAsync(
+            finalDir,
+            wimIdBeforeMove,
+            wimSha,
+            ct);
+        Assert.Equal(backupId, verifiedId.BackupId);
+        Assert.Equal(wimSha, verifiedId.WimSha256);
+    }
+
     private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

@@ -96,9 +96,26 @@ public sealed class PeDriverLoader
 
         using Process proc = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start drvload.exe process.");
-        string stdout = proc.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(60_000);
+        Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
+
+        if (!proc.WaitForExit(60_000))
+        {
+            try
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // ignore kill failure
+            }
+
+            return (-3, "drvload.exe timed out after 60000 ms.");
+        }
+
+        proc.WaitForExit();
+        string stdout = stdoutTask.GetAwaiter().GetResult();
+        string stderr = stderrTask.GetAwaiter().GetResult();
 
         return (proc.ExitCode, $"{stdout}\n{stderr}".Trim());
     }

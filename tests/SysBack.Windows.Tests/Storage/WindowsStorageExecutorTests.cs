@@ -27,6 +27,12 @@ public sealed class WindowsStorageExecutorTests
         Assert.Equal((ushort)0x07, WmiWin32StorageExecutionBackend.ToVisibleMbrType(0x17));
         Assert.Equal((ushort)0x0C, WmiWin32StorageExecutionBackend.ToVisibleMbrType(0x0C));
         Assert.Equal((ushort)0xEF, WmiWin32StorageExecutionBackend.ToHiddenMbrType(0xEF));
+
+        // MSFT_Disk::CreatePartition ValueMap strictly allows {1, 4, 5, 6, 7, 12} (NEVER raw 0x1C=28 or 0x17=23 -> error 41006!)
+        Assert.True(WmiWin32StorageExecutionBackend.IsSupportedWmiCreatePartitionMbrType(0x0C));
+        Assert.True(WmiWin32StorageExecutionBackend.IsSupportedWmiCreatePartitionMbrType(0x07));
+        Assert.False(WmiWin32StorageExecutionBackend.IsSupportedWmiCreatePartitionMbrType(0x1C));
+        Assert.False(WmiWin32StorageExecutionBackend.IsSupportedWmiCreatePartitionMbrType(0x17));
     }
 
     [Fact]

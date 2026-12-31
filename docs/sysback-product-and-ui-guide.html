@@ -1,0 +1,2147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SysBack v1 — 项目目录结构、产品功能与 UI 交互全景文档</title>
+  <style>
+    :root {
+      --canvas: #F4F6F9;
+      --surface: #FFFFFF;
+      --surface-subtle: #F8FAFC;
+      --border: #E2E8F0;
+      --border-hover: #93C5FD;
+      --brand: #2563EB;
+      --brand-dark: #1D4ED8;
+      --brand-soft: #EFF6FF;
+      --brand-pill: #DBEAFE;
+      --emerald: #0D9488;
+      --safe-bg: #ECFDF5;
+      --safe-bd: #A7F3D0;
+      --safe-fg: #065F46;
+      --amber: #F59E0B;
+      --warn-bg: #FFFBEB;
+      --warn-bd: #FDE68A;
+      --warn-fg: #92400E;
+      --danger: #E11D48;
+      --danger-bg: #FEF2F2;
+      --danger-bd: #FECACA;
+      --danger-fg: #991B1B;
+      --text: #0F172A;
+      --text-2: #475569;
+      --text-muted: #64748B;
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 6px 18px rgba(15, 23, 42, 0.07);
+      --sidebar-w: 276px;
+      --font-sans: "Microsoft YaHei UI", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--canvas);
+      color: var(--text);
+      line-height: 1.65;
+      font-size: 14.5px;
+    }
+
+    /* Layout */
+    .layout {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: var(--sidebar-w);
+      height: 100vh;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 50;
+      overflow-y: auto;
+    }
+    .sidebar-brand {
+      padding: 20px 20px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563EB, #1D4ED8);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 18px;
+      flex-shrink: 0;
+      box-shadow: 0 3px 8px rgba(37, 99, 235, 0.28);
+    }
+    .brand-title { font-weight: 700; font-size: 15.5px; line-height: 1.25; }
+    .brand-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    .nav-group { padding: 14px 12px 6px; }
+    .nav-group-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      color: var(--text-muted);
+      padding: 0 10px 6px;
+      text-transform: uppercase;
+    }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      color: var(--text-2);
+      text-decoration: none;
+      font-size: 13.5px;
+      transition: background .15s, color .15s;
+      margin-bottom: 2px;
+    }
+    .nav-link:hover { background: var(--brand-soft); color: var(--brand); }
+    .nav-link.active { background: var(--brand-pill); color: var(--brand-dark); font-weight: 600; }
+    .nav-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: .55;
+      flex-shrink: 0;
+    }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 14px 18px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+    }
+
+    /* Main Content */
+    .main {
+      margin-left: var(--sidebar-w);
+      flex: 1;
+      padding: 28px 36px 72px;
+      max-width: 1320px;
+      width: calc(100% - var(--sidebar-w));
+    }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(135deg, #FFFFFF 0%, #EFF6FF 100%);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px 32px;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 28px;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 26px;
+      letter-spacing: -.01em;
+      color: var(--text);
+    }
+    .hero p {
+      margin: 8px 0 18px;
+      color: var(--text-2);
+      max-width: 880px;
+      font-size: 15px;
+    }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .pill-brand { background: var(--brand-pill); color: var(--brand-dark); border-color: #BFDBFE; }
+    .pill-safe { background: var(--safe-bg); color: var(--safe-fg); border-color: var(--safe-bd); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
+    .pill-danger { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-bd); }
+    .pill-neutral { background: #E2E8F0; color: #334155; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 16px;
+    }
+    .kpi-val { font-size: 20px; font-weight: 700; color: var(--brand); }
+    .kpi-lbl { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
+
+    /* Sections */
+    section { margin-bottom: 36px; scroll-margin-top: 20px; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--border);
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .section-desc { color: var(--text-muted); font-size: 13.5px; }
+
+    /* Cards & Grids */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 16px;
+    }
+    .card-accent-brand { border-left: 4px solid var(--brand); }
+    .card-accent-safe { border-left: 4px solid var(--emerald); }
+    .card-accent-warn { border-left: 4px solid var(--amber); background: var(--warn-bg); border-color: var(--warn-bd); }
+    .card-accent-danger { border-left: 4px solid var(--danger); background: var(--danger-bg); border-color: var(--danger-bd); }
+    .card h3 { margin: 0 0 10px; font-size: 16.5px; color: var(--text); }
+    .card h4 { margin: 14px 0 8px; font-size: 14.5px; color: var(--text); }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+
+    /* Banners */
+    .banner {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      margin: 10px 0;
+      border: 1px solid;
+      border-left-width: 4px;
+    }
+    .banner-safe { background: var(--safe-bg); border-color: var(--safe-bd); border-left-color: var(--emerald); color: var(--safe-fg); }
+    .banner-warn { background: var(--warn-bg); border-color: var(--warn-bd); border-left-color: var(--amber); color: var(--warn-fg); }
+    .banner-danger { background: var(--danger-bg); border-color: var(--danger-bd); border-left-color: var(--danger); color: var(--danger-fg); }
+    .banner-info { background: var(--brand-soft); border-color: #BFDBFE; border-left-color: var(--brand); color: var(--brand-dark); }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--surface-subtle); font-weight: 700; color: var(--text); white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #FAFBFD; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: #F1F5F9;
+      color: #0F172A;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid #E2E8F0;
+    }
+
+    /* Interactive Tree */
+    .tree-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 240px;
+      padding: 8px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13.5px;
+      font-family: var(--font-sans);
+      outline: none;
+      background: var(--surface);
+    }
+    .search-input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      transition: all .15s;
+    }
+    .btn:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+    .btn-primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .btn-primary:hover { background: var(--brand-dark); color: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+    .tree-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+    .tree-box details { margin-left: 18px; }
+    .tree-box > details { margin-left: 0; }
+    .tree-box summary {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      list-style: none;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      user-select: none;
+    }
+    .tree-box summary::-webkit-details-marker { display: none; }
+    .tree-box summary:hover { background: var(--brand-soft); }
+    .tree-caret::before { content: "▸"; display: inline-block; width: 14px; color: var(--brand); font-weight: 700; transition: transform .15s; }
+    details[open] > summary .tree-caret::before { content: "▾"; }
+    .tree-dir { font-weight: 700; color: #1E3A8A; }
+    .tree-file-row {
+      margin-left: 26px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .tree-file-row:hover { background: #F8FAFC; }
+    .tree-file { color: #0F172A; }
+    .tree-note {
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .tree-tag {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: #F1F5F9;
+      color: #475569;
+    }
+    .tree-tag-core { background: #DBEAFE; color: #1D4ED8; }
+    .tree-tag-win { background: #E0E7FF; color: #3730A3; }
+    .tree-tag-ui { background: #FCE7F3; color: #9D174D; }
+    .tree-tag-re { background: #CCFBF1; color: #0F766E; }
+    .tree-tag-local { background: #FEF3C7; color: #92400E; }
+
+    /* Tabs for Screens */
+    .screen-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .screen-tab {
+      padding: 8px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all .15s;
+      font-family: var(--font-sans);
+    }
+    .screen-tab:hover { border-color: var(--border-hover); color: var(--brand); }
+    .screen-tab.active {
+      background: var(--brand);
+      color: #fff;
+      border-color: var(--brand);
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+    }
+    .screen-pane { display: none; }
+    .screen-pane.active { display: block; animation: fadeIn .18s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* WinForms Mockup Window */
+    .mock-win {
+      background: var(--canvas);
+      border: 1px solid #CBD5E1;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+      margin: 12px 0 18px;
+    }
+    .mock-titlebar {
+      background: #FFFFFF;
+      border-bottom: 1px solid var(--border);
+      padding: 9px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .mock-dots { display: flex; gap: 6px; }
+    .mock-dots span { width: 10px; height: 10px; border-radius: 50%; background: #CBD5E1; display: inline-block; }
+    .mock-dots span:last-child { background: #FDA4AF; }
+    .mock-header {
+      background: #FFFFFF;
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+    }
+    .mock-header-title { font-size: 16.5px; font-weight: 700; color: var(--text); }
+    .mock-header-sub { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
+    .mock-stepper {
+      display: flex;
+      gap: 10px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    .step-chip {
+      font-size: 12px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      background: #F1F5F9;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .step-chip.done { background: var(--safe-bg); color: var(--safe-fg); }
+    .step-chip.now { background: var(--brand); color: #fff; }
+    .mock-body { padding: 16px 20px; }
+    .mock-card {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 16px;
+      margin-bottom: 10px;
+    }
+    .mock-card.selected {
+      background: var(--brand-soft);
+      border-color: #3B82F6;
+      border-left: 4px solid var(--brand);
+    }
+    .mock-card.disabled {
+      background: #F8FAFC;
+      color: var(--text-muted);
+    }
+    .mock-card-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .mock-footer {
+      background: #FFFFFF;
+      border-top: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .mock-btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    .mbtn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 14px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .mbtn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .mbtn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .mbtn-subtle { background: transparent; border-color: transparent; color: var(--text-2); }
+    .mbtn-disabled { opacity: .45; }
+    .mbtn-focus {
+      outline: 2px solid #0F172A;
+      outline-offset: 2px;
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.22);
+    }
+    .focus-tag {
+      display: inline-block;
+      font-size: 11px;
+      background: #0F172A;
+      color: #fff;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-left: 4px;
+      font-weight: 600;
+    }
+
+    /* Disk Bar Patterns (Non-Color Encoding) */
+    .disk-bar {
+      display: flex;
+      width: 100%;
+      height: 54px;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1.5px solid #94A3B8;
+      margin: 8px 0;
+    }
+    .seg {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-right: 1.5px solid #94A3B8;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .seg:last-child { border-right: none; }
+    .seg-cleared {
+      background: repeating-linear-gradient(
+        -45deg,
+        #FEE2E2,
+        #FEE2E2 6px,
+        #FECACA 6px,
+        #FECACA 12px
+      );
+      color: #991B1B;
+    }
+    .seg-updated {
+      background: radial-gradient(#FDE68A 22%, transparent 23%) 0 0 / 10px 10px, #FFFBEB;
+      color: #92400E;
+    }
+    .seg-preserved {
+      background: #FFFFFF;
+      color: #065F46;
+    }
+    .seg-unknown {
+      background: #F1F5F9;
+      color: #475569;
+      border: 2px dashed #64748B;
+    }
+
+    /* Keycaps for 4-digit confirm */
+    .keycaps { display: inline-flex; gap: 8px; align-items: center; }
+    .keycap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 38px;
+      border-radius: 8px;
+      background: #0F172A;
+      color: #FFFFFF;
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0;
+      box-shadow: 0 2px 0 #334155;
+    }
+    .key-group {
+      display: inline-flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 6px 0;
+    }
+    .key-box {
+      padding: 5px 8px;
+      border: 1.5px solid #94A3B8;
+      border-radius: 6px;
+      background: #fff;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: #334155;
+    }
+    .key-box.bad { border-color: var(--danger); background: var(--danger-bg); color: var(--danger-fg); }
+
+    /* Flow Diagram */
+    .flow-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 10px 0 14px;
+    }
+    .flow-node {
+      background: var(--surface);
+      border: 1px solid #BFDBFE;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--brand-dark);
+    }
+    .flow-node.danger { border-color: var(--danger-bd); background: var(--danger-bg); color: var(--danger-fg); }
+    .flow-node.safe { border-color: var(--safe-bd); background: var(--safe-bg); color: var(--safe-fg); }
+    .flow-arrow { color: var(--text-muted); font-weight: 700; }
+
+    /* Button tag in tables */
+    .btn-chip {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #F1F5F9;
+      border: 1px solid #CBD5E1;
+      color: #0F172A;
+      margin: 2px 3px 2px 0;
+      white-space: nowrap;
+    }
+    .btn-chip-primary { background: #DBEAFE; border-color: #93C5FD; color: #1E40AF; }
+    .btn-chip-danger { background: #FEE2E2; border-color: #FCA5A5; color: #991B1B; }
+    .btn-chip-focus { background: #0F172A; border-color: #0F172A; color: #FFFFFF; }
+
+    /* Architecture SVG wrapper */
+    .arch-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .sidebar { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .main { margin-left: 0; width: 100%; padding: 20px 16px 48px; }
+    }
+    @media print {
+      .sidebar, .tree-toolbar, .screen-tabs { display: none !important; }
+      .main { margin-left: 0; width: 100%; padding: 0; }
+      .screen-pane { display: block !important; page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-badge">SB</div>
+      <div>
+        <div class="brand-title">SysBack v1 全景文档</div>
+        <div class="brand-sub">v1.0.0-rc13 · 目录 / 产品 / UI 交互</div>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">总览与结构</div>
+      <a class="nav-link active" href="#overview"><span class="nav-dot"></span>1. 产品定位与架构</a>
+      <a class="nav-link" href="#directory"><span class="nav-dot"></span>2. 项目完整目录结构</a>
+      <a class="nav-link" href="#principles"><span class="nav-dot"></span>3. 产品能力与交互铁律</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">Windows 端（SysBack.App）</div>
+      <a class="nav-link" href="#app-ui"><span class="nav-dot"></span>4. Windows 端 UI 与按钮</a>
+      <a class="nav-link" href="#app-ui" onclick="switchTab('app','a0')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ A0 首页与 UAC 提权</a>
+      <a class="nav-link" href="#app-ui" onclick="switchTab('app','a1-a4')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ A1–A4 在线备份向导</a>
+      <a class="nav-link" href="#app-ui" onclick="switchTab('app','m1-m5')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ M1–M5 制作救援 U 盘</a>
+      <a class="nav-link" href="#app-ui" onclick="switchTab('app','b1-b3')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ B1–B3 查看与删除备份</a>
+      <a class="nav-link" href="#app-ui" onclick="switchTab('app','p1')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ P1 恢复后检查与弹窗</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">WinPE 救援端（SysBack.RE）</div>
+      <a class="nav-link" href="#re-ui"><span class="nav-dot"></span>5. WinPE 救援端 UI 与按钮</a>
+      <a class="nav-link" href="#re-ui" onclick="switchTab('re','r0')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ R_INT 中断提示 &amp; R0 首页</a>
+      <a class="nav-link" href="#re-ui" onclick="switchTab('re','r1-r6')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ R1–R6 系统恢复向导</a>
+      <a class="nav-link" href="#re-ui" onclick="switchTab('re','d1-d4')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ D1–D4 只读演练向导</a>
+      <a class="nav-link" href="#re-ui" onclick="switchTab('re','t0')"><span class="nav-dot"></span>&nbsp;&nbsp;↳ T0 更多工具/离线备份/启动修复</a>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">控件与错误体系</div>
+      <a class="nav-link" href="#shared-controls"><span class="nav-dot"></span>6. 共用控件与非颜色图例</a>
+      <a class="nav-link" href="#error-catalog"><span class="nav-dot"></span>7. 14 类统一三段式错误页</a>
+    </div>
+
+    <div class="sidebar-foot">
+      依据当前代码实现与基线文档整理<br/>
+      <code>PLAN.md</code> · <code>TASKS.md</code> · <code>src/</code> · <code>docs/ux/</code>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="main">
+    <!-- Hero -->
+    <div class="hero" id="overview">
+      <div class="hero-top">
+        <h1>SysBack v1 — 项目目录、产品功能与 UI 交互文档</h1>
+        <div class="pills">
+          <span class="pill pill-brand">Windows 10/11 x64</span>
+          <span class="pill pill-safe">UEFI + GPT</span>
+          <span class="pill pill-warn">v1.0.0-rc13（T00–T50 已完成）</span>
+        </div>
+      </div>
+      <p>
+        SysBack 是一款免费开源的 Windows 系统备份与离线恢复工具。设计目标是让<strong>完全不懂分区、引导和命令行的普通用户</strong>，也能独立完成“日常热备份 → 制作救援 U 盘 → 无损试启动演练 → 系统崩溃或换新盘时安全救回”，所有防误写与设备复核由程序底层兜底。
+      </p>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-val">6 个核心项目</div>
+          <div class="kpi-lbl">Core / Windows / Vss.Native / UI / App / RE</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">2 套 WinForms 界面</div>
+          <div class="kpi-lbl">Windows 端 App + 内存 WinPE 救援端 RE</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">9 个自绘共用控件</div>
+          <div class="kpi-lbl">零第三方 UI 库 · 支持 1024×768 与 200% DPI</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">14 类三段式错误</div>
+          <div class="kpi-lbl">发生了什么 · 硬盘改没改 · 下一步做什么</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 1: Architecture & Scope -->
+    <section>
+      <div class="section-head">
+        <h2><span class="sec-num">1</span>产品边界与总体分层架构</h2>
+        <span class="section-desc">.NET 10 LTS (10.0.405) · C++ x64 静态 CRT · WinForms 自包含发布</span>
+      </div>
+
+      <div class="arch-wrap">
+        <svg viewBox="0 0 980 265" width="100%" style="max-width:980px;display:block;margin:0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei UI, Segoe UI, sans-serif">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+            </marker>
+          </defs>
+          <!-- Row 1: Apps -->
+          <rect x="20" y="14" width="430" height="72" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+          <text x="36" y="38" font-size="14" font-weight="700" fill="#1E3A8A">SysBack.App（Windows 端 · 普通启动 / 按需 UAC 提权）</text>
+          <text x="36" y="58" font-size="12" fill="#475569">首页(A0) · 在线热备份(A1-A4) · 制作救援 U 盘(M1-M5) · 备份管理(B1-B3) · 恢复后检查(P1)</text>
+          <text x="36" y="75" font-size="11" fill="#2563EB">支持 --task home | backup | media | manage | postrestore</text>
+
+          <rect x="520" y="14" width="440" height="72" rx="10" fill="#ECFDF5" stroke="#0D9488" stroke-width="1.8"/>
+          <text x="536" y="38" font-size="14" font-weight="700" fill="#065F46">SysBack.RE（WinPE 内存救援端 · 严格禁止引用 VSS）</text>
+          <text x="536" y="58" font-size="12" fill="#475569">中断提示(R_INT) · 首页(R0) · 恢复向导(R1-R6) · 只读演练(D1-D4) · 更多工具(T0)</text>
+          <text x="536" y="75" font-size="11" fill="#0D9488">D1-D4 编译期物理隔离所有写盘服务 · 全程键盘可达 · 自绘目录浏览器</text>
+
+          <!-- Row 2: UI & Windows & Native -->
+          <rect x="20" y="114" width="270" height="62" rx="10" fill="#FDF2F8" stroke="#DB2777" stroke-width="1.6"/>
+          <text x="36" y="138" font-size="13.5" font-weight="700" fill="#9D174D">SysBack.UI（共用控件库）</text>
+          <text x="36" y="158" font-size="11.5" fill="#475569">向导壳 / 磁盘图 / 4位确认 / 密钥框 / 浏览器</text>
+          <text x="36" y="170" font-size="10.5" fill="#9D174D">仅引用 Core · 绝不访问真实设备</text>
+
+          <rect x="315" y="114" width="380" height="62" rx="10" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.6"/>
+          <text x="331" y="138" font-size="13.5" font-weight="700" fill="#3730A3">SysBack.Windows（系统与磁盘引擎）</text>
+          <text x="331" y="156" font-size="11.5" fill="#475569">设备枚举 / WIMGAPI / Storage WMI / BitLocker / 引导与盘符</text>
+          <text x="331" y="170" font-size="11" fill="#4F46E5">在线备份 / 离线备份 / 恢复编排 A&amp;B / U 盘写入 / 日志导出</text>
+
+          <rect x="720" y="114" width="240" height="62" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6"/>
+          <text x="736" y="138" font-size="13.5" font-weight="700" fill="#92400E">SysBack.Vss.Native (C++)</text>
+          <text x="736" y="156" font-size="11.5" fill="#475569">x64 C ABI DLL（静态 CRT）</text>
+          <text x="736" y="170" font-size="10.5" fill="#92400E">封装 Windows VSS COM 卷影快照</text>
+
+          <!-- Row 3: Core -->
+          <rect x="20" y="202" width="940" height="50" rx="10" fill="#F8FAFC" stroke="#334155" stroke-width="1.8"/>
+          <text x="36" y="224" font-size="14" font-weight="700" fill="#0F172A">SysBack.Core（纯 .NET 10 共享核心 · 零 Windows API / 零 P/Invoke / 零 WMI）</text>
+          <text x="36" y="242" font-size="12" fill="#475569">Manifest(sysback/1 清单与校验) · Devices(快照模型) · Planning(保护规则/布局计算/确认绑定) · Execution/Imaging 契约 · Diagnostics(脱敏/日志) · Text(文案与禁词检查)</text>
+
+          <!-- Arrows -->
+          <line x1="155" y1="86" x2="155" y2="112" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="360" y1="86" x2="430" y2="112" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="650" y1="86" x2="570" y2="112" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="590" y1="86" x2="245" y2="112" stroke="#64748B" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+          <line x1="695" y1="145" x2="718" y2="145" stroke="#D97706" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="155" y1="176" x2="155" y2="200" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+          <line x1="505" y1="176" x2="505" y2="200" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)"/>
+        </svg>
+      </div>
+
+      <div class="grid-2" style="margin-top:16px;">
+        <div class="card card-accent-safe">
+          <h3>✓ v1 明确支持范围</h3>
+          <ul style="margin:0;padding-left:18px;">
+            <li><strong>操作系统</strong>：Windows 10（22H2 / LTSC 2021）、Windows 11（24H2 及后续已登记批次）x64。</li>
+            <li><strong>固件与分区</strong>：UEFI 启动 + 基本 GPT 磁盘；模式 B 可将空白盘或基本 MBR 盘整盘清空初始化为 GPT。</li>
+            <li><strong>安全与存储</strong>：Secure Boot（2011 UEFI CA 及可选 2023 <code>/bootex</code>）、512n / 512e / 4Kn 扇区、复用 100 MiB 旧启动分区、BitLocker 解锁捕获与 48 位恢复密钥解锁、PE 现场加载存储驱动（NVMe / VMD / RAID）。</li>
+            <li><strong>备份产物</strong>：独立目录内同名 <code>.wim</code>（LZX 压缩）+ <code>.json</code>（<code>sysback/1</code> 清单），含全文件 SHA-256 校验；必含 Windows 卷，默认含 WinRE，可选留档 ESP。</li>
+          </ul>
+        </div>
+        <div class="card card-accent-danger">
+          <h3>✕ v1 明确不做 / 自动拦截项</h3>
+          <ul style="margin:0;padding-left:18px;">
+            <li><strong>不支持</strong>：Legacy BIOS / CSM 写盘恢复、32 位/ARM64 系统、动态磁盘、存储空间（Storage Spaces）、ReFS、网络共享路径备份。</li>
+            <li><strong>不覆盖独立数据盘</strong>：系统备份不含 D/E 等数据分区；恢复时保护备份盘与启动盘。</li>
+            <li><strong>单文件加密（EFS）</strong>：备份前自动扫描，发现即停止并逐条列出路径指导先解密。</li>
+            <li><strong>不做</strong>：在运行中的 Windows 内直接恢复系统盘、跨异构主板通用化（sysprep）、备份自带加密、增量备份、云文件/OneDrive 自动重连。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Directory Structure -->
+    <section id="directory">
+      <div class="section-head">
+        <h2><span class="sec-num">2</span>当前项目完整目录结构（交互式文件树）</h2>
+        <span class="section-desc">实时整理自仓库根目录 <code>d:\SystemBackupRecovery</code>（排除 <code>.git/bin/obj/TestResults</code>）</span>
+      </div>
+
+      <div class="tree-toolbar">
+        <input id="treeSearch" class="search-input" type="text" placeholder="输入文件名、模块名或关键词筛选（例如：Wizard、Boot、Vss、UI、Tests、pe）…" />
+        <button class="btn" onclick="toggleAllTree(true)">全部展开</button>
+        <button class="btn" onclick="toggleAllTree(false)">折叠子目录</button>
+      </div>
+
+      <div class="tree-box" id="repoTree">
+        <details open>
+          <summary><span class="tree-caret"></span><span class="tree-dir">SysBack 仓库根目录 (d:\SystemBackupRecovery\)</span> <span class="tree-note">解决方案根配置与权威设计文档</span></summary>
+
+          <div class="tree-file-row"><span class="tree-file">SysBack.slnx</span><span class="tree-note">Visual Studio / .NET 10 新格式解决方案文件（含 9 个托管项目，不含原生 vcxproj）</span></div>
+          <div class="tree-file-row"><span class="tree-file">global.json</span><span class="tree-note">固定 .NET SDK <code>10.0.405</code>，禁用版本滚动，启用 Microsoft.Testing.Platform</span></div>
+          <div class="tree-file-row"><span class="tree-file">Directory.Build.props</span><span class="tree-note">全局 C# 编译规范：Nullable、警告视为错误、固定 <code>win-x64</code>、每项目锁文件</span></div>
+          <div class="tree-file-row"><span class="tree-file">Directory.Packages.props</span><span class="tree-note">NuGet 中央包版本锁定（无浮动版本）</span></div>
+          <div class="tree-file-row"><span class="tree-file">PLAN.md / TASKS.md / AGENTS.md</span><span class="tree-note">v1 权威设计基线、M0–M6 任务拆分与验收表、安全红线与开发指南</span></div>
+          <div class="tree-file-row"><span class="tree-file">README.md / CHANGELOG.md / CONTRIBUTING.md / SECURITY.md</span><span class="tree-note">项目说明、变更记录、贡献指南、安全漏洞私报策略</span></div>
+          <div class="tree-file-row"><span class="tree-file">LICENSE-NOTICE.md / THIRD-PARTY-NOTICES.md</span><span class="tree-note">待定许可证说明、第三方依赖与微软 ADK 禁止再分发合规边界</span></div>
+          <div class="tree-file-row"><span class="tree-file">.editorconfig / .gitignore</span><span class="tree-note">代码风格约定与忽略规则（排除 <code>payload/</code>、WIM/ISO/VHDX、构建产物）</span></div>
+
+          <details>
+            <summary><span class="tree-caret"></span><span class="tree-dir">.github/</span> <span class="tree-note">持续集成与问题模板</span></summary>
+            <div class="tree-file-row"><span class="tree-file">workflows/ci.yml</span><span class="tree-note">公共 CI：锁定还原、Release 构建与 3 套模拟单元测试（不触碰真盘）</span></div>
+            <div class="tree-file-row"><span class="tree-file">ISSUE_TEMPLATE/bug_report.md</span><span class="tree-note">问题反馈模板（强调仅附脱敏诊断信息）</span></div>
+          </details>
+
+          <details>
+            <summary><span class="tree-caret"></span><span class="tree-dir">build/pe/</span> <span class="tree-tag tree-tag-re">ADK 介质构建</span> <span class="tree-note">本地生成 WinPE 救援 ISO 与 payload 文件树</span></summary>
+            <div class="tree-file-row"><span class="tree-file">Build-SysBackPeMedia.ps1</span><span class="tree-note">主构建脚本：检测 ADK、注入组件/中文字体/RE 程序/可选驱动、支持 <code>/bootex</code>、输出 <code>payload.json</code> 与 ISO</span></div>
+            <div class="tree-file-row"><span class="tree-file">SysBack.PeBuild.psm1</span><span class="tree-note">PowerShell 辅助模块（BCD 核对、单文件 4 GiB 上限校验、失败安全卸载）</span></div>
+            <div class="tree-file-row"><span class="tree-file">README.md</span><span class="tree-note">构建脚本参数与使用说明</span></div>
+          </details>
+
+          <details open>
+            <summary><span class="tree-caret"></span><span class="tree-dir">docs/</span> <span class="tree-note">用户手册、交互线框稿、格式规范、技术决策与测试记录</span></summary>
+            <div class="tree-file-row"><span class="tree-file">user-guide.md</span><span class="tree-note">新手零术语完整使用手册（含品牌启动快捷键表与 T51 实机验收清单）</span></div>
+            <div class="tree-file-row"><span class="tree-file">compatibility.md</span><span class="tree-note">OS / ADK / Secure Boot / 扇区 / 控制器兼容性矩阵</span></div>
+            <div class="tree-file-row"><span class="tree-file">build-and-reproducibility.md</span><span class="tree-note">干净环境可复现构建、SHA-256 基线与 Authenticode 验签说明</span></div>
+            <div class="tree-file-row"><span class="tree-file">format-index.md</span><span class="tree-note">数据格式与日志规范总索引</span></div>
+            <details>
+              <summary><span class="tree-caret"></span><span class="tree-dir">docs/ux/</span> <span class="tree-tag tree-tag-ui">交互规范</span> <span class="tree-note">T15 交互稿、线框图与错误文案目录</span></summary>
+              <div class="tree-file-row"><span class="tree-file">README.md</span><span class="tree-note">7 条交互铁律、术语禁词对照表与共用控件规格</span></div>
+              <div class="tree-file-row"><span class="tree-file">app-flows-and-wireframes.md</span><span class="tree-note">Windows 端 A0–A4、M1–M5、B1–B3、P1 流程图与线框图</span></div>
+              <div class="tree-file-row"><span class="tree-file">re-flows-and-wireframes.md</span><span class="tree-note">WinPE 救援端 R_INT、R0–R6、D1–D4、T0 流程图与线框图</span></div>
+              <div class="tree-file-row"><span class="tree-file">error-catalog.md</span><span class="tree-note">全部 14 个 <code>SysBackErrorId</code> 三段式中文错误文案</span></div>
+            </details>
+            <details>
+              <summary><span class="tree-caret"></span><span class="tree-dir">docs/format/</span> <span class="tree-note">备份清单 Schema 与合成样本</span></summary>
+              <div class="tree-file-row"><span class="tree-file">backup-manifest.md / backup-manifest.schema.json</span><span class="tree-note"><code>sysback/1</code> 清单字段文档与 JSON Schema</span></div>
+              <div class="tree-file-row"><span class="tree-file">samples/valid-online-full.json / valid-offline-no-esp.json</span><span class="tree-note">在线全量与离线无 ESP 合成样本</span></div>
+            </details>
+            <details>
+              <summary><span class="tree-caret"></span><span class="tree-dir">docs/decisions/</span> <span class="tree-note">M0 验证结论与架构决策记录</span></summary>
+              <div class="tree-file-row"><span class="tree-file">S1.md / S2.md / S3.md</span><span class="tree-note">VSS+WIMGAPI、WinPE 环境、磁盘与引导行为实测结论</span></div>
+              <div class="tree-file-row"><span class="tree-file">2026-12-28-drop-cloud-sync.md</span><span class="tree-note">决定 v1 不处理云文件/OneDrive 逻辑</span></div>
+              <div class="tree-file-row"><span class="tree-file">2026-12-29-confirmation-source-identity.md</span><span class="tree-note">引入封闭多态 <code>ConfirmedSourceIdentity</code> 统一绑定备份/Payload/离线系统</span></div>
+            </details>
+            <details>
+              <summary><span class="tree-caret"></span><span class="tree-dir">docs/testing/</span> <span class="tree-note">VMware 环境与 M5 端到端回归矩阵</span></summary>
+              <div class="tree-file-row"><span class="tree-file">E01-vmware-environment.md</span><span class="tree-note">隔离 VMware 虚拟机配置与快照回退验收记录</span></div>
+              <div class="tree-file-row"><span class="tree-file">m5-regression-matrix.md</span><span class="tree-note">M5-01～M5-34 回归用例分配与脱敏验收结果</span></div>
+            </details>
+          </details>
+
+          <details open>
+            <summary><span class="tree-caret"></span><span class="tree-dir">src/</span> <span class="tree-note">全部 6 个产品源代码项目</span></summary>
+
+            <!-- SysBack.Core -->
+            <details open>
+              <summary><span class="tree-caret"></span><span class="tree-dir">src/SysBack.Core/</span> <span class="tree-tag tree-tag-core">共享核心 · net10.0</span> <span class="tree-note">零 Windows API / 无 P/Invoke / 无 WMI</span></summary>
+              <div class="tree-file-row"><span class="tree-file">Devices/</span><span class="tree-note"><code>DeviceSnapshot</code>, <code>DiskInfo</code>, <code>PartitionInfo</code>, <code>VolumeInfo</code>, <code>IDeviceEnumerator</code></span></div>
+              <div class="tree-file-row"><span class="tree-file">Manifest/</span><span class="tree-note"><code>BackupManifest</code>, <code>BackupManifestSerializer</code>, <code>BackupFileIdentity</code>, <code>WimXmlMetadata</code>（严格读取与禁 DTD）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Planning/</span><span class="tree-note"><code>OperationPlan</code>, <code>OperationPlanBuilder</code>, <code>Confirmation</code>, <code>ConfirmationManager</code>, <code>LayoutDigestCalculator</code>, <code>PlanningContextModels</code></span></div>
+              <div class="tree-file-row"><span class="tree-file">Planning/Layout/</span><span class="tree-note"><code>LayoutModels</code>, <code>PartitionLayoutCalculator</code>（模式 A/B 及 U 盘字节级溢出安全计算）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Execution/ &amp; Imaging/</span><span class="tree-note"><code>IStorageExecutor</code>, <code>ISnapshotProvider</code>, <code>IWimEngine</code> 核心契约接口</span></div>
+              <div class="tree-file-row"><span class="tree-file">Diagnostics/</span><span class="tree-note"><code>SysBackError</code>, <code>OperationPhase</code>, <code>IOperationJournal</code>, <code>InMemoryOperationJournal</code>, <code>JournalWriteScopeValidator</code>, <code>DiagnosticBundle</code>, <code>DiagnosticRedactor</code></span></div>
+              <div class="tree-file-row"><span class="tree-file">Text/</span><span class="tree-note"><code>UiTerminologyCatalog</code>（主界面文案与禁词扫描）, <code>ErrorMessageCatalog</code>（14 类三段式错误）, <code>BitLockerKeyValidator</code>（48 位密钥模 11 校验）</span></div>
+            </details>
+
+            <!-- SysBack.Windows -->
+            <details open>
+              <summary><span class="tree-caret"></span><span class="tree-dir">src/SysBack.Windows/</span> <span class="tree-tag tree-tag-win">系统引擎 · net10.0-windows</span> <span class="tree-note">磁盘、映像、快照、引导、备份与恢复编排</span></summary>
+              <div class="tree-file-row"><span class="tree-file">Devices/ &amp; Files/</span><span class="tree-note"><code>WindowsDeviceEnumerator</code>, <code>Win32StorageProbe</code>, <code>DeviceIdentityMasker</code>, <code>WindowsFileIdentityResolver</code>（句柄真实路径/文件 ID/卷区间）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Snapshots/</span><span class="tree-note"><code>VssSnapshotProvider</code>, <code>Win32VssNativeBackend</code>（P/Invoke 调用原生 VSS DLL）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Imaging/</span><span class="tree-note"><code>WimgapiEngine</code>, <code>Win32WimgapiBackend</code>, <code>WimExclusionPolicy</code>, <code>Win32PrivilegeEnabler</code>（强制 <code>WIM_FLAG_NO_RP_FIX</code> &amp; <code>VERIFY</code>）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Backups/</span><span class="tree-note"><code>BackupRepository</code>, <code>VerifiedBackup</code>（只读锁句柄防替换）, <code>BackupCatalogModels</code>（安全两阶段删除）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Backup/ &amp; OfflineBackup/</span><span class="tree-note"><code>OnlineBackupCoordinator</code>, <code>BackupSharedPipeline</code>, <code>OfflineBackupCoordinator</code>（离线关机与脏卷检查，无 VSS 依赖）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Storage/</span><span class="tree-note"><code>WindowsStorageExecutor</code>, <code>WmiWin32StorageExecutionBackend</code>（Storage WMI 绑定执行，处理自动 MSR 与 BitLocker 格式化校验）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Boot/</span><span class="tree-note"><code>BootServices</code>, <code>Win32BootBackends</code>（离线 <code>MountedDevices</code> 24 字节修正、ESP 留档、<code>bcdboot</code>、BCD 检查、<code>reagentc</code> WinRE 配置）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Restore/</span><span class="tree-note"><code>RestoreCoordinator</code>, <code>Win32RestoreTargetVolumeBinder</code>（端到端模式 A/B 恢复、投放恢复后检查入口）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Media/</span><span class="tree-note"><code>UsbMediaServices</code>, <code>Win32UsbMediaBackends</code>（Payload 校验、U 盘全卷安全扫描、写入与整盘读回哈希核对）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Volumes/</span><span class="tree-note"><code>WinPeStartupInspector</code>, <code>TemporaryVolumeMountManager</code>, <code>BitLockerVolumeUnlocker</code>, <code>PeDriverLoader</code>, <code>OutOfScopeWorkspaceLocator</code></span></div>
+              <div class="tree-file-row"><span class="tree-file">Diagnostics/</span><span class="tree-note"><code>FileBackedOperationJournal</code>（先记意图再写盘）, <code>DiagnosticBundleExporter</code></span></div>
+            </details>
+
+            <!-- SysBack.Vss.Native -->
+            <details>
+              <summary><span class="tree-caret"></span><span class="tree-dir">src/SysBack.Vss.Native/</span> <span class="tree-tag tree-tag-local">C++ x64 DLL</span> <span class="tree-note">静态 CRT，使用 VS2022 MSBuild 单独构建</span></summary>
+              <div class="tree-file-row"><span class="tree-file">SysBack.Vss.Native.vcxproj / SysBackVssNative.h / SysBackVssNative.cpp</span><span class="tree-note">VSS COM 请求程序封装：C ABI 不透明句柄、<code>VSS_BT_COPY</code>、写入器状态检查、<code>BackupComplete</code> 与安全中止清理</span></div>
+            </details>
+
+            <!-- SysBack.UI -->
+            <details open>
+              <summary><span class="tree-caret"></span><span class="tree-dir">src/SysBack.UI/</span> <span class="tree-tag tree-tag-ui">共用 WinForms 控件库</span> <span class="tree-note">仅引用 Core · 自绘 Fluent 浅色卡片主题</span></summary>
+              <div class="tree-file-row"><span class="tree-file">Controls/WizardShellControl.cs</span><span class="tree-note"><code>UiTheme</code>、<code>UiGraphics</code>、<code>ModernCardPanel</code>、<code>ModernButton</code>、<code>FeatureIconBadge</code> 与统一向导外壳（页眉/步骤条/自适应滚动/固定底栏）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Controls/DiskLayoutBarControl.cs</span><span class="tree-note">非颜色编码磁盘分区条形图（斜纹/点阵/实框/虚线 + 符号 + 中文状态）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Controls/BackupAndRecommendationCards.cs</span><span class="tree-note"><code>BackupSummaryCardControl</code>（备份摘要卡）与 <code>RecommendationCardControl</code>（默认未选中推荐卡）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Controls/ConfirmationAndKeyControls.cs</span><span class="tree-note"><code>FourDigitConfirmControl</code>（键帽 4 位随机数字确认）与 <code>RecoveryKeyInputControl</code>（48 位 8×6 分组实时校验）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Controls/VolumeDirectoryBrowserControl.cs</span><span class="tree-note">自绘分区与中文文件夹浏览器（彻底替代不可靠的 Shell 对话框）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Controls/ProgressAndErrorControls.cs</span><span class="tree-note"><code>OperationProgressControl</code>（阶段进度+防断电横幅）与 <code>StructuredErrorControl</code>（三段式错误页+折叠详细信息）</span></div>
+            </details>
+
+            <!-- SysBack.App -->
+            <details open>
+              <summary><span class="tree-caret"></span><span class="tree-dir">src/SysBack.App/</span> <span class="tree-tag tree-tag-core">Windows 端程序</span> <span class="tree-note">日常备份、备份管理、制作救援 U 盘与恢复后检查</span></summary>
+              <div class="tree-file-row"><span class="tree-file">Program.cs / MainForm.cs / AppStartupArguments.cs / ElevationService.cs</span><span class="tree-note">入口、路由、UAC 仅传 <code>--task</code> 提权与拦截系统 U 盘 RAW 格式化自动播放弹窗</span></div>
+              <div class="tree-file-row"><span class="tree-file">Views/HomeView.cs</span><span class="tree-note">A0 三入口首页（品牌盾牌、准备状态胶囊、救援盘未验证横幅、3 张功能卡）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Views/BackupWizardView.cs</span><span class="tree-note">A1–A4 在线热备份 3 步向导 + 完成页 + 极速离线备份重启引导</span></div>
+              <div class="tree-file-row"><span class="tree-file">Views/BackupManagerView.cs</span><span class="tree-note">B1–B3 备份列表（普通权限可用）、完整 SHA-256 校验、安全删除弹窗</span></div>
+              <div class="tree-file-row"><span class="tree-file">Views/DirectoryPickerDialog.cs</span><span class="tree-note">自绘目录选择对话框</span></div>
+              <div class="tree-file-row"><span class="tree-file">Media/MediaMakerWizardView.cs / AdkAndAuthenticodeServices.cs / WindowsMediaMakerBackend.cs / OnePageRecoveryGuideDialog.cs</span><span class="tree-note">M1–M5 制作救援 U 盘向导、ADK 下载验签安装、导入 Payload、一页纸恢复说明预览打印</span></div>
+              <div class="tree-file-row"><span class="tree-file">PostRestore/PostRestoreCheckForm.cs / PostRestoreInspector.cs / WindowsPostRestoreProbe.cs</span><span class="tree-note">P1 恢复后首次启动检查窗口（4 张状态卡 + 按需一键提权启用 WinRE）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Services/BackupLocationRecommender.cs / BackupNoteStore.cs / WindowsAppWorkspaceBackend.cs</span><span class="tree-note">外置盘优先推荐、用户备注持久化、工作区后端</span></div>
+            </details>
+
+            <!-- SysBack.RE -->
+            <details open>
+              <summary><span class="tree-caret"></span><span class="tree-dir">src/SysBack.RE/</span> <span class="tree-tag tree-tag-re">WinPE 内存救援程序</span> <span class="tree-note">恢复向导、只读演练、离线备份、引导修复（无 VSS 引用）</span></summary>
+              <div class="tree-file-row"><span class="tree-file">Program.cs / ReCenterForm.cs</span><span class="tree-note">救援中心主窗体：R_INT 上次中断检测、大字号切换（高分屏 96 DPI 自动放大）、拓扑变化热插拔监听</span></div>
+              <div class="tree-file-row"><span class="tree-file">Shell/ReHomeView.cs / ReMainForm.cs / WindowsReShellWorkspace.cs / VolumeUnlockDialog.cs / PeDirectoryAndDriverBrowserDialog.cs</span><span class="tree-note">R0 救援首页、BitLocker 解锁窗、中文目录与 <code>.inf</code> 驱动浏览器、按需临时挂载生命周期管理</span></div>
+              <div class="tree-file-row"><span class="tree-file">Recovery/RecoveryWizardView.cs</span><span class="tree-note">R1–R6 恢复向导（唯一匹配推荐卡、完整校验锁定句柄、模式 A/B 预检与 4 位码确认、完成页）</span></div>
+              <div class="tree-file-row"><span class="tree-file">DryRun/DryRunWizardView.cs</span><span class="tree-note">D1–D4 只读演练向导（不注入任何写盘执行器）</span></div>
+              <div class="tree-file-row"><span class="tree-file">Tools/ToolsHubView.cs / OfflineBackupWizardView.cs / BootRepairWizardView.cs</span><span class="tree-note">T0 更多工具中心、离线备份向导、独立启动配置修复向导、脱敏诊断预览与导出</span></div>
+              <div class="tree-file-row"><span class="tree-file">Services/ReModelsAndAbstractions.cs / WindowsReBackend.cs</span><span class="tree-note">读写分离接口（<code>IRecoveryReadOnlyBackend</code> vs <code>IRecoveryWriteBackend</code>）与后端实现</span></div>
+            </details>
+          </details>
+
+          <details>
+            <summary><span class="tree-caret"></span><span class="tree-dir">tests/</span> <span class="tree-note">4 套自动化测试项目（xUnit v3 4.x）</span></summary>
+            <div class="tree-file-row"><span class="tree-file">SysBack.Core.Tests/</span><span class="tree-note">架构边界测试、清单/XML 严格解析、布局计算、保护规则与确认失效、脱敏诊断测试</span></div>
+            <div class="tree-file-row"><span class="tree-file">SysBack.Windows.Tests/</span><span class="tree-note">12 个子模块模拟测试（Backup/Backups/Boot/Devices/Diagnostics/Files/Imaging/Media/OfflineBackup/Restore/Snapshots/Storage）</span></div>
+            <div class="tree-file-row"><span class="tree-file">SysBack.UI.Tests/</span><span class="tree-note">RE 无 VSS 架构测试、主界面禁词与错误文案覆盖测试、共用控件/备份/制盘/恢复/只读演练/恢复后检查 UI 测试</span></div>
+            <div class="tree-file-row"><span class="tree-file">SysBack.VmTests/</span><span class="tree-note">T42 与 T50(M5) 破坏性虚拟机测试（<code>Explicit = true</code> + 三重保险门禁，默认绝不运行）</span></div>
+          </details>
+
+          <details>
+            <summary><span class="tree-caret"></span><span class="tree-dir">spikes/</span> <span class="tree-note">M0 阶段底层技术探针（产品项目不得引用）</span></summary>
+            <div class="tree-file-row"><span class="tree-file">S1-VssWim/</span><span class="tree-note">验证 VSS 快照直连 WIMGAPI、<code>WIM_FLAG_NO_RP_FIX</code>、ACL/硬链接/EA 与取消行为</span></div>
+            <div class="tree-file-row"><span class="tree-file">S2-WinPE/</span><span class="tree-note">验证 WinPE 内自包含 .NET 10 WinForms、中文字体、Storage WMI 与启动源判定</span></div>
+            <div class="tree-file-row"><span class="tree-file">S3-DiskBoot/</span><span class="tree-note">验证清盘自动 MSR、512e/4Kn 对齐、BitLocker 格式化、<code>MountedDevices</code> 修正与 WinRE</span></div>
+          </details>
+
+          <details>
+            <summary><span class="tree-caret"></span><span class="tree-dir">本地排除目录（不入库）</span> <span class="tree-tag tree-tag-local">.gitignore / .git/info/exclude</span></summary>
+            <div class="tree-file-row"><span class="tree-file">payload/</span><span class="tree-note">本地 ADK 生成的 WinPE 介质树与 <code>payload.json</code></span></div>
+            <div class="tree-file-row"><span class="tree-file">.local/vmware/ · .local/media/ · .local/runs/</span><span class="tree-note">隔离 VMware 虚拟机、系统/救援 ISO、回归测试原始记录</span></div>
+          </details>
+        </details>
+      </div>
+    </section>
+
+    <!-- Section 3: Product Capabilities & UX Iron Rules -->
+    <section id="principles">
+      <div class="section-head">
+        <h2><span class="sec-num">3</span>核心产品功能与交互安全铁律</h2>
+        <span class="section-desc">遵循 <code>PLAN.md §1.5</code> 与 <code>docs/ux/README.md</code>，所有铁律均有自动化单元测试护航</span>
+      </div>
+
+      <div class="grid-3">
+        <div class="card card-accent-brand">
+          <h3>① 在线热备份 &amp; 离线极速备份</h3>
+          <p style="margin:0;color:var(--text-2);font-size:13.5px;">
+            Windows 内基于 VSS 快照 + LZX WIM 一致性备份，不重启、不中断工作；自动包含 Windows 自带恢复功能、写后完整读回 SHA-256 校验。另支持重启进入纯净 WinPE 执行避开杀软拦截的离线极速备份。
+          </p>
+        </div>
+        <div class="card card-accent-brand">
+          <h3>② 救援 U 盘向导与读回核验</h3>
+          <p style="margin:0;color:var(--text-2);font-size:13.5px;">
+            缺失 ADK 时经用户同意自动从微软官方下载、校验证书并仅安装必要组件；也可离线导入另一台机生成的启动文件目录（需 64 位独立校验码）。写盘后重新打开 U 盘逐文件核对 SHA-256 与 BCD。
+          </p>
+        </div>
+        <div class="card card-accent-safe">
+          <h3>③ “先检查，不改动硬盘”只读演练</h3>
+          <p style="margin:0;color:var(--text-2);font-size:13.5px;">
+            代码编译期物理隔离 <code>IStorageExecutor</code> 与引导写盘服务。从 U 盘启动后实测硬盘识别、BitLocker 解锁、备份完整性校验和目标布局预览，验证无误后安全退出，一字节不改。
+          </p>
+        </div>
+        <div class="card card-accent-brand">
+          <h3>④ 双模式系统恢复（A 保留 / B 重建）</h3>
+          <p style="margin:0;color:var(--text-2);font-size:13.5px;">
+            <strong>模式 A（默认推荐）</strong>：仅覆盖原 Windows 分区并更新启动分区，不动 D/E 盘个人数据，更新前独立留档原启动文件。<br/>
+            <strong>模式 B（换盘/重分盘）</strong>：清空整盘重建 GPT 布局，离线修正 <code>MountedDevices</code> 系统盘符，避免黑屏或盘符错乱。
+          </p>
+        </div>
+        <div class="card card-accent-brand">
+          <h3>⑤ 救援工具箱（启动修复 / 解锁 / 驱动）</h3>
+          <p style="margin:0;color:var(--text-2);font-size:13.5px;">
+            支持不重装系统的独立启动配置修复、BitLocker 48 位恢复密钥（8×6 模 11 实时校验）与密码解锁、现场加载主板 VMD/RAID <code>.inf</code> 驱动、自绘中文文件夹浏览器与可预览脱敏诊断导出。
+          </p>
+        </div>
+        <div class="card card-accent-safe">
+          <h3>⑥ 恢复后首次启动检查</h3>
+          <p style="margin:0;color:var(--text-2);font-size:13.5px;">
+            恢复流程离线向目标系统公共桌面投放“SysBack 恢复后检查”入口。冷启动登录后一页核对启动状态、系统盘符、WinRE 恢复环境（支持按需一键提权启用）与 BitLocker 重新加密提醒。
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:8px;">
+        <h3>七条交互防误触与可达性铁律</h3>
+        <div class="table-wrap" style="margin-top:10px;">
+          <table>
+            <thead>
+              <tr><th>编号</th><th>交互铁律</th><th>具体实现机制</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>1</strong></td><td>零专业缩写主界面</td><td><code>UiTerminologyCatalog</code> 单元测试扫描主界面文本，严禁出现 <code>ESP/WinRE/GPT/MBR/VSS/WIM/BCD/ADK/WinPE/LZX/SHA-256/GUID/EFS/MountedDevices/drvload</code> 等词；全部收进默认折叠的“详细信息”。</td></tr>
+              <tr><td><strong>2</strong></td><td>高危目标绝不预选</td><td>制作 U 盘时不预选设备；恢复向导不预选硬盘、模式与分区。仅当原盘、Windows 分区与启动分区<strong>唯一匹配</strong>时显示“推荐方案”卡片，但默认仍为<strong>未选中</strong>，必须主动点击才生效。</td></tr>
+              <tr><td><strong>3</strong></td><td>默认焦点停在“取消/返回”</td><td>所有涉及写盘、清盘、删备份、重启的确认页与弹窗，<code>AcceptButton = null</code> 且键盘焦点固定在“取消”或“返回首页”，连按回车绝不误触写盘。写盘开始后立即隐藏“上一步”。</td></tr>
+              <tr><td><strong>4</strong></td><td>无中文输入法依赖的高危确认</td><td>WinPE 中没有中文输入法：模式 A 用勾选确认；模式 B 清空整盘与制作 U 盘另需输入紧邻目标硬盘信息的 <strong>4 位随机纯数字</strong>。热插拔或重扫立即作废确认并重新生成数字。</td></tr>
+              <tr><td><strong>5</strong></td><td>非颜色唯一编码</td><td>磁盘条形图采用“图案纹理 + 图标符号 + 中文标签”三重区分（斜纹 <code>[✕ 将被清空]</code>、点阵 <code>[↻ 将被更新]</code>、实框 <code>[✓ 保持不变]</code>、虚线 <code>[? 无法查看内容]</code>）。</td></tr>
+              <tr><td><strong>6</strong></td><td>纯键盘操作 + 高分屏适配</td><td>无触摸板/鼠标驱动时可全凭 <code>Tab</code>/方向键/<code>Space</code>/<code>Esc</code>/<code>Alt+字母</code> 完成；支持 <code>1024×768</code>、<code>100%</code>/<code>200% DPI</code> 自适应滚动无截断；RE 首页额外提供 <code>放大字号(&amp;Z)</code> 切换。</td></tr>
+              <tr><td><strong>7</strong></td><td>禁用系统 Shell 对话框 + 最小 UAC</td><td>App 与 RE 统一使用自绘 <code>VolumeDirectoryBrowserControl</code>；App 默认普通权限启动，提权时命令行仅传 <code>--task</code>，提升实例必须重新枚举、选择与确认。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>主界面通俗说法 vs 折叠“详细信息”术语对照</h3>
+        <div class="table-wrap" style="margin-top:8px;">
+          <table>
+            <thead>
+              <tr><th>主界面禁用技术词</th><th>主界面标准简体中文</th><th>主界面禁用技术词</th><th>主界面标准简体中文</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>Mode A</code></td><td><strong>只恢复 Windows（保留其他分区）</strong></td><td><code>Mode B</code></td><td><strong>清空整块硬盘并恢复</strong></td></tr>
+              <tr><td><code>ESP</code></td><td><strong>启动分区</strong></td><td><code>WinRE</code></td><td><strong>Windows 自带的恢复功能</strong></td></tr>
+              <tr><td><code>MSR</code></td><td><strong>系统保留小分区</strong></td><td><code>GPT / MBR</code></td><td><strong>新版分区格式 / 旧版分区格式</strong></td></tr>
+              <tr><td><code>UEFI / Legacy BIOS</code></td><td><strong>新版电脑启动方式 / 旧式传统启动方式</strong></td><td><code>VSS</code></td><td><strong>系统运行中快照</strong></td></tr>
+              <tr><td><code>WIM / WIMGAPI / LZX</code></td><td><strong>系统备份文件</strong></td><td><code>SHA-256</code></td><td><strong>文件完整性校验</strong></td></tr>
+              <tr><td><code>BCD / bcdboot</code></td><td><strong>电脑启动配置</strong></td><td><code>ADK / WinPE</code></td><td><strong>微软启动工具 / 救援环境</strong></td></tr>
+              <tr><td><code>EFS</code></td><td><strong>Windows 单文件加密</strong></td><td><code>MountedDevices</code></td><td><strong>系统盘符记录（如 C 盘位置）</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Windows App UI -->
+    <section id="app-ui">
+      <div class="section-head">
+        <h2><span class="sec-num">4</span>Windows 端（<code>SysBack.App</code>）页面 UI 与按钮全览</h2>
+        <span class="section-desc">窗口默认 <code>940×620</code>（最小 <code>860×560</code>），Fluent 浅色圆角卡片风，点击标签切换查看各模块</span>
+      </div>
+
+      <div class="screen-tabs" data-group="app">
+        <button class="screen-tab active" data-tab="a0" onclick="switchTab('app','a0')">A0 首页 &amp; UAC 提权</button>
+        <button class="screen-tab" data-tab="a1-a4" onclick="switchTab('app','a1-a4')">A1–A4 在线备份向导</button>
+        <button class="screen-tab" data-tab="m1-m5" onclick="switchTab('app','m1-m5')">M1–M5 制作救援 U 盘</button>
+        <button class="screen-tab" data-tab="b1-b3" onclick="switchTab('app','b1-b3')">B1–B3 查看与删除备份</button>
+        <button class="screen-tab" data-tab="p1" onclick="switchTab('app','p1')">P1 恢复后检查 &amp; 弹窗</button>
+      </div>
+
+      <!-- APP TAB 1: A0 -->
+      <div class="screen-pane active" data-group="app" data-pane="a0">
+        <div class="mock-win">
+          <div class="mock-titlebar">
+            <span>SysBack 系统备份与恢复 v1.0.0-rc13（普通权限 / 管理员）</span>
+            <div class="mock-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mock-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                <div class="brand-badge" style="width:46px;height:46px;">🛡</div>
+                <div>
+                  <div style="font-size:18px;font-weight:700;">电脑系统备份与恢复</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">平时一键保存好用的系统，电脑进不去桌面或换新硬盘时插上 U 盘即可救回</div>
+                </div>
+              </div>
+              <div class="pills">
+                <span class="pill pill-safe">[✓] 已有 1 份系统备份</span>
+                <span class="pill pill-neutral">v1.0.0-rc13</span>
+              </div>
+            </div>
+            <div class="banner banner-warn">
+              <strong>[!] 救援 U 盘尚未验证：</strong>做好救援 U 盘后，建议重启试用一次“先检查，不改动硬盘”确保关键时刻可用。
+            </div>
+            <div class="mock-card">
+              <div class="mock-card-row">
+                <div>
+                  <div style="font-weight:700;font-size:15px;">🛡 备份这台电脑</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">无需关机，把当前 Windows 系统完整存到移动硬盘</div>
+                </div>
+                <span class="mbtn">立即备份(&amp;1)</span>
+              </div>
+            </div>
+            <div class="mock-card selected">
+              <div class="mock-card-row">
+                <div>
+                  <div style="font-weight:700;font-size:15px;">🔌 制作救援 U 盘 <span class="pill pill-brand" style="font-size:11px;padding:1px 8px;">已有备份时自动高亮推荐</span></div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">系统进不去或换新硬盘时，插上 U 盘就能开机救回</div>
+                </div>
+                <span class="mbtn mbtn-primary mbtn-focus">开始制作(&amp;2)</span>
+              </div>
+            </div>
+            <div class="mock-card">
+              <div class="mock-card-row">
+                <div>
+                  <div style="font-weight:700;font-size:15px;">📦 查看我的备份</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">检查已有系统备份是否完好、查看备份时间与大小（无需管理员权限）</div>
+                </div>
+                <span class="mbtn">打开列表(&amp;3)</span>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+              <span style="font-size:12.5px;color:var(--text-muted);">[✓] 只读扫描硬件 · 任何改盘操作前均需双重确认</span>
+              <span class="mbtn mbtn-subtle">退出(&amp;X)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>页面 / 元素</th><th>UI 显示内容</th><th>按钮与快捷键</th><th>交互与安全逻辑</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>A0 首页</strong><br/><code>HomeView</code></td>
+                <td>
+                  • 顶部盾牌图标 + 标题“电脑系统备份与恢复” + 副标题<br/>
+                  • 右上角动态就绪状态胶囊（<code>[!] 尚未创建系统备份</code> / <code>[✓] 已有 N 份系统备份</code>）+ 版本号胶囊<br/>
+                  • 常驻黄色条：<code>[!] 救援 U 盘尚未验证</code><br/>
+                  • 可选蓝色内联通知条（如用户取消 UAC 授权时展示）<br/>
+                  • 三张整卡可点击功能卡片 + 底部安全承诺文
+                </td>
+                <td>
+                  <span class="btn-chip btn-chip-primary">立即备份(&amp;1)</span>
+                  <span class="btn-chip btn-chip-primary">开始制作(&amp;2)</span>
+                  <span class="btn-chip">打开列表(&amp;3)</span>
+                  <span class="btn-chip">退出(&amp;X)</span>
+                </td>
+                <td>
+                  • 异步只读扫描已有备份，<strong>无备份</strong>时高亮并聚焦<code>立即备份(&amp;1)</code>，<strong>已有备份</strong>时高亮并聚焦<code>开始制作(&amp;2)</code>。<br/>
+                  • 整张卡片任意区域点击等同于点击右侧按钮。<br/>
+                  • 普通权限点击 <code>&amp;1</code> 或 <code>&amp;2</code> 时，先弹出“需要管理员权限”解释框（默认按钮为取消），确认后仅以 <code>--task backup|media</code> 启动提升实例并关闭当前窗体。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- APP TAB 2: A1-A4 -->
+      <div class="screen-pane" data-group="app" data-pane="a1-a4">
+        <div class="flow-strip">
+          <span class="flow-node">A1 选择保存位置</span><span class="flow-arrow">→</span>
+          <span class="flow-node">只读预检进度</span><span class="flow-arrow">→</span>
+          <span class="flow-node">A2 确认备份范围</span><span class="flow-arrow">→</span>
+          <span class="flow-node danger">A3 正在备份（隐藏上一步）</span><span class="flow-arrow">→</span>
+          <span class="flow-node safe">A4 备份完成</span>
+        </div>
+
+        <div class="mock-win">
+          <div class="mock-titlebar">
+            <span>A1 &amp; A2 示例预览 — 备份这台电脑</span>
+            <div class="mock-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mock-header">
+            <div class="mock-header-title">备份这台电脑</div>
+            <div class="mock-header-sub">第 1 / 3 步：选择备份保存位置</div>
+            <div class="mock-stepper">
+              <span class="step-chip now">1. 选择保存位置</span>
+              <span class="step-chip">2. 确认备份范围</span>
+              <span class="step-chip">3. 执行备份校验</span>
+            </div>
+          </div>
+          <div class="mock-body">
+            <div class="mock-card selected">
+              <div style="font-weight:700;">◉ [推荐] 外置移动硬盘 (E: 备份盘) · 剩余 412.0 GB / 共 500.0 GB</div>
+              <div style="font-size:12.5px;color:var(--text-muted);margin-left:20px;">独立物理硬盘，空间充足（预计约需 38.0 GB）</div>
+            </div>
+            <div class="mock-card">
+              <div style="font-weight:700;">○ 本机硬盘其他分区 (D: 资料) · 剩余 180.0 GB / 共 300.0 GB</div>
+              <div style="font-size:12.5px;color:var(--warn-fg);margin-left:20px;">[!] 与当前系统在同一块物理硬盘上；选中时须勾选同盘故障风险知情框</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;">
+              <strong style="font-size:13px;">保存到：E:\SysBack</strong>
+              <span class="mbtn">浏览文件夹(&amp;R)...</span>
+              <span class="mbtn mbtn-subtle">重新扫描(&amp;F)</span>
+              <span class="mbtn mbtn-subtle">▶ 高级选项(&amp;A)</span>
+            </div>
+            <div class="banner banner-info" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <span>💡 追求更快速度？做好救援 U 盘后可重启进纯净环境做“离线极速备份”（避开系统后台与杀毒拦截）</span>
+              <span class="mbtn">重启进 U 盘极速备份(&amp;U)</span>
+            </div>
+          </div>
+          <div class="mock-footer">
+            <span class="mbtn">取消(&amp;C)</span>
+            <div class="mock-btn-group">
+              <span class="mbtn">返回首页(&amp;B)</span>
+              <span class="mbtn mbtn-primary">下一步(&amp;N)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>步骤页</th><th>UI 显示内容</th><th>按钮 / 控件与快捷键</th><th>交互规则与默认焦点</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>A1 选择保存位置</strong><br/><code>SelectLocation</code></td>
+                <td>
+                  • 顶部 3 步进度条（选择保存位置 / 确认备份范围 / 执行备份校验）<br/>
+                  • 候选目标盘单选卡（外置硬盘标<code>[推荐]</code>并说明理由；不可选盘灰显原因如系统盘/FAT32/空间不足）<br/>
+                  • 选同盘其他分区时动态展开黄色风险知情框<br/>
+                  • 备注输入框（最多 200 字）、可折叠高级选项（默认勾选“Windows 自带的恢复功能”，可选留档“启动分区”）、底部蓝色“离线极速备份”引导卡片
+                </td>
+                <td>
+                  <span class="btn-chip">浏览文件夹(&amp;R)...</span>
+                  <span class="btn-chip">重新扫描(&amp;F)</span>
+                  <span class="btn-chip">▶ 高级选项(&amp;A)</span>
+                  <span class="btn-chip">同盘风险勾选(&amp;K)</span>
+                  <span class="btn-chip">重启进 U 盘极速备份(&amp;U)</span>
+                  <span class="btn-chip">取消(&amp;C)</span>
+                  <span class="btn-chip">返回首页(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步(&amp;N)</span>
+                </td>
+                <td>
+                  • 点击<code>浏览文件夹</code>弹出自绘 <code>DirectoryPickerDialog</code>。<br/>
+                  • 选同盘分区且未勾选<code>(&amp;K)</code>时，<code>下一步(&amp;N)</code>禁用。<br/>
+                  • 点击<code>重启进 U 盘极速备份(&amp;U)</code>弹出二次确认框（默认焦点在取消），确认后调用高级启动菜单。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>预检过渡页</strong></td>
+                <td>• 3 阶段只读检查进度条：1.检查系统与分区 → 2.核算目标盘空间 → 3.检查单文件加密状态</td>
+                <td><span class="btn-chip btn-chip-focus">取消检查(&amp;C)</span></td>
+                <td>• 隐藏上一步/下一步，可随时安全取消回退 A1。</td>
+              </tr>
+              <tr>
+                <td><strong>A2 确认备份范围</strong><br/><code>ConfirmPreflight</code></td>
+                <td>
+                  • 阻断高亮卡（如有）：低电量未插电源 / 空间不足缺口 / 单文件加密文件列表（最多展示 10 条样本路径）<br/>
+                  • <code>[✓] 本次会备份</code>（系统分区已用空间 + 恢复功能 + 可选启动分区留档）<br/>
+                  • <code>[!] 不会备份</code>（明确列出 D/E 等其他分区）<br/>
+                  • BitLocker 明文保存提醒、同盘提醒、摘要行、可折叠补充说明（休眠/虚拟内存跳过、WSL 1 限制、防睡眠说明）
+                </td>
+                <td>
+                  <span class="btn-chip">▶ 查看更多备份说明(&amp;I)</span>
+                  <span class="btn-chip btn-chip-primary">重新检查(&amp;R)（被阻断时显示）</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">开始备份(&amp;S)</span>
+                </td>
+                <td>
+                  • 存在 EFS、低电量或空间不足时，<code>开始备份(&amp;S)</code>禁用并展示<code>重新检查(&amp;R)</code>。<br/>
+                  • <code>AcceptButton = null</code>，默认焦点落在<code>取消(&amp;C)</code>。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>A3 正在备份</strong><br/><code>Executing</code></td>
+                <td>
+                  • 顶部防断电防拔盘横幅<br/>
+                  • 进度条 + 每秒刷新的已耗时与剩余时间估算（索引期提示“正在建立文件去重索引”）<br/>
+                  • 5 阶段动态勾选清单（含捕获后的精确快照时间点）+ 快照时间点说明
+                </td>
+                <td><span class="btn-chip btn-chip-focus">取消备份(&amp;C)</span></td>
+                <td>
+                  • <strong>锁定导航隐藏“上一步”</strong>。<br/>
+                  • 点击<code>取消备份(&amp;C)</code>弹二次确认（默认选“否”继续备份），确认后安全停止引擎并自动清理 <code>.partial</code> 临时目录。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>A4 备份完成</strong><br/><code>Completed</code></td>
+                <td>
+                  • 备份摘要卡：快照时间点、保存位置、大小、完整性检查已通过、未包含内容、加密/同盘提醒<br/>
+                  • 独立醒目卡片：<code>[!] 救援 U 盘尚未验证</code><br/>
+                  • 可折叠技术详情框（BackupId / CapturedUtc / ImageCount / FileSizeBytes / Journal）
+                </td>
+                <td>
+                  <span class="btn-chip">显示详细信息(&amp;D)</span>
+                  <span class="btn-chip btn-chip-focus">返回首页(&amp;H) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-primary">现在制作救援 U 盘(&amp;M)</span>
+                </td>
+                <td>• 默认焦点落在<code>返回首页(&amp;H)</code>；点击<code>&amp;M</code>直达 M1 制作救援 U 盘向导。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- APP TAB 3: M1-M5 -->
+      <div class="screen-pane" data-group="app" data-pane="m1-m5">
+        <div class="flow-strip">
+          <span class="flow-node">M1 准备启动文件</span><span class="flow-arrow">→</span>
+          <span class="flow-node">M2 选择 U 盘（默认不选）</span><span class="flow-arrow">→</span>
+          <span class="flow-node danger">M3 确认清空（4位数字）</span><span class="flow-arrow">→</span>
+          <span class="flow-node danger">M4 写入并读回核对</span><span class="flow-arrow">→</span>
+          <span class="flow-node safe">M5 制作完成 &amp; 试启动</span>
+        </div>
+
+        <div class="mock-win">
+          <div class="mock-titlebar">
+            <span>M3 确认清空 U 盘高保真示意（无默认回车，默认焦点停在取消）</span>
+            <div class="mock-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mock-header">
+            <div class="mock-header-title">制作救援 U 盘</div>
+            <div class="mock-header-sub">第 3 / 3 步：确认清空所选 U 盘</div>
+            <div class="mock-stepper">
+              <span class="step-chip done">✓ 1. 准备启动文件</span>
+              <span class="step-chip done">✓ 2. 选择 U 盘</span>
+              <span class="step-chip now">3. 确认制作</span>
+            </div>
+          </div>
+          <div class="mock-body">
+            <div class="banner banner-danger">
+              <strong>[!] 所选 U 盘将被整盘清空</strong>，请先确认盘内没有重要照片、文档等个人资料。
+            </div>
+            <div class="mock-card">
+              <div style="font-size:12.5px;font-weight:700;margin-bottom:4px;">写入前 · SanDisk Ultra USB 3.0 · 32.0 GB</div>
+              <div class="disk-bar">
+                <div class="seg seg-cleared" style="width:100%;">F: 优盘 (32.0 GB) · [✕ 将被清空]</div>
+              </div>
+              <hr style="border:none;border-top:1px solid var(--border);margin:10px 0;"/>
+              <div style="font-size:12.5px;font-weight:700;margin-bottom:4px;">写入后 · 新建双分区布局</div>
+              <div class="disk-bar">
+                <div class="seg seg-updated" style="width:28%;">救援启动区（隐藏保护）1.0 GB · [↻ 将被更新]</div>
+                <div class="seg seg-updated" style="width:72%;">日常资料区 (NTFS) 28.8 GB · [↻ 将被更新]</div>
+              </div>
+            </div>
+            <div class="mock-card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+              <div>
+                <div style="font-size:12.5px;color:var(--text-muted);">目标设备：SanDisk Ultra USB 3.0 · 序列号 ****89AB</div>
+                <div style="font-weight:700;margin-top:4px;">请输入右侧 4 位确认数字以解锁制作按钮（纯数字，无需中文输入法）：</div>
+              </div>
+              <div class="keycaps">
+                <span class="keycap">7</span><span class="keycap">3</span><span class="keycap">9</span><span class="keycap">2</span>
+                <span class="key-box" style="width:92px;text-align:center;font-size:15px;">_ _ _ _</span>
+              </div>
+            </div>
+          </div>
+          <div class="mock-footer">
+            <span class="mbtn mbtn-focus">取消(&amp;C)<span class="focus-tag">默认焦点</span></span>
+            <div class="mock-btn-group">
+              <span class="mbtn">上一步(&amp;B)</span>
+              <span class="mbtn mbtn-danger mbtn-disabled">清空并制作(&amp;W)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>步骤页</th><th>UI 显示内容</th><th>按钮 / 控件与快捷键</th><th>交互规则与防呆保护</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>M1 准备启动文件</strong><br/><code>PrepareSource</code></td>
+                <td>
+                  • <strong>卡片 1（本机微软启动工具）</strong>：已就绪显示绿色提示；未安装时说明下载量约 1.8 GB（存本机公共缓存，升级软件不重下，不重启）+ 同意许可条款框 + 手动说明按钮。<br/>
+                  • <strong>卡片 2（导入外部目录）</strong>：选中后展开“启动文件目录”与“64 位校验码”输入框（自动校验 64 位十六进制格式）。
+                </td>
+                <td>
+                  <span class="btn-chip">同意微软许可条款(&amp;L)</span>
+                  <span class="btn-chip">查看离线手动准备说明(&amp;G)</span>
+                  <span class="btn-chip">浏览(&amp;F)...</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">返回首页(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步(&amp;N)</span>
+                </td>
+                <td>
+                  • 下载前核对用户同意；下载后严格核对 Microsoft Authenticode 数字签名，验签失败绝不运行安装程序。<br/>
+                  • 导入模式必须目录非空且 64 位校验码合法后<code>下一步(&amp;N)</code>才启用。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>M2 选择 U 盘</strong><br/><code>SelectUsbDevice</code></td>
+                <td>
+                  • 仅列出可唯一识别的 USB 存储设备（型号、容量、脱敏序列号、现有分区）<br/>
+                  • 含系统、引导、备份、程序或无法检查卷的盘标记为<code>[已保护，不可选]</code>并展示拦截原因<br/>
+                  • 可折叠高级设置：剩余空间建日常资料分区（默认勾选）、为特定目标机添加额外签名驱动目录、勾选 2023 新版安全启动签名链
+                </td>
+                <td>
+                  <span class="btn-chip">刷新设备列表(&amp;R)</span>
+                  <span class="btn-chip">▶ 高级设置(&amp;A)</span>
+                  <span class="btn-chip">选择已签名的驱动文件夹(&amp;D)...</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步(&amp;N)</span>
+                </td>
+                <td>
+                  • 进入本页或刷新后<strong>默认不选中任何设备</strong>。<br/>
+                  • 监听系统 <code>WM_DEVICECHANGE</code>，插拔 USB 自动刷新并清空选中状态。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>M3 确认清空 U 盘</strong><br/><code>ConfirmWipe</code></td>
+                <td>
+                  • 红色整盘清空高危横幅<br/>
+                  • 写入前 / 写入后双 <code>DiskLayoutBarControl</code> 对比卡片<br/>
+                  • <code>FourDigitConfirmControl</code>（紧邻目标 U 盘型号与序列号的 4 位随机纯数字键帽 + 输入框）
+                </td>
+                <td>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-danger">清空并制作(&amp;W)</span>
+                </td>
+                <td>
+                  • 4 位数字完全匹配前<code>清空并制作(&amp;W)</code>保持禁用。<br/>
+                  • 停留确认页期间发生任何 USB 热插拔，确认立即作废并退回 M2 提示重新选择。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>M4 正在制作</strong><br/><code>Executing</code></td>
+                <td>
+                  • 进度条（准备文件 / 校验源文件 / 清盘分区 / 复制 / 重新打开逐文件核对）<br/>
+                  • <strong>醒目防误操作红框</strong>：提醒若 Windows 抢先弹出“需要将其格式化”，请直接点【取消】；同时窗体拦截 <code>QueryCancelAutoPlay</code> 消息主动抑制弹窗。
+                </td>
+                <td><span class="btn-chip">取消(&amp;C)（仅在清盘前可取消）</span></td>
+                <td>• 隐藏“上一步”；清盘后失败时错误页明示已破坏的分区步骤，绝不报成功。</td>
+              </tr>
+              <tr>
+                <td><strong>M5 制作完成</strong><br/><code>Completed</code></td>
+                <td>
+                  • 绿色完成与整盘读回核对通过横幅<br/>
+                  • 蓝色科普卡片：解释为何“此电脑”看不到 1 GB 隐藏救援启动区（防误删防病毒），只看到日常资料区<br/>
+                  • 黄色建议试启动横幅
+                </td>
+                <td>
+                  <span class="btn-chip">打印/保存一页恢复说明(&amp;P)</span>
+                  <span class="btn-chip btn-chip-primary">现在重启试启动(&amp;T)</span>
+                  <span class="btn-chip btn-chip-focus">返回首页(&amp;H) [默认焦点]</span>
+                </td>
+                <td>
+                  • 点击<code>打印/保存(&amp;P)</code>打开自绘 <code>OnePageRecoveryGuideDialog</code>。<br/>
+                  • 点击<code>现在重启试启动(&amp;T)</code>先弹警告窗（默认聚焦取消），提醒保存文档与 48 位 BitLocker 密钥，确认后调用 <code>shutdown /r /o /t 0</code>。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- APP TAB 4: B1-B3 -->
+      <div class="screen-pane" data-group="app" data-pane="b1-b3">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>页面 / 弹窗</th><th>UI 显示内容</th><th>按钮与快捷键</th><th>交互与安全逻辑</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>B1 我的备份列表</strong><br/><code>BackupManagerView</code></td>
+                <td>
+                  • 页眉提示“无需管理员权限即可浏览与检查”<br/>
+                  • 备份摘要卡（<code>BackupSummaryCardControl</code>）：快照时间、Windows 版本、大小、所在硬盘、目录路径、校验徽章（<code>[✓ 已通过完整检查]</code> / <code>[待完整检查]</code>）、用户备注<br/>
+                  • 若发现损坏或不完整目录（含 <code>.partial</code>），底部黄色横幅逐条列出排除原因
+                </td>
+                <td>
+                  <span class="btn-chip">浏览其他文件夹(&amp;O)...</span>
+                  <span class="btn-chip">重新扫描全部硬盘(&amp;R)</span>
+                  <span class="btn-chip btn-chip-focus">返回首页(&amp;H) [默认焦点]</span>
+                  <span class="btn-chip">完整检查(&amp;V)</span>
+                  <span class="btn-chip btn-chip-danger">删除所选备份(&amp;D)</span>
+                </td>
+                <td>
+                  • 默认选中第一份有效备份（或无备份时禁用检查/删除）。<br/>
+                  • 普通权限可直接执行完整校验；删除时若遇权限不足则询问是否以 <code>--task manage</code> 提升重开并重新选择确认。
+                </td>
+              </tr>
+              <tr>
+                <td><strong>B2 完整检查进度</strong></td>
+                <td>• 顺序读取整份备份文件计算校验值进度条（已核对 GB / 总大小 GB，只读校验横幅）</td>
+                <td><span class="btn-chip">取消检查(&amp;C)</span></td>
+                <td>• 校验通过返回 B1 并更新徽章为 <code>[✓ 已通过完整检查]</code>；损坏则进入三段式 <code>BackupInvalid</code> 错误页。</td>
+              </tr>
+              <tr>
+                <td><strong>B3 确认删除弹窗</strong><br/>（两阶段安全删除）</td>
+                <td>
+                  • 核对目录与文件真实身份后，在只读列表框精确列出待删的 <code>.wim</code> 与 <code>.json</code> 路径和大小<br/>
+                  • 若目录含其他无关文件，明确注明“另有 N 个无关文件将被完整保留，不会删除”<br/>
+                  • 底部安全承诺：绝不跟随任何目录链接
+                </td>
+                <td>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-danger">确认删除备份(&amp;D)</span>
+                </td>
+                <td>• <code>AcceptButton = null</code>，默认焦点强制停在<code>取消(&amp;C)</code>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- APP TAB 5: P1 & Dialogs -->
+      <div class="screen-pane" data-group="app" data-pane="p1">
+        <div class="mock-win">
+          <div class="mock-titlebar">
+            <span>SysBack 恢复后检查 v1.0.0-rc13（投放于恢复后系统的公共桌面）</span>
+            <div class="mock-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mock-body">
+            <div style="font-size:17px;font-weight:700;margin-bottom:4px;">系统恢复后首次启动检查</div>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">本窗口仅做只读状态核对，不会修改任何硬盘分区。确认各项正常后即可关闭本窗口开始日常使用。</div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="mock-card" style="border-left:4px solid var(--emerald);margin:0;">
+                <strong>1. 电脑启动状态 — [✓ 正常]</strong>
+                <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">已通过新版启动方式从本机硬盘独立启动</div>
+              </div>
+              <div class="mock-card" style="border-left:4px solid var(--emerald);margin:0;">
+                <strong>2. 系统盘符位置 — [✓ 正常]</strong>
+                <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">当前 Windows 运行在预期系统盘符 C:</div>
+              </div>
+              <div class="mock-card" style="border-left:4px solid var(--amber);background:var(--warn-bg);margin:0;">
+                <strong>3. Windows 自带的恢复功能 — [!] 待启用</strong>
+                <div style="font-size:12.5px;color:var(--warn-fg);margin-top:4px;">可点击下方“立即启用恢复功能”完成首次激活</div>
+              </div>
+              <div class="mock-card" style="border-left:4px solid var(--amber);background:var(--warn-bg);margin:0;">
+                <strong>4. 硬盘加密（BitLocker）— [!] 当前未加密</strong>
+                <div style="font-size:12.5px;color:var(--warn-fg);margin-top:4px;">如需恢复原加密保护，请前往 Windows 设置开启并保存新密钥</div>
+              </div>
+            </div>
+          </div>
+          <div class="mock-footer">
+            <div class="mock-btn-group">
+              <span class="mbtn mbtn-focus">关闭(&amp;C)<span class="focus-tag">默认焦点</span></span>
+              <span class="mbtn mbtn-primary">立即启用恢复功能(&amp;E)</span>
+              <span class="mbtn">重新检查(&amp;R)</span>
+              <span class="mbtn mbtn-subtle">显示详细信息(&amp;D)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>窗口名称</th><th>UI 显示内容</th><th>按钮与快捷键</th><th>交互逻辑</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>P1 恢复后检查</strong><br/><code>PostRestoreCheckForm</code></td>
+                <td>4 张彩色左侧强调条状态卡（启动状态、系统盘符、自带恢复功能、BitLocker 加密状态）+ 操作结果提示 + 默认折叠的技术摘要框</td>
+                <td>
+                  <span class="btn-chip btn-chip-focus">关闭(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-primary">立即启用恢复功能(&amp;E)（待启用/失败时显示）</span>
+                  <span class="btn-chip">重新检查(&amp;R)</span>
+                  <span class="btn-chip">显示详细信息(&amp;D)</span>
+                </td>
+                <td>• 普通权限点击<code>立即启用恢复功能(&amp;E)</code>时先弹窗解释并按 <code>--task postrestore</code> 提权执行，执行后自动刷新 4 张卡片状态。</td>
+              </tr>
+              <tr>
+                <td><strong>自绘目录选择器</strong><br/><code>DirectoryPickerDialog</code></td>
+                <td>内嵌 <code>VolumeDirectoryBrowserControl</code>（左侧分区列表+剩余空间，右侧中文子目录列表），备份目标模式另带“新建或追加子文件夹名（默认 SysBack）”输入框</td>
+                <td>
+                  <span class="btn-chip">取消(&amp;C)</span>
+                  <span class="btn-chip btn-chip-primary">确定选择(&amp;O)</span>
+                </td>
+                <td>• 校验非法文件名与 <code>.</code>/<code>..</code>，绝不调用系统 Shell <code>FolderBrowserDialog</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>一页离线恢复说明</strong><br/><code>OnePageRecoveryGuideDialog</code></td>
+                <td>只读多行说明正文（三件保管物、各品牌开机启动键、试启动演练步骤、正式恢复步骤）+ 已安装打印机下拉框</td>
+                <td>
+                  <span class="btn-chip btn-chip-focus">关闭(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-primary">保存到文件夹(&amp;S)...</span>
+                  <span class="btn-chip">立即打印(&amp;P)</span>
+                </td>
+                <td>• 保存时复用自绘 <code>DirectoryPickerDialog</code>；无打印机时自动禁用打印按钮仍可保存文本。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: WinPE RE UI -->
+    <section id="re-ui">
+      <div class="section-head">
+        <h2><span class="sec-num">5</span>WinPE 救援端（<code>SysBack.RE</code>）页面 UI 与按钮全览</h2>
+        <span class="section-desc">在 WinPE 内存中独立运行 · 全程无鼠标键盘可达 · 高分屏 96 DPI 自动启用 1.2× 大字号</span>
+      </div>
+
+      <div class="screen-tabs" data-group="re">
+        <button class="screen-tab active" data-tab="r0" onclick="switchTab('re','r0')">R_INT 中断提示 &amp; R0 首页</button>
+        <button class="screen-tab" data-tab="r1-r6" onclick="switchTab('re','r1-r6')">R1–R6 系统恢复向导</button>
+        <button class="screen-tab" data-tab="d1-d4" onclick="switchTab('re','d1-d4')">D1–D4 只读演练向导</button>
+        <button class="screen-tab" data-tab="t0" onclick="switchTab('re','t0')">T0 更多工具 / 离线备份 / 启动修复 / 弹窗</button>
+      </div>
+
+      <!-- RE TAB 1: R_INT & R0 -->
+      <div class="screen-pane active" data-group="re" data-pane="r0">
+        <div class="mock-win">
+          <div class="mock-titlebar">
+            <span>SysBack 系统救援中心 v1.0.0-rc13（WinPE 内存环境）</span>
+            <div class="mock-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mock-body">
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
+              <div class="brand-badge" style="width:46px;height:46px;background:linear-gradient(135deg,#0D9488,#0F766E);">🛡</div>
+              <div>
+                <div style="font-size:18px;font-weight:700;">系统救援中心</div>
+                <div style="font-size:12.5px;color:var(--text-muted);">从备份恢复电脑系统，或先做一次不改动任何硬盘数据的安全演练检查</div>
+              </div>
+            </div>
+            <div class="banner banner-safe">
+              <strong>[✓] 当前救援启动盘已锁定保护：</strong>SanDisk Ultra USB 3.0（不会被误选为恢复目标）
+            </div>
+            <div class="mock-card selected">
+              <div class="mock-card-row">
+                <div>
+                  <div style="font-weight:700;font-size:15px;">🛡 恢复这台电脑</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">把之前保存的系统备份还原回电脑硬盘（支持只恢复系统或整盘重建）</div>
+                </div>
+                <span class="mbtn mbtn-primary">开始恢复(&amp;1)</span>
+              </div>
+            </div>
+            <div class="mock-card">
+              <div class="mock-card-row">
+                <div>
+                  <div style="font-weight:700;font-size:15px;">🔍 先检查，不改动硬盘</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">完整读取并检验备份与目标硬盘兼容性，全程绝不改写任何数据</div>
+                </div>
+                <span class="mbtn">开始演练(&amp;2)</span>
+              </div>
+            </div>
+            <div class="mock-card">
+              <div class="mock-card-row">
+                <div>
+                  <div style="font-weight:700;font-size:15px;">🧰 更多工具</div>
+                  <div style="font-size:12.5px;color:var(--text-muted);">备份现有系统、修复开机启动、解锁加密盘、加载驱动或导出诊断</div>
+                </div>
+                <span class="mbtn">打开工具(&amp;3)</span>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;flex-wrap:wrap;gap:8px;">
+              <div class="mock-btn-group">
+                <span class="mbtn mbtn-subtle">重启电脑(&amp;R)</span>
+                <span class="mbtn mbtn-subtle">放大字号(&amp;Z)</span>
+              </div>
+              <span class="mbtn mbtn-subtle">关闭电脑(&amp;S)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>页面</th><th>UI 显示内容</th><th>按钮与快捷键</th><th>启动护栏与交互规则</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>R_INT 上次中断提示页</strong><br/><code>ReCenterForm</code></td>
+                <td>
+                  • 启动时自动检查外置可写日志目录，若发现上次写盘中途断电/崩溃记录，自动优先停在此页<br/>
+                  • 黄色提示框说明中断的模式（保留式/整盘）与可能已改动的分区范围，声明“程序不会自动重试”
+                </td>
+                <td><span class="btn-chip btn-chip-focus">返回救援首页(&amp;H) [默认焦点]</span></td>
+                <td>• 引导用户返回首页重新完整走一遍预检、核对布局和确认，绝不盲目断点续写。</td>
+              </tr>
+              <tr>
+                <td><strong>R0 救援环境首页</strong><br/><code>ReHomeView</code></td>
+                <td>
+                  • 绿色/白色启动源保护状态卡<br/>
+                  • 若非 UEFI 启动、非 x64 WinPE 或无法唯一确认启动源，置顶黄色禁写原因横幅<br/>
+                  • 三张主入口功能卡 + 底部电源与字号工具条
+                </td>
+                <td>
+                  <span class="btn-chip btn-chip-primary">开始恢复(&amp;1)（环境不符时禁用）</span>
+                  <span class="btn-chip">开始演练(&amp;2)</span>
+                  <span class="btn-chip">打开工具(&amp;3)</span>
+                  <span class="btn-chip">重启电脑(&amp;R)</span>
+                  <span class="btn-chip">放大字号(&amp;Z) / 恢复标准字号(&amp;Z)</span>
+                  <span class="btn-chip">关闭电脑(&amp;S)</span>
+                </td>
+                <td>
+                  • 重启/关机前弹窗确认（默认“否”），退出前自动清理本次临时分配的所有卷盘符。<br/>
+                  • 实时监听 <code>WM_DEVICECHANGE</code>，仅当真实硬件拓扑摘要变化时触发重扫与确认作废（过滤自身临时挂载抖动）。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- RE TAB 2: R1-R6 -->
+      <div class="screen-pane" data-group="re" data-pane="r1-r6">
+        <div class="flow-strip">
+          <span class="flow-node">R1 选备份</span><span class="flow-arrow">→</span>
+          <span class="flow-node">R2 选模式与目标盘（不预选）</span><span class="flow-arrow">→</span>
+          <span class="flow-node">R3 完整校验 &amp; 范围预览</span><span class="flow-arrow">→</span>
+          <span class="flow-node danger">R4 最终确认（焦点在取消）</span><span class="flow-arrow">→</span>
+          <span class="flow-node danger">R5 正在恢复（隐藏上一步）</span><span class="flow-arrow">→</span>
+          <span class="flow-node safe">R6 写入完成，待首次启动确认</span>
+        </div>
+
+        <div class="mock-win">
+          <div class="mock-titlebar">
+            <span>R4 最终确认页对比示意（模式 A 勾选确认 vs 模式 B 勾选 + 4 位随机数字）</span>
+            <div class="mock-dots"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mock-body">
+            <div style="font-weight:700;margin-bottom:4px;">模式 A：只恢复 Windows（保留其他分区）— Samsung SSD 990 · 1863 GB</div>
+            <div class="disk-bar">
+              <div class="seg seg-updated" style="width:18%;">启动分区 200 MB · [↻ 将被更新]</div>
+              <div class="seg seg-cleared" style="width:32%;">C: Windows 系统 120 GB · [✕ 将被清空]</div>
+              <div class="seg seg-preserved" style="width:50%;">D: 个人资料 1742 GB · [✓ 保持不变]</div>
+            </div>
+            <div style="font-size:13px;font-weight:700;margin:8px 0 14px;">☐ 我知道这台电脑的 Windows 分区会被覆盖(&amp;K)</div>
+
+            <hr style="border:none;border-top:1px solid var(--border);margin:12px 0;"/>
+            <div style="font-weight:700;color:var(--danger-fg);margin-bottom:4px;">模式 B：清空整块硬盘并恢复 — Crucial T500 · 1000 GB</div>
+            <div class="disk-bar">
+              <div class="seg seg-cleared" style="width:72%;">原硬盘全部分区（含 D/E 盘及其他系统）· [✕ 整盘将被清空]</div>
+              <div class="seg seg-unknown" style="width:28%;">分区 #3 · [? 无法查看内容]（R3 须单独勾选）</div>
+            </div>
+            <div style="font-size:13px;font-weight:700;margin:8px 0;">☐ 我知道目标硬盘上的所有分区和全部数据都会被永久删除(&amp;K) &nbsp;+&nbsp; 4 位随机数字确认</div>
+          </div>
+          <div class="mock-footer">
+            <span class="mbtn mbtn-focus">取消(&amp;C)<span class="focus-tag">默认焦点</span></span>
+            <div class="mock-btn-group">
+              <span class="mbtn">上一步(&amp;B)</span>
+              <span class="mbtn mbtn-danger mbtn-disabled">开始恢复系统(&amp;S) / 清空整盘并开始恢复(&amp;S)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>步骤页</th><th>UI 显示内容</th><th>按钮 / 控件与快捷键</th><th>交互规则与防呆护栏</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>R1 选择备份</strong><br/><code>SelectBackup</code></td>
+                <td>
+                  • 内存日志降级提醒（无可写日志盘时）<br/>
+                  • 自动发现的备份卡片列表（日期、Windows 版本与 build、大小、所在硬盘、原系统盘符、热备份/离线备份标签）<br/>
+                  • 加密锁定分区数量提示横幅
+                </td>
+                <td>
+                  <span class="btn-chip">解锁加密分区(&amp;U)...</span>
+                  <span class="btn-chip">浏览其他文件夹(&amp;B)...</span>
+                  <span class="btn-chip">加载硬盘控制器驱动(&amp;D)...</span>
+                  <span class="btn-chip">重新扫描(&amp;F)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-primary">下一步(&amp;N)</span>
+                </td>
+                <td>• 未主动点击选中一份备份前，<code>下一步(&amp;N)</code>禁用。</td>
+              </tr>
+              <tr>
+                <td><strong>R2 选择模式与目标盘</strong><br/><code>SelectTargetAndMode</code></td>
+                <td>
+                  • <strong>唯一匹配情形</strong>：展示 <code>RecommendationCardControl</code>（<code>[推荐方案] 只恢复 Windows（保留其他分区）</code>，默认<strong>未选中</strong>）+ 手动切换单选框。<br/>
+                  • <strong>手动面板</strong>：硬盘列表（启动盘与备份盘标<code>[已保护，不可选]</code>）、恢复方式单选（模式 A / 模式 B 标红警告）；选模式 A 时展开明确指定目标 Windows 分区与对应启动分区的单选组。
+                </td>
+                <td>
+                  <span class="btn-chip">推荐方案卡片（点击/空格选中）</span>
+                  <span class="btn-chip">手动改选其他恢复方式(&amp;M)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步(&amp;N)</span>
+                </td>
+                <td>• 磁盘、恢复方式、目标分区<strong>全部无默认选中</strong>，绝不自动猜测多系统或多启动分区归属。</td>
+              </tr>
+              <tr>
+                <td><strong>R3 完整校验 &amp; 范围预览</strong><br/><code>VerifyAndPreview</code></td>
+                <td>
+                  • 先以防替换只读句柄锁定备份文件并顺序计算整文件 SHA-256（不可跳过）<br/>
+                  • 校验通过后展示 <code>DiskLayoutBarControl</code> 分区影响条形图<br/>
+                  • <strong>模式 A 目标不可读</strong>：停止并提示解锁或返回手动改选模式 B（绝不自动切换）<br/>
+                  • <strong>模式 B 含无法识别/锁定分区</strong>：排除受保护盘与硬件错误后，逐个列出独立复选框须逐一确认删除
+                </td>
+                <td>
+                  <span class="btn-chip">现在解锁加密分区(&amp;U)...（A 阻断时）</span>
+                  <span class="btn-chip">逐分区未知内容确认勾选（B 含未知分区时）</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步：进入最终确认(&amp;N)</span>
+                </td>
+                <td>• 锁定句柄持续持有至写入结束，防止检验后文件被替换。</td>
+              </tr>
+              <tr>
+                <td><strong>R4 最终确认</strong><br/><code>FinalConfirm</code></td>
+                <td>
+                  • 热插拔/驱动变化作废警告条（按需显示）<br/>
+                  • 模式 B 红色高危清空横幅 + <code>DiskLayoutBarControl</code> + 逐项分区变化清单<br/>
+                  • 确认复选框 +（模式 B 专属）<code>FourDigitConfirmControl</code> 4 位随机数字
+                </td>
+                <td>
+                  <span class="btn-chip">知情勾选(&amp;K)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-danger">开始恢复系统(&amp;S) / 清空整盘并开始恢复(&amp;S)</span>
+                </td>
+                <td>• 硬件拓扑或枚举 ID 变化时确认立即作废、清空勾选并重新生成 4 位数字。</td>
+              </tr>
+              <tr>
+                <td><strong>R5 正在恢复</strong><br/><code>Executing</code></td>
+                <td>• 实时恢复阶段与百分比进度条（核对身份 → 留档原启动分区 → 分区格式化 → 写入系统 → 修正盘符 → 重建引导 → 配置恢复功能 → 写入后自检）</td>
+                <td><span class="btn-chip">取消恢复(&amp;C)</span></td>
+                <td>• 隐藏“上一步”；已开始写盘后若取消或失败，错误页按实际执行步骤如实报告可能已覆盖范围。</td>
+              </tr>
+              <tr>
+                <td><strong>R6 恢复写入完成</strong><br/><code>Completed</code></td>
+                <td>
+                  • 标题固定为<strong>“恢复写入完成，待首次启动确认”</strong>（绝不直接宣称“恢复成功”）<br/>
+                  • 3 步独立冷启动验证指引（关机/重启 → 拔除 U 盘与备份盘 → 独立开机登录并双击“恢复后检查”）<br/>
+                  • 展示自带恢复功能状态及“恢复后检查”投放警告与手动步骤（如有）
+                </td>
+                <td>
+                  <span class="btn-chip btn-chip-focus">返回救援首页(&amp;H) [默认焦点]</span>
+                  <span class="btn-chip">重启电脑(&amp;R)</span>
+                  <span class="btn-chip">关闭电脑(&amp;S)</span>
+                </td>
+                <td>• 默认焦点停在<code>返回救援首页(&amp;H)</code>，防止用户未看清拔盘提醒就误按回车重启。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- RE TAB 3: D1-D4 -->
+      <div class="screen-pane" data-group="re" data-pane="d1-d4">
+        <div class="banner banner-safe">
+          <strong>架构级只读保证：</strong><code>DryRunWizardView</code> 仅接收 <code>IRecoveryReadOnlyBackend</code>，<strong>编译期不依赖 <code>IStorageExecutor</code>、<code>RestoreCoordinator</code> 或引导写盘服务</strong>；且在日志目录不可写时不向任何目标卷写入演练报告。
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>步骤页</th><th>UI 显示内容</th><th>按钮与快捷键</th><th>验证要点</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>D1 选择测试备份</strong></td>
+                <td>与 R1 一致的备份卡片列表、加密锁定提示及工具栏（标明“不会改动任何硬盘”）</td>
+                <td><span class="btn-chip">解锁加密分区(&amp;U)...</span> <span class="btn-chip">浏览其他中文文件夹(&amp;B)...</span> <span class="btn-chip">加载硬盘控制器驱动(&amp;D)...</span> <span class="btn-chip">重新扫描(&amp;F)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span> <span class="btn-chip btn-chip-primary">下一步(&amp;N)</span></td>
+                <td>验证救援环境能否识别内置盘、外置盘与加密盘。</td>
+              </tr>
+              <tr>
+                <td><strong>D2 模拟目标与模式</strong></td>
+                <td>唯一匹配推荐卡或手动目标盘/模式选择（均不默认选中）</td>
+                <td><span class="btn-chip">手动选择(&amp;M)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span> <span class="btn-chip">上一步(&amp;B)</span> <span class="btn-chip btn-chip-primary">开始完整校验并预览(&amp;N)</span></td>
+                <td>跑通真实的 <code>OperationPlanBuilder</code> 规则评估但不下发执行。</td>
+              </tr>
+              <tr>
+                <td><strong>D3 完整校验 &amp; 模拟预览</strong></td>
+                <td>顺序 SHA-256 完整读取进度 → <code>DiskLayoutBarControl</code> 模拟分区变化图 + 容量预算/启动分区空间/冲突拦截汇总</td>
+                <td><span class="btn-chip btn-chip-focus">取消(&amp;C)</span> <span class="btn-chip">上一步(&amp;B)</span> <span class="btn-chip btn-chip-primary">完成只读演练(&amp;F)</span></td>
+                <td>若正式恢复会触发冲突或空间不足，此处提前如实告知原因。</td>
+              </tr>
+              <tr>
+                <td><strong>D4 演练检查完成</strong></td>
+                <td>标题固定为<strong>“演练检查已完成（未对任何硬盘做改动）”</strong>（绝不显示“恢复成功”），汇总驱动、备份与规则验证结论</td>
+                <td><span class="btn-chip btn-chip-focus">返回救援首页(&amp;H) [默认焦点]</span></td>
+                <td>安全返回首页，关机拔盘即可完成日常演练。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- RE TAB 4: T0 & Sub-wizards & Dialogs -->
+      <div class="screen-pane" data-group="re" data-pane="t0">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>模块 / 弹窗</th><th>UI 显示内容</th><th>按钮与快捷键</th><th>核心交互与保护逻辑</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>T0 更多工具中心</strong><br/><code>ToolsHubView</code></td>
+                <td>
+                  • 当前已识别硬盘数、分区数、加密锁定分区数摘要<br/>
+                  • 操作记录保存路径（位于写盘范围外）或内存降级提示<br/>
+                  • 可展开的“脱敏诊断包内容预览”只读文本框（不含密钥、密码、路径、用户名、主机名、卷标、序列号、GUID）
+                </td>
+                <td>
+                  <span class="btn-chip btn-chip-primary">极速备份这台电脑上的现有系统(&amp;O)...</span>
+                  <span class="btn-chip btn-chip-primary">修复无法启动的 Windows(&amp;F)...</span>
+                  <span class="btn-chip">浏览硬盘与中文文件夹(&amp;B)...</span>
+                  <span class="btn-chip">解锁加密分区(&amp;U)...</span>
+                  <span class="btn-chip">加载硬盘控制器驱动(&amp;D)...</span>
+                  <span class="btn-chip">重新扫描硬盘与分区(&amp;R)</span>
+                  <span class="btn-chip">查看与导出脱敏诊断信息(&amp;E)...</span>
+                  <span class="btn-chip">将上方脱敏诊断信息导出到文件夹(&amp;S)...</span>
+                  <span class="btn-chip btn-chip-focus">返回救援首页(&amp;H) [默认焦点]</span>
+                </td>
+                <td>• 若启动环境不满足写盘条件，<code>&amp;O</code> 与 <code>&amp;F</code> 自动禁用，其余只读与诊断工具仍可用。</td>
+              </tr>
+              <tr>
+                <td><strong>离线系统备份向导</strong><br/><code>OfflineBackupWizardView</code></td>
+                <td>
+                  • <strong>第 1 步</strong>：自动排除 PE 自身 <code>X:</code>；若本机仅 1 套 Windows 则自动选定展示，多系统时手动单选；选择保存目录（自动追加 <code>\SysBack</code>）与“同时包含 Windows 自带的恢复功能”勾选<br/>
+                  • <strong>第 2 步</strong>：同盘风险警告（如在同盘）+ 来源/目标摘要 + 知情勾选<br/>
+                  • <strong>执行与完成</strong>：4 阶段进度（检查关机与脏卷 → 极速高压缩打包 → 保存恢复分区 → 完整校验）与摘要完成页
+                </td>
+                <td>
+                  <span class="btn-chip">同时包含恢复功能(&amp;W)</span>
+                  <span class="btn-chip">选择保存文件夹(&amp;B)...</span>
+                  <span class="btn-chip">解锁加密分区(&amp;U)...</span>
+                  <span class="btn-chip">确认勾选(&amp;K)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步(&amp;N) / 开始离线备份(&amp;S)</span>
+                </td>
+                <td>• 备份前拒绝休眠、快速启动未完全关机或存在待修复文件系统错误的卷；清单标记 <code>offline</code>，原盘符取自离线注册表。</td>
+              </tr>
+              <tr>
+                <td><strong>独立启动配置修复</strong><br/><code>BootRepairWizardView</code></td>
+                <td>
+                  • <strong>第 1 步</strong>：选择目标 GPT 硬盘（排除启动盘、非 GPT、只读/离线盘）→ 明确指定 Windows 分区 → 明确指定启动分区（均不默认勾选）<br/>
+                  • <strong>第 2 步</strong>：<code>DiskLayoutBarControl</code> 影响预览（仅更新启动分区，不格式化系统与资料盘）+ 安全步骤说明 + 勾选确认<br/>
+                  • <strong>执行与完成</strong>：先备份原启动分区文件并核对 → 修正盘符记录 → 重建并验证启动配置 → 待冷启动确认页
+                </td>
+                <td>
+                  <span class="btn-chip">解锁加密分区(&amp;U)...</span>
+                  <span class="btn-chip">重新扫描(&amp;R)</span>
+                  <span class="btn-chip">确认勾选(&amp;K)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip">上一步(&amp;B)</span>
+                  <span class="btn-chip btn-chip-primary">下一步：检查并预览(&amp;N) / 开始修复启动配置(&amp;S)</span>
+                </td>
+                <td>• 硬件环境变更时自动作废确认退回第 1 步。</td>
+              </tr>
+              <tr>
+                <td><strong>BitLocker 解锁弹窗</strong><br/><code>VolumeUnlockDialog</code></td>
+                <td>
+                  • 加密分区下拉选择框<br/>
+                  • 两种方式单选：48 位数字恢复密钥（内嵌 <code>RecoveryKeyInputControl</code>，显示密钥 ID 前 8 位、<code>https://aka.ms/myrecoverykey</code> 查找指引与 8×6 分组输入框）或移动硬盘解锁密码框
+                </td>
+                <td>
+                  <span class="btn-chip">48 位恢复密钥(&amp;K)</span>
+                  <span class="btn-chip">移动硬盘加密密码(&amp;P)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-primary">立即解锁(&amp;U)</span>
+                </td>
+                <td>• 密钥与密码仅驻留内存，解锁成功或关闭窗口立即清空（<code>ScrubSecrets()</code>），绝不写入任何文件或日志。</td>
+              </tr>
+              <tr>
+                <td><strong>PE 目录与驱动浏览器</strong><br/><code>PeDirectoryAndDriverBrowserDialog</code></td>
+                <td>
+                  • 顶部快捷工具条（解锁 + 刷新分区）<br/>
+                  • 自绘 <code>VolumeDirectoryBrowserControl</code>（按需临时挂载无盘符数据分区，支持中文目录）<br/>
+                  • 加载驱动模式下底部附加当前目录 <code>.inf</code> 文件列表框
+                </td>
+                <td>
+                  <span class="btn-chip">解锁加密分区(&amp;U)...</span>
+                  <span class="btn-chip">刷新分区列表(&amp;R)</span>
+                  <span class="btn-chip btn-chip-focus">取消(&amp;C) [默认焦点]</span>
+                  <span class="btn-chip btn-chip-primary">选定此文件夹(&amp;O) / 加载所选驱动(&amp;L)</span>
+                </td>
+                <td>• 彻底绕过 WinPE 缺失的 Explorer Shell 对话框，加载驱动成功后自动重扫硬盘并作废所有未执行确认。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Shared Controls & Patterns -->
+    <section id="shared-controls">
+      <div class="section-head">
+        <h2><span class="sec-num">6</span><code>SysBack.UI</code> 共用控件体系与视觉规范</h2>
+        <span class="section-desc">零外部第三方 UI 库 · 纯 GDI+ 抗锯齿自绘 · App 与 RE 共用</span>
+      </div>
+
+      <div class="card">
+        <h3>非颜色唯一编码图例（磁盘分区条形图 <code>DiskLayoutBarControl</code>）</h3>
+        <div class="disk-bar" style="height:58px;">
+          <div class="seg seg-cleared" style="width:25%;">[✕ 将被清空]<br/><span style="font-weight:400;">斜纹填充 + 叉号 + 中文</span></div>
+          <div class="seg seg-updated" style="width:25%;">[↻ 将被更新]<br/><span style="font-weight:400;">点阵填充 + 刷新符 + 中文</span></div>
+          <div class="seg seg-preserved" style="width:25%;">[✓ 保持不变]<br/><span style="font-weight:400;">纯白实框 + 对勾 + 中文</span></div>
+          <div class="seg seg-unknown" style="width:25%;">[? 无法查看内容]<br/><span style="font-weight:400;">虚线边框 + 问号 + 中文</span></div>
+        </div>
+        <h4 style="margin-top:14px;">BitLocker 48 位恢复密钥分组校验示意（<code>RecoveryKeyInputControl</code>）</h4>
+        <div class="key-group">
+          <span class="key-box">110000</span><span class="key-box">220000</span><span class="key-box">330000</span><span class="key-box">440000</span>
+          <span class="key-box bad">123456 ✕</span><span class="key-box">660000</span><span class="key-box">770000</span><span class="key-box">880000</span>
+        </div>
+        <div style="font-size:12.5px;color:var(--danger-fg);">示例即时校验：第 5 组数字不能被 11 整除 → 即时提示“第 5 组数字有误，请核对”（支持输满 6 位自动跳格、退格跨组、整串粘贴自动拆分）。</div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>控件类</th><th>所在文件</th><th>核心职责与交互特性</th></tr></thead>
+          <tbody>
+            <tr><td><code>WizardShellControl</code></td><td><code>WizardShellControl.cs</code></td><td>统一向导外壳（页眉 + 步骤指示器 + 自适应纵向滚动内容区 + 固定底栏）；提供 <code>LockNavigationDuringWrite()</code> 隐藏上一步与 <code>ApplyConfirmationPageSafety()</code> 清空回车并聚焦取消。</td></tr>
+            <tr><td><code>ModernCardPanel / ModernButton / FeatureIconBadge</code></td><td><code>WizardShellControl.cs</code></td><td>Fluent 浅色圆角卡片、Primary/Secondary/Danger/Subtle 按钮与矢量图标徽章，自带 2 px 键盘高对比焦点框与无透明黑角绘制修复。</td></tr>
+            <tr><td><code>DiskLayoutBarControl</code></td><td><code>DiskLayoutBarControl.cs</code></td><td>展示硬盘型号、总容量与比例分区条；支持键盘方向键逐段查看分区详情；四态非颜色编码。</td></tr>
+            <tr><td><code>BackupSummaryCardControl</code></td><td><code>BackupAndRecommendationCards.cs</code></td><td>展示备份日期、OS 版本、大小、硬盘名、校验徽章与用户备注，支持键盘 <code>Space/Enter</code> 选中。</td></tr>
+            <tr><td><code>RecommendationCardControl</code></td><td><code>BackupAndRecommendationCards.cs</code></td><td>恢复向导唯一匹配专用推荐卡，初始化强制 <code>IsSelected = false</code>，需用户点击或按空格主动确认。</td></tr>
+            <tr><td><code>FourDigitConfirmControl</code></td><td><code>ConfirmationAndKeyControls.cs</code></td><td>紧邻目标盘信息的大号黑底白字 4 位随机数字键帽 + 纯数字输入框（屏蔽输入法与非数字字符），支持 <code>RegenerateCode()</code>。</td></tr>
+            <tr><td><code>RecoveryKeyInputControl</code></td><td><code>ConfirmationAndKeyControls.cs</code></td><td>展示密钥 ID 前 8 位与微软查找链接，8 组×6 位输入框实时做长度与整除 11 校验，提供 <code>ClearSensitiveInput()</code> 内存擦除。</td></tr>
+            <tr><td><code>VolumeDirectoryBrowserControl</code></td><td><code>VolumeDirectoryBrowserControl.cs</code></td><td>自绘卷/分区列表 + 中文文件夹列表，支持 <code>Enter</code> 进入下级、<code>Backspace</code> 返回上级，不依赖 Explorer Shell。</td></tr>
+            <tr><td><code>OperationProgressControl</code></td><td><code>ProgressAndErrorControls.cs</code></td><td>阶段进度徽章、百分比/不定进度条、耗时与剩余时间估算、4 种场景横幅（只读检查 / 只读校验 / 网络下载 / 写盘防断电）与日志降级提醒。</td></tr>
+            <tr><td><code>StructuredErrorControl</code></td><td><code>ProgressAndErrorControls.cs</code></td><td>固定三段式错误展示（发生了什么 / 硬盘有没有被改动 / 现在该做什么）+ 默认折叠的 <code>显示详细信息(&amp;D)</code> 技术面板 + 默认焦点在安全返回按钮。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 7: 14 Error Catalog -->
+    <section id="error-catalog">
+      <div class="section-head">
+        <h2><span class="sec-num">7</span>全部 14 类统一三段式错误文案目录</h2>
+        <span class="section-desc">对应 <code>SysBackErrorId</code> · 每页必答：发生了什么 / 硬盘改没改 / 现在做什么</span>
+      </div>
+
+      <div class="tree-toolbar">
+        <input id="errSearch" class="search-input" type="text" placeholder="搜索错误 ID、标题或关键词（例如：Vss、空间、加密、启动、取消）…" />
+      </div>
+
+      <div class="table-wrap">
+        <table id="errTable">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>错误标识（仅折叠详情可见）</th>
+              <th>主界面标题</th>
+              <th>硬盘改动状态原则</th>
+              <th>主操作按钮 &amp; 默认焦点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><code>DeviceIdentityChanged</code></td><td>连接的硬盘或 U 盘发生了变化，已暂停操作</td><td>按写前/写后阶段动态说明</td><td><span class="btn-chip btn-chip-primary">重新扫描并重新选择(&amp;R)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>2</td><td><code>SourceConflict</code></td><td>不能选择这个位置，里面存有正在使用的系统或备份</td><td>[✓ 未改动] 所有硬盘原样未变</td><td><span class="btn-chip btn-chip-primary">返回重新选择位置(&amp;B)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>3</td><td><code>BootDiskConflict</code></td><td>不能清空或覆盖当前正在使用的启动盘</td><td>[✓ 未改动] 所有硬盘原样未变</td><td><span class="btn-chip btn-chip-primary">返回重新选择设备(&amp;B)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>4</td><td><code>VolumeInUse</code></td><td>目标硬盘或分区正在被占用，暂时无法操作</td><td>按写前/写后阶段动态说明</td><td><span class="btn-chip btn-chip-primary">重新检查并重试(&amp;R)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>5</td><td><code>InsufficientSpace</code></td><td>所选硬盘或分区的可用空间不够（列出需/可用/缺口）</td><td>[✓ 未改动] 所有硬盘原样未变</td><td><span class="btn-chip btn-chip-primary">返回更换硬盘或位置(&amp;B)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>6</td><td><code>BackupInvalid</code></td><td>这份系统备份不完整或已损坏，无法用于恢复</td><td>[✓ 未改动] 写盘前已拦截</td><td><span class="btn-chip btn-chip-primary">重新选择其他备份(&amp;B)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>7</td><td><code>VersionUnsupported</code></td><td>当前环境或这份备份的格式版本暂不支持</td><td>[✓ 未改动] 所有硬盘原样未变</td><td><span class="btn-chip btn-chip-primary">查看兼容要求与处理步骤(&amp;G)</span> <span class="btn-chip btn-chip-focus">返回(&amp;C)</span></td></tr>
+            <tr><td>8</td><td><code>UnsupportedFile</code></td><td>发现无法直接处理的特殊文件或不支持的路径（如 EFS）</td><td>[✓ 未改动] 所有硬盘原样未变</td><td><span class="btn-chip btn-chip-primary">处理后重新检查(&amp;R)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>9</td><td><code>VssFailed</code></td><td>无法在 Windows 运行期间创建系统快照</td><td>[✓ 未改动] 系统盘未改，临时目录已清理</td><td><span class="btn-chip btn-chip-primary">去制作救援 U 盘离线备份(&amp;M)</span> <span class="btn-chip btn-chip-focus">关闭(&amp;C)</span></td></tr>
+            <tr><td>10</td><td><code>WimFailed</code></td><td>读取或写入系统备份文件时发生错误</td><td>备份阶段未改；恢复写后如实报告部分写入范围</td><td><span class="btn-chip btn-chip-primary">返回重新检查设备(&amp;R)</span> <span class="btn-chip btn-chip-focus">返回首页(&amp;C)</span></td></tr>
+            <tr><td>11</td><td><code>DriveLetterFixFailed</code></td><td>系统文件已写入，但自动修正 C 盘盘符记录时未成功</td><td>[!] 系统文件已写，盘符与启动未完成；资料/备份未改</td><td><span class="btn-chip btn-chip-primary">进入启动修复工具(&amp;F)</span> <span class="btn-chip btn-chip-focus">返回救援首页(&amp;C)</span></td></tr>
+            <tr><td>12</td><td><code>RepartitionRequired</code></td><td>这块硬盘需要重新建立分区才能恢复系统</td><td>[✓ 未改动] 未自动切换模式，原盘未改</td><td><span class="btn-chip btn-chip-primary">返回重新选择恢复方式或解锁(&amp;B)</span> <span class="btn-chip btn-chip-focus">取消(&amp;C)</span></td></tr>
+            <tr><td>13</td><td><code>BootRepairRequired</code></td><td>系统文件已恢复，但电脑启动配置还需要修复</td><td>[!] 系统已写，启动分区可能部分更新；资料/备份未改</td><td><span class="btn-chip btn-chip-primary">运行启动修复(&amp;F)</span> <span class="btn-chip btn-chip-focus">返回救援首页(&amp;C)</span></td></tr>
+            <tr><td>14</td><td><code>Canceled</code></td><td>操作已按您的要求取消</td><td>写前未改动且清临时目录；写后如实报告已改范围</td><td><span class="btn-chip btn-chip-focus">返回首页(&amp;H) [默认焦点]</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+  // Switch UI screen tabs
+  function switchTab(group, tabId) {
+    document.querySelectorAll('.screen-tabs[data-group="' + group + '"] .screen-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tab === tabId);
+    });
+    document.querySelectorAll('.screen-pane[data-group="' + group + '"]').forEach(pane => {
+      pane.classList.toggle('active', pane.dataset.pane === tabId);
+    });
+  }
+
+  // Expand / collapse directory tree
+  function toggleAllTree(open) {
+    const details = document.querySelectorAll('#repoTree details');
+    details.forEach((d, idx) => {
+      d.open = idx === 0 ? true : open;
+    });
+  }
+
+  // Live filter for directory tree
+  document.getElementById('treeSearch').addEventListener('input', function () {
+    const q = this.value.trim().toLowerCase();
+    const rows = document.querySelectorAll('#repoTree .tree-file-row');
+    const detailsList = document.querySelectorAll('#repoTree details');
+
+    if (!q) {
+      rows.forEach(r => (r.style.display = ''));
+      detailsList.forEach(d => (d.style.display = ''));
+      return;
+    }
+
+    rows.forEach(r => {
+      const match = r.textContent.toLowerCase().includes(q);
+      r.style.display = match ? '' : 'none';
+    });
+
+    // Bottom-up reveal matching details containers
+    Array.from(detailsList).reverse().forEach(d => {
+      const summaryText = d.querySelector(':scope > summary')?.textContent.toLowerCase() || '';
+      const hasVisibleRow = Array.from(d.querySelectorAll('.tree-file-row')).some(r => r.style.display !== 'none');
+      const hasVisibleChild = Array.from(d.querySelectorAll(':scope > details')).some(c => c.style.display !== 'none');
+      const match = summaryText.includes(q) || hasVisibleRow || hasVisibleChild;
+      d.style.display = match ? '' : 'none';
+      if (match) d.open = true;
+    });
+  });
+
+  // Live filter for error table
+  document.getElementById('errSearch').addEventListener('input', function () {
+    const q = this.value.trim().toLowerCase();
+    document.querySelectorAll('#errTable tbody tr').forEach(tr => {
+      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
+
+  // Sidebar active highlight on scroll
+  const sections = document.querySelectorAll('main > div[id], main > section[id]');
+  const navLinks = document.querySelectorAll('.sidebar .nav-link[href^="#"]');
+  window.addEventListener('scroll', () => {
+    let current = 'overview';
+    sections.forEach(sec => {
+      if (window.scrollY >= sec.offsetTop - 120) {
+        current = sec.id;
+      }
+    });
+    navLinks.forEach(a => {
+      if (!a.getAttribute('onclick')) {
+        a.classList.toggle('active', a.getAttribute('href') === '#' + current);
+      }
+    });
+  }, { passive: true });
+</script>
+</body>
+</html>

@@ -63,6 +63,17 @@ public interface IAppWorkspaceBackend
 
     IReadOnlyList<string> ListSubdirectoriesSafe(string parentPath);
 
+    BrowserFileSystemCallbacks CreateFileBrowserCallbacks(bool allowManagement) =>
+        new(
+            ListEntries: (dir, _) => ListSubdirectoriesSafe(dir)
+                .Select(name => new BrowserFileSystemEntry(
+                    name,
+                    dir.EndsWith('\\') ? dir + name : dir + @"\" + name,
+                    BrowserEntryKind.Directory,
+                    SizeBytes: null,
+                    ModifiedLocal: null))
+                .ToArray());
+
     void RestartToAdvancedBootMenu()
     {
     }

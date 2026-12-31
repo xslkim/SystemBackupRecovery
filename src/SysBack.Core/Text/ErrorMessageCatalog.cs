@@ -60,7 +60,7 @@ public static class ErrorMessageCatalog
             {
                 ErrorId = error.Id,
                 Title = "连接的硬盘或 U 盘发生了变化，已暂停",
-                WhatHappened = "确认后电脑上的存储设备发生了插拔或变化，程序已自动暂停以防写错设备。",
+                WhatHappened = cleanAdvice ?? "确认后电脑上的存储设备发生了插拔或变化，程序已自动暂停以防写错设备。",
                 DiskModificationStatus = dynamicDiskStatus,
                 WhatToDoNext = "请检查数据线连接稳固后点击“重新扫描”，重新点选目标设备。",
                 PrimaryActionText = "重新扫描(&R)",
@@ -358,10 +358,43 @@ public static class ErrorMessageCatalog
             return null;
         }
 
-        string trimmed = advice.Trim();
-        return UiTerminologyCatalog.FindForbiddenMainUiTerms(trimmed).Count == 0
-            ? trimmed
-            : null;
+        string text = advice.Trim();
+        if (UiTerminologyCatalog.FindForbiddenMainUiTerms(text).Count == 0)
+        {
+            return text;
+        }
+
+        text = text
+            .Replace("Windows 文件加密（EFS）", "Windows 单文件加密", StringComparison.OrdinalIgnoreCase)
+            .Replace("（EFS）", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("(EFS)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("WinRE", UiTerminologyCatalog.PartitionWinReDisplayName, StringComparison.OrdinalIgnoreCase)
+            .Replace("WinPE", "救援环境", StringComparison.OrdinalIgnoreCase)
+            .Replace("WIMGAPI", "系统映像组件", StringComparison.OrdinalIgnoreCase)
+            .Replace("WIM", "系统备份文件", StringComparison.OrdinalIgnoreCase)
+            .Replace("LZX", "高压缩", StringComparison.OrdinalIgnoreCase)
+            .Replace("bcdboot", "启动修复工具", StringComparison.OrdinalIgnoreCase)
+            .Replace("BCD", "启动配置", StringComparison.OrdinalIgnoreCase)
+            .Replace("ESP", UiTerminologyCatalog.PartitionBootDisplayName, StringComparison.OrdinalIgnoreCase)
+            .Replace("GPT", "新版分区表", StringComparison.OrdinalIgnoreCase)
+            .Replace("MBR", "旧版分区表", StringComparison.OrdinalIgnoreCase)
+            .Replace("SHA-256", "完整性校验值", StringComparison.OrdinalIgnoreCase)
+            .Replace("VSS", "系统快照", StringComparison.OrdinalIgnoreCase)
+            .Replace("ADK", "微软启动工具", StringComparison.OrdinalIgnoreCase)
+            .Replace("EFS", "Windows 单文件加密", StringComparison.OrdinalIgnoreCase)
+            .Replace("GUID", "唯一标识", StringComparison.OrdinalIgnoreCase)
+            .Replace("MountedDevices", "系统盘符记录", StringComparison.OrdinalIgnoreCase)
+            .Replace("drvload", "驱动加载工具", StringComparison.OrdinalIgnoreCase)
+            .Replace("PE", "救援环境", StringComparison.OrdinalIgnoreCase);
+
+        foreach (string remaining in UiTerminologyCatalog.FindForbiddenMainUiTerms(text))
+        {
+            text = text.Replace(remaining, string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(text) || UiTerminologyCatalog.FindForbiddenMainUiTerms(text).Count > 0
+            ? null
+            : text;
     }
 
     private static string BuildTechnicalSummary(SysBackError error, OperationKind taskKind)

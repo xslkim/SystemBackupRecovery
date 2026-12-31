@@ -606,12 +606,33 @@ public sealed class Win32StorageProbe : IStorageProbe
         BitLockerState blState = isOptical ? BitLockerState.NotEncrypted : BitLockerState.Unknown;
         string? blReason = isOptical ? null : (bitLockerGlobalError ?? "bitlocker-not-queried-for-unmounted-volume");
 
-        string? driveKey = mountPoints.FirstOrDefault(m =>
-            m.Length >= 2 && char.IsAsciiLetter(m[0]) && m[1] == ':');
-        if (!isOptical && driveKey is not null)
+        if (!isOptical)
         {
-            string normalizedDrive = $"{char.ToUpperInvariant(driveKey[0])}:";
-            if (bitLockerByDrive.TryGetValue(normalizedDrive, out (BitLockerState State, string? Reason) entry))
+            string? matchedKey = null;
+            if (volumeGuid is Guid vg)
+            {
+                string guidToken = vg.ToString("D");
+                if (bitLockerByDrive.ContainsKey(guidToken))
+                {
+                    matchedKey = guidToken;
+                }
+            }
+
+            if (matchedKey is null)
+            {
+                string? driveKey = mountPoints.FirstOrDefault(m =>
+                    m.Length >= 2 && char.IsAsciiLetter(m[0]) && m[1] == ':');
+                if (driveKey is not null)
+                {
+                    string normalizedDrive = $"{char.ToUpperInvariant(driveKey[0])}:";
+                    if (bitLockerByDrive.ContainsKey(normalizedDrive))
+                    {
+                        matchedKey = normalizedDrive;
+                    }
+                }
+            }
+
+            if (matchedKey is not null && bitLockerByDrive.TryGetValue(matchedKey, out (BitLockerState State, string? Reason) entry))
             {
                 blState = entry.State;
                 blReason = entry.Reason;
@@ -764,7 +785,7 @@ public sealed class Win32StorageProbe : IStorageProbe
                 BindingFlags.InvokeMethod,
                 null,
                 services,
-                ["SELECT DriveLetter, ConversionStatus, LockStatus FROM Win32_EncryptableVolume"]);
+                ["SELECT DeviceID, DriveLetter, ConversionStatus, LockStatus FROM Win32_EncryptableVolume"]);
 
             if (results is IEnumerable enumerable)
             {
@@ -776,14 +797,10 @@ public sealed class Win32StorageProbe : IStorageProbe
                     }
 
                     Type itemType = item.GetType();
+                    string? deviceId = itemType.InvokeMember("DeviceID", BindingFlags.GetProperty, null, item, null) as string;
                     string? driveLetter = itemType.InvokeMember("DriveLetter", BindingFlags.GetProperty, null, item, null) as string;
                     object? convObj = itemType.InvokeMember("ConversionStatus", BindingFlags.GetProperty, null, item, null);
                     object? lockObj = itemType.InvokeMember("LockStatus", BindingFlags.GetProperty, null, item, null);
-
-                    if (string.IsNullOrWhiteSpace(driveLetter))
-                    {
-                        continue;
-                    }
 
                     int conv = convObj is not null ? Convert.ToInt32(convObj, System.Globalization.CultureInfo.InvariantCulture) : -1;
                     int lockStatus = lockObj is not null ? Convert.ToInt32(lockObj, System.Globalization.CultureInfo.InvariantCulture) : -1;
@@ -795,8 +812,17 @@ public sealed class Win32StorageProbe : IStorageProbe
                         (> 0, 0) => BitLockerState.Unlocked,
                         _ => BitLockerState.Unknown,
                     };
+                    string? reason = state == BitLockerState.Unknown ? "wmi-bitlocker-indeterminate" : null;
 
-                    map[driveLetter.Trim()] = (state, state == BitLockerState.Unknown ? "wmi-bitlocker-indeterminate" : null);
+                    if (!string.IsNullOrWhiteSpace(driveLetter))
+                    {
+                        map[driveLetter.Trim()] = (state, reason);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(deviceId) && TryParseVolumeGuidFromPath(deviceId) is Guid devGuid)
+                    {
+                        map[devGuid.ToString("D")] = (state, reason);
+                    }
                 }
             }
 

@@ -648,9 +648,9 @@ public static class BackupManifestSerializer
             throw CreateInvalid("wim.fileSizeBytes must be > 0.");
         }
 
-        if (!Enum.IsDefined(wim.Compression) || wim.Compression != WimCompression.Lzx)
+        if (!Enum.IsDefined(wim.Compression))
         {
-            throw CreateInvalid("wim.compression must be 'lzx'.");
+            throw CreateInvalid("wim.compression must be 'xpress' or 'lzx'.");
         }
 
         if (!IsValidSha256Hex(wim.Sha256))
@@ -1432,12 +1432,14 @@ public static class BackupManifestSerializer
     private static WimCompression ParseWimCompression(string raw) => raw switch
     {
         "lzx" => WimCompression.Lzx,
+        "xpress" => WimCompression.Xpress,
         _ => throw CreateInvalid($"Unsupported WIM compression '{raw}'."),
     };
 
     private static string FormatWimCompression(WimCompression compression) => compression switch
     {
         WimCompression.Lzx => "lzx",
+        WimCompression.Xpress => "xpress",
         _ => throw CreateInvalid($"Unsupported WIM compression '{compression}'."),
     };
 

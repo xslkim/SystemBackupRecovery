@@ -63,7 +63,7 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         string? postRestoreDir = TryLocatePostRestorePublishDirectory();
 
         string mediaCacheBase = Path.Combine(AdkProvisioningService.GetUnifiedTempCacheRoot(), "MediaBuild");
-        string cacheKey = ComputeLocalMediaBuildCacheKey(adk, rePublishDir, postRestoreDir, optionalDriversDirectory, use2023BootSignature);
+        string cacheKey = ComputeLocalMediaBuildCacheKey(adk, buildScriptPath, rePublishDir, postRestoreDir, optionalDriversDirectory, use2023BootSignature);
         string outputRoot = Path.Combine(mediaCacheBase, cacheKey);
         string payloadDir = Path.Combine(outputRoot, "payload");
         string isoPath = Path.Combine(outputRoot, "SysBack-Rescue.iso");
@@ -409,6 +409,41 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         return names;
     }
 
+    public BrowserFileSystemCallbacks CreateFileBrowserCallbacks(bool allowManagement) =>
+        new(
+            ListEntries: (dir, includeHidden) => SysBack.Windows.Files.SafeLocalFileBrowserService
+                .ListEntriesSafe(dir, includeHidden, hidePartialTempDirs: true)
+                .Select(e => new BrowserFileSystemEntry(
+                    e.Name,
+                    e.FullPath,
+                    e.IsDirectory ? BrowserEntryKind.Directory : BrowserEntryKind.File,
+                    e.SizeBytes,
+                    e.ModifiedLocal,
+                    e.IsHiddenOrSystem,
+                    e.IsReparsePoint))
+                .ToArray(),
+            CreateDirectory: allowManagement
+                ? (parent, name) =>
+                {
+                    SysBack.Windows.Files.LocalFileBrowserResult r = SysBack.Windows.Files.SafeLocalFileBrowserService.CreateDirectorySafe(parent, name);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null,
+            RenameEntry: allowManagement
+                ? (path, newName) =>
+                {
+                    SysBack.Windows.Files.LocalFileBrowserResult r = SysBack.Windows.Files.SafeLocalFileBrowserService.RenameEntrySafe(path, newName);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null,
+            DeleteEntry: allowManagement
+                ? (path, isDir) =>
+                {
+                    SysBack.Windows.Files.LocalFileBrowserResult r = SysBack.Windows.Files.SafeLocalFileBrowserService.DeleteEntrySafe(path, isDir);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null);
+
     public void RestartToAdvancedBootMenu()
     {
         string shutdownExe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
@@ -636,6 +671,7 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
 
     private static string ComputeLocalMediaBuildCacheKey(
         AdkDetectionResult adk,
+        string buildScriptPath,
         string rePublishDir,
         string? postRestoreDir,
         string? optionalDriversDirectory,
@@ -645,12 +681,21 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         sb.Append("adk=").Append(adk.AdkVersion).Append('|');
         sb.Append("pe=").Append(adk.WinPeVersion).Append('|');
         sb.Append("boot2023=").Append(use2023BootSignature).Append('|');
+        sb.Append("ps1=").Append(HashFileOrZero(buildScriptPath)).Append('|');
+        string? scriptDir = Path.GetDirectoryName(buildScriptPath);
+        if (!string.IsNullOrWhiteSpace(scriptDir))
+        {
+            sb.Append("psm1=").Append(HashFileOrZero(Path.Combine(scriptDir, "SysBack.PeBuild.psm1"))).Append('|');
+        }
+
         sb.Append("re=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.RE.dll"))).Append('|');
         sb.Append("reCore=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.Core.dll"))).Append('|');
         sb.Append("reWin=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.Windows.dll"))).Append('|');
+        sb.Append("reUi=").Append(HashFileOrZero(Path.Combine(rePublishDir, "SysBack.UI.dll"))).Append('|');
         if (!string.IsNullOrWhiteSpace(postRestoreDir))
         {
             sb.Append("post=").Append(HashFileOrZero(Path.Combine(postRestoreDir, "SysBack.App.dll"))).Append('|');
+            sb.Append("postVss=").Append(HashFileOrZero(Path.Combine(postRestoreDir, "SysBack.Vss.Native.dll"))).Append('|');
         }
 
         if (!string.IsNullOrWhiteSpace(optionalDriversDirectory) && Directory.Exists(optionalDriversDirectory))

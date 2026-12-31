@@ -14,7 +14,7 @@ public sealed class OnePageRecoveryGuideDialog : Form
 {
     private readonly string _guideText;
     private readonly Func<IReadOnlyList<BrowserVolumeItem>> _volumesProvider;
-    private readonly Func<string, IReadOnlyList<string>> _subdirProvider;
+    private readonly Func<BrowserFileSystemCallbacks> _callbacksProvider;
     private readonly ComboBox _printerCombo;
     private readonly Label _statusLabel;
 
@@ -22,10 +22,29 @@ public sealed class OnePageRecoveryGuideDialog : Form
         string guideText,
         Func<IReadOnlyList<BrowserVolumeItem>> volumesProvider,
         Func<string, IReadOnlyList<string>> subdirProvider)
+        : this(
+            guideText,
+            volumesProvider,
+            () => new BrowserFileSystemCallbacks(
+                ListEntries: (dir, _) => subdirProvider(dir)
+                    .Select(name => new BrowserFileSystemEntry(
+                        name,
+                        dir.EndsWith('\\') ? dir + name : dir + @"\" + name,
+                        BrowserEntryKind.Directory,
+                        SizeBytes: null,
+                        ModifiedLocal: null))
+                    .ToArray()))
+    {
+    }
+
+    public OnePageRecoveryGuideDialog(
+        string guideText,
+        Func<IReadOnlyList<BrowserVolumeItem>> volumesProvider,
+        Func<BrowserFileSystemCallbacks> callbacksProvider)
     {
         _guideText = guideText ?? string.Empty;
         _volumesProvider = volumesProvider;
-        _subdirProvider = subdirProvider;
+        _callbacksProvider = callbacksProvider;
 
         Text = "打印或保存一页离线恢复说明";
         StartPosition = FormStartPosition.CenterParent;
@@ -165,7 +184,7 @@ public sealed class OnePageRecoveryGuideDialog : Form
         using var picker = new DirectoryPickerDialog(
             "选择保存恢复说明的文件夹",
             _volumesProvider(),
-            _subdirProvider,
+            _callbacksProvider(),
             initialRoot: null,
             allowAppendSubfolderName: false);
 

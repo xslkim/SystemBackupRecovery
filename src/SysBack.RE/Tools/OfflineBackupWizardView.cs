@@ -4,18 +4,21 @@ using System.Windows.Forms;
 using SysBack.Core.Devices;
 using SysBack.Core.Diagnostics;
 using SysBack.Core.Planning;
+using SysBack.Core.Planning.Layout;
 using SysBack.Core.Text;
 using SysBack.RE.Services;
 using SysBack.RE.Shell;
 using SysBack.UI.Controls;
 using SysBack.Windows.Backup;
 using SysBack.Windows.OfflineBackup;
+using SysBack.Windows.Volumes;
 
 namespace SysBack.RE.Tools;
 
 /// <summary>
 /// 离线系统备份向导（“备份这台电脑上的现有系统”，PLAN.md §3.4；docs/ux/re-flows-and-wireframes.md；TASKS.md T43/T44）。
-/// 自动排除救援环境自身，默认不预选源系统与保存位置，支持自绘中文文件夹浏览与同盘风险明确确认。
+/// 自动排除救援环境自身；支持保存到外置移动硬盘、本机其他硬盘或当前系统盘所在硬盘的其他分区（同盘保存需确认单盘故障风险）；
+/// 支持热插拔实时刷新与确认作废（PLAN.md §5.5 第 4 项）。
 /// </summary>
 public sealed class OfflineBackupWizardView : UserControl
 {
@@ -27,9 +30,12 @@ public sealed class OfflineBackupWizardView : UserControl
     private OfflineWindowsInstallationCandidate? _selectedInstallation;
     private string _targetDirectoryPath = string.Empty;
     private bool _includeSeparateRecovery = true;
+    private bool _useMaxCompression;
     private OnlineBackupResult? _backupResult;
     private CancellationTokenSource? _activeCts;
     private bool _isBusy;
+    private Label? _step1InlineWarningLabel;
+    private Label? _step2HotPlugWarningLabel;
 
     public OfflineBackupWizardView(
         IReShellWorkspace workspace,
@@ -50,7 +56,7 @@ public sealed class OfflineBackupWizardView : UserControl
         Shell = new WizardShellControl
         {
             Dock = DockStyle.Fill,
-            HeaderTitle = "备份这台电脑上的现有系统（离线备份）"
+            HeaderTitle = UiTerminologyCatalog.ReHomeEntryBackup
         };
 
         Shell.CancelButton.Click += (_, _) => HandleCancel();
@@ -80,6 +86,38 @@ public sealed class OfflineBackupWizardView : UserControl
         UpdateStep1NextEnabled();
     }
 
+    /// <summary>
+    /// 热插拔（例如拔出救援 U 盘、插上移动硬盘）后立即刷新候选列表，并在确认页自动作废既有勾选（PLAN.md §5.5 第 4 项）。
+    /// </summary>
+    public void NotifyHardwareEnvironmentChanged()
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        if (CurrentStep == OfflineBackupWizardStep.ConfirmBackup)
+        {
+            if (ConfirmCheckBox is not null)
+            {
+                ConfirmCheckBox.Checked = false;
+            }
+
+            Shell.NextButton.Enabled = false;
+            if (_step2HotPlugWarningLabel is not null)
+            {
+                _step2HotPlugWarningLabel.Text = "[!] 检测到硬盘或 U 盘插拔变化，刚才的确认已作废！请重新核对保存位置并重新勾选确认，或返回上一步重选。";
+                _step2HotPlugWarningLabel.Visible = true;
+            }
+
+            RePlanningHelper.ApplySafeFocusToButton(Shell.CancelButton, FindForm());
+        }
+        else if (CurrentStep == OfflineBackupWizardStep.SelectSourceAndDestination)
+        {
+            LoadStep1SelectSourceAndTarget(preserveSelectionIfStillPresent: true);
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -96,19 +134,28 @@ public sealed class OfflineBackupWizardView : UserControl
         base.Dispose(disposing);
     }
 
-    private void LoadStep1SelectSourceAndTarget()
+    private void LoadStep1SelectSourceAndTarget(bool preserveSelectionIfStillPresent = false)
     {
+        Guid? prevSelectedWinGuid = preserveSelectionIfStillPresent ? _selectedInstallation?.WindowsPartitionGuid : null;
+        string prevTarget = preserveSelectionIfStillPresent ? _targetDirectoryPath : string.Empty;
+
         _selectedInstallation = null;
         _targetDirectoryPath = string.Empty;
         ConfirmCheckBox = null;
+        _step1InlineWarningLabel = null;
+        _step2HotPlugWarningLabel = null;
 
         CurrentStep = OfflineBackupWizardStep.SelectSourceAndDestination;
-        Shell.HeaderTitle = "备份这台电脑上的现有系统（离线备份）";
+        Shell.HeaderTitle = UiTerminologyCatalog.ReHomeEntryBackup;
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = true;
         Shell.NextButton.Text = "下一步(&N)";
         Shell.NextButton.Enabled = false;
         Shell.CancelButton.Text = "取消(&C)";
+
+        // 按需挂载无盘符数据分区（含本机其他硬盘和同盘其他数据分区），再强制刷新设备快照确保盘符映射最新
+        _ = _workspace.MountAndGetBrowsableDataVolumes();
+        DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: true);
 
         _candidates = _toolsBackend.DiscoverOfflineInstallations();
         bool singleAutoSelected = _candidates.Count == 1;
@@ -116,7 +163,21 @@ public sealed class OfflineBackupWizardView : UserControl
         {
             _selectedInstallation = _candidates[0];
         }
+        else if (prevSelectedWinGuid.HasValue)
+        {
+            _selectedInstallation = _candidates.FirstOrDefault(c => c.WindowsPartitionGuid == prevSelectedWinGuid.Value);
+        }
 
+        if (!string.IsNullOrWhiteSpace(prevTarget) && DirectoryRootExistsInSnapshot(snap, prevTarget))
+        {
+            _targetDirectoryPath = prevTarget;
+        }
+
+        RenderStep1Body(snap, singleAutoSelected);
+    }
+
+    private void RenderStep1Body(DeviceSnapshot snap, bool singleAutoSelected)
+    {
         Shell.StepText = singleAutoSelected
             ? "第 1 / 2 步：已自动识别本机系统，请选择保存位置"
             : "第 1 / 2 步：选择要备份的 Windows 系统与备份保存文件夹";
@@ -170,13 +231,11 @@ public sealed class OfflineBackupWizardView : UserControl
             };
             rb.CheckedChanged += (_, _) =>
             {
-                card.CardFillColor = rb.Checked ? UiTheme.CardSelectedBack : UiTheme.CardBack;
-                card.BorderColor = rb.Checked ? UiTheme.CardSelectedBorder : UiTheme.CardBorder;
-                card.LeftAccentColor = rb.Checked ? UiTheme.BrandAccent : null;
-                if (rb.Checked)
+                if (rb.Checked && !ReferenceEquals(_selectedInstallation, item))
                 {
                     _selectedInstallation = item;
-                    UpdateStep1NextEnabled();
+                    _targetDirectoryPath = string.Empty;
+                    RenderStep1Body(snap, singleAutoSelected: false);
                 }
             };
             card.Controls.Add(rb);
@@ -187,17 +246,140 @@ public sealed class OfflineBackupWizardView : UserControl
         {
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
-            Text = "2. 选择备份保存位置（建议保存在独立的外置移动硬盘上）：",
-            Margin = new Padding(0, 10, 0, 4)
+            Text = "2. 选择备份保存位置（支持外置移动硬盘、本机其他硬盘或当前硬盘的其他分区）：",
+            Margin = new Padding(0, 10, 0, 6)
         });
+
+        IReadOnlyList<OfflineTargetVolumeCardModel> targetCards = BuildOfflineTargetVolumeCards(snap, _selectedInstallation);
+        var targetCardsPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        targetCardsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
         var targetPathLabel = new Label
         {
             AutoSize = true,
-            Text = "当前未选择保存文件夹",
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = string.IsNullOrWhiteSpace(_targetDirectoryPath) ? UiTheme.TextSecondary : UiTheme.TextPrimary,
+            Text = string.IsNullOrWhiteSpace(_targetDirectoryPath)
+                ? "当前未选择保存文件夹（可点选上方分区卡片，或点击下方浏览自定义文件夹）"
+                : $"已选定保存目录：{_targetDirectoryPath}",
             Margin = new Padding(0, 2, 0, 6)
         };
+
+        foreach (OfflineTargetVolumeCardModel tCard in targetCards)
+        {
+            bool isPicked = tCard.IsSelectable &&
+                            !string.IsNullOrWhiteSpace(_targetDirectoryPath) &&
+                            _targetDirectoryPath.StartsWith(tCard.RootPath, StringComparison.OrdinalIgnoreCase);
+
+            var cardPanel = new ModernCardPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                CornerRadius = 9,
+                CardFillColor = !tCard.IsSelectable
+                    ? UiTheme.CardDisabledBack
+                    : isPicked
+                        ? UiTheme.CardSelectedBack
+                        : UiTheme.CardBack,
+                BorderColor = isPicked ? UiTheme.CardSelectedBorder : UiTheme.CardBorder,
+                LeftAccentColor = isPicked ? UiTheme.BrandAccent : null,
+                Padding = new Padding(14, 9, 14, 9),
+                Margin = new Padding(0, 0, 0, 6),
+                Cursor = tCard.IsSelectable ? Cursors.Hand : Cursors.Default
+            };
+
+            var row = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                ColumnCount = 2,
+                RowCount = 1
+            };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            if (tCard.IsSelectable)
+            {
+                var radio = new RadioButton
+                {
+                    AutoSize = true,
+                    Checked = isPicked,
+                    Font = new Font(Font, FontStyle.Bold),
+                    ForeColor = UiTheme.TextPrimary,
+                    BackColor = Color.Transparent,
+                    Text = tCard.TitleText,
+                    Cursor = Cursors.Hand
+                };
+                void SelectThisVolume()
+                {
+                    _targetDirectoryPath = Path.Combine(tCard.RootPath, "SysBack");
+                    RenderStep1Body(snap, singleAutoSelected);
+                }
+
+                radio.Click += (_, _) =>
+                {
+                    if (!isPicked)
+                    {
+                        SelectThisVolume();
+                    }
+                };
+                cardPanel.Click += (_, _) =>
+                {
+                    if (!isPicked)
+                    {
+                        SelectThisVolume();
+                    }
+                };
+                row.Controls.Add(radio, 0, 0);
+            }
+            else
+            {
+                row.Controls.Add(new Label
+                {
+                    AutoSize = true,
+                    ForeColor = UiTheme.TextSecondary,
+                    BackColor = Color.Transparent,
+                    Text = tCard.TitleText
+                }, 0, 0);
+            }
+
+            row.Controls.Add(new StatusPillControl(tCard.BadgeText, tCard.BadgeTone)
+            {
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(8, 0, 0, 0)
+            }, 1, 0);
+
+            HoverHelp.Bind(cardPanel, tCard.HoverDetailText, includeChildren: true);
+            cardPanel.Controls.Add(row);
+            targetCardsPanel.Controls.Add(cardPanel);
+        }
+
+        if (targetCards.Count > 0)
+        {
+            root.Controls.Add(targetCardsPanel);
+        }
+
         root.Controls.Add(targetPathLabel);
+
+        _step1InlineWarningLabel = new Label
+        {
+            AutoSize = true,
+            Visible = false,
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.DangerBannerFore,
+            Margin = new Padding(0, 2, 0, 6)
+        };
+        root.Controls.Add(_step1InlineWarningLabel);
 
         var includeWinReCb = new CheckBox
         {
@@ -205,10 +387,22 @@ public sealed class OfflineBackupWizardView : UserControl
             Checked = _includeSeparateRecovery,
             Text = $"同时包含 {UiTerminologyCatalog.PartitionWinReDisplayName}（推荐）(&W)",
             UseMnemonic = true,
-            Margin = new Padding(0, 4, 0, 8)
+            Margin = new Padding(0, 4, 0, 4)
         };
         includeWinReCb.CheckedChanged += (_, _) => _includeSeparateRecovery = includeWinReCb.Checked;
         root.Controls.Add(includeWinReCb);
+
+        var maxCompCb = new CheckBox
+        {
+            AutoSize = true,
+            Checked = _useMaxCompression,
+            Text = "使用极限高压缩（体积约再小 10%，但耗时会增加数倍；默认不勾选以极速备份）(&M)",
+            UseMnemonic = true,
+            Margin = new Padding(0, 2, 0, 8)
+        };
+        HoverHelp.Bind(maxCompCb, "默认采用高速压缩引擎并自动直通已压缩音视频与压缩包，速度提升数倍；仅在备份盘空间极度紧张时才需勾选此项。");
+        maxCompCb.CheckedChanged += (_, _) => _useMaxCompression = maxCompCb.Checked;
+        root.Controls.Add(maxCompCb);
 
         var btnBar = new FlowLayoutPanel
         {
@@ -218,37 +412,233 @@ public sealed class OfflineBackupWizardView : UserControl
             WrapContents = true
         };
 
-        Button browseTargetBtn = CreateActionButton("选择保存文件夹(&B)...");
+        Button browseTargetBtn = CreateActionButton("📁 浏览自定义文件夹(&B)");
+        HoverHelp.Bind(browseTargetBtn, "打开完整中文文件浏览器，在外置移动硬盘、本机其他硬盘或同盘其他分区中选择或新建备份文件夹。", includeChildren: false);
         browseTargetBtn.Click += (_, _) =>
         {
-            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择用于保存离线系统备份的文件夹", selectInfFileMode: false);
+            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择离线系统备份保存文件夹", selectInfFileMode: false, allowFileManagement: true);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
             {
-                _targetDirectoryPath = Path.Combine(dlg.SelectedPath, "SysBack");
-                targetPathLabel.Text = $"已选定保存目录：{_targetDirectoryPath}";
-                UpdateStep1NextEnabled();
+                DeviceSnapshot refreshedSnap = _workspace.GetLatestDevices(forceRescan: true);
+                if (_selectedInstallation is not null && IsPathOnSourceWindowsVolume(refreshedSnap, _selectedInstallation, dlg.SelectedPath))
+                {
+                    if (_step1InlineWarningLabel is not null)
+                    {
+                        _step1InlineWarningLabel.ForeColor = UiTheme.DangerBannerFore;
+                        _step1InlineWarningLabel.Text = "[!] 不能将备份保存到正在被备份的 Windows 系统分区自身，请选择本机其他分区、另一块内置硬盘或外置移动硬盘。";
+                        _step1InlineWarningLabel.Visible = true;
+                    }
+
+                    return;
+                }
+
+                string leaf = Path.GetFileName(dlg.SelectedPath.TrimEnd('\\'));
+                _targetDirectoryPath = string.Equals(leaf, "SysBack", StringComparison.OrdinalIgnoreCase)
+                    ? dlg.SelectedPath
+                    : Path.Combine(dlg.SelectedPath, "SysBack");
+                RenderStep1Body(refreshedSnap, singleAutoSelected);
             }
         };
 
-        Button unlockBtn = CreateActionButton("解锁加密分区(&U)...");
+        Button unlockBtn = CreateActionButton("🔑 解锁加密分区(&U)");
+        HoverHelp.Bind(unlockBtn, "若系统盘、本机数据分区或移动硬盘开启了加密，请先点击此处解锁。", includeChildren: false);
         unlockBtn.Click += (_, _) =>
         {
             IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
-            if (locked.Count > 0)
+            if (locked.Count == 0)
             {
-                using var dlg = new VolumeUnlockDialog(_workspace, locked);
-                if (dlg.ShowDialog(FindForm()) == DialogResult.OK && dlg.AnyVolumeUnlocked)
+                if (_step1InlineWarningLabel is not null)
                 {
-                    LoadStep1SelectSourceAndTarget();
+                    _step1InlineWarningLabel.ForeColor = UiTheme.SafeBannerFore;
+                    _step1InlineWarningLabel.Text = "[✓] 当前没有发现处于加密锁定状态的分区，无需解锁。";
+                    _step1InlineWarningLabel.Visible = true;
                 }
+
+                return;
+            }
+
+            using var dlg = new VolumeUnlockDialog(_workspace, locked);
+            if (dlg.ShowDialog(FindForm()) == DialogResult.OK && dlg.AnyVolumeUnlocked)
+            {
+                LoadStep1SelectSourceAndTarget();
             }
         };
 
+        Button rescanBtn = CreateActionButton("↻ 重新扫描(&R)");
+        HoverHelp.Bind(rescanBtn, "拔插移动硬盘或 U 盘后点击此处立即重新识别所有硬盘与分区。", includeChildren: false);
+        rescanBtn.Click += (_, _) => LoadStep1SelectSourceAndTarget(preserveSelectionIfStillPresent: true);
+
         btnBar.Controls.Add(browseTargetBtn);
         btnBar.Controls.Add(unlockBtn);
+        btnBar.Controls.Add(rescanBtn);
         root.Controls.Add(btnBar);
 
         SwapBody(root);
+        UpdateStep1NextEnabled();
+    }
+
+    private IReadOnlyList<OfflineTargetVolumeCardModel> BuildOfflineTargetVolumeCards(
+        DeviceSnapshot snap,
+        OfflineWindowsInstallationCandidate? sourceInstall)
+    {
+        var list = new List<OfflineTargetVolumeCardModel>();
+        BootSourceResolution bootSource = _workspace.StartupReport.BootSource;
+        int? liveSourceDiskNum = sourceInstall is not null
+            ? (snap.Disks.FirstOrDefault(d => d.Partitions.Any(p => p.UniqueGuid == sourceInstall.WindowsPartitionGuid))?.DiskNumber
+               ?? sourceInstall.DiskNumber)
+            : null;
+
+        foreach (VolumeInfo vol in snap.Volumes)
+        {
+            if (vol.DriveLetter is 'X' or 'x' ||
+                vol.MountPoints.Any(m => m.StartsWith("X:", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (TemporaryVolumeMountManager.IsHiddenSystemPartition(vol, snap))
+            {
+                continue;
+            }
+
+            string? mountRoot = GetPrimaryRoot(vol);
+            if (mountRoot is null)
+            {
+                continue;
+            }
+
+            DiskInfo? disk = vol.DiskExtents.Count == 1
+                ? snap.Disks.FirstOrDefault(d => d.DiskNumber == vol.DiskExtents[0].DiskNumber)
+                : null;
+            if (disk is null)
+            {
+                continue;
+            }
+
+            bool isSourceWinVol = sourceInstall is not null &&
+                                  IsVolumeMatchingSourcePartition(vol, disk, sourceInstall);
+            bool isSameDisk = liveSourceDiskNum is int sdn && disk.DiskNumber == sdn;
+            bool isExternal = disk.BusType is StorageBusType.Usb or StorageBusType.Sd or StorageBusType.Mmc or StorageBusType.Ieee1394;
+            bool isBootMediaDisk = bootSource.IsDiskProtectedBootMedia(disk);
+
+            string roleTag = isSourceWinVol
+                ? "待备份系统分区"
+                : isBootMediaDisk
+                    ? "救援 U 盘数据区"
+                    : isExternal
+                        ? "外置移动硬盘"
+                        : isSameDisk
+                            ? "当前硬盘其他分区"
+                            : "本机其他硬盘";
+
+            string cleanLabel = string.IsNullOrWhiteSpace(vol.Label)
+                ? mountRoot.TrimEnd('\\')
+                : $"{mountRoot.TrimEnd('\\')} {RePlanningHelper.SanitizePlainUiText(vol.Label)}";
+            string modelPart = string.IsNullOrWhiteSpace(disk.Model)
+                ? string.Empty
+                : $" · {RePlanningHelper.SanitizePlainUiText(disk.Model)}";
+            string capPart = vol.FreeBytes is long free && vol.SizeBytes is long total
+                ? $"剩余 {RePlanningHelper.FormatCapacity(free)} / 共 {RePlanningHelper.FormatCapacity(total)}"
+                : vol.SizeBytes is long totOnly
+                    ? $"共 {RePlanningHelper.FormatCapacity(totOnly)}"
+                    : "容量未知";
+            string title = $"{roleTag}（{cleanLabel}{modelPart}）· {capPart}";
+
+            if (isSourceWinVol)
+            {
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    $"[不可选] {title}",
+                    "🔒 系统分区自身",
+                    StatusPillTone.Neutral,
+                    "不能将离线系统备份保存到正在被备份的 Windows 分区自身，请选择其他分区或硬盘。",
+                    IsSelectable: false,
+                    SortRank: 90));
+                continue;
+            }
+
+            if (vol.IsOffline || vol.IsReadOnly || disk.IsReadOnly || vol.BitLockerState == BitLockerState.Locked)
+            {
+                string detail = vol.BitLockerState == BitLockerState.Locked
+                    ? "该分区已加密锁定，请先点击下方“解锁加密分区”按钮输入密钥或密码。"
+                    : "该分区处于只读或脱机状态，无法写入备份文件。";
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    $"[不可选] {title}",
+                    "🔒 不可写入",
+                    StatusPillTone.Neutral,
+                    detail,
+                    IsSelectable: false,
+                    SortRank: 85));
+                continue;
+            }
+
+            bool supportedFs = string.Equals(vol.FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(vol.FileSystem, "exFAT", StringComparison.OrdinalIgnoreCase);
+            if (!supportedFs)
+            {
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    $"[不可选] {title}",
+                    "🔒 格式不支持",
+                    StatusPillTone.Neutral,
+                    "该分区格式不支持超过 4 GB 的单个系统备份文件，请换用其他大容量分区或移动硬盘。",
+                    IsSelectable: false,
+                    SortRank: 80));
+                continue;
+            }
+
+            if (!isSameDisk && isExternal && !isBootMediaDisk)
+            {
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    title,
+                    "✓ 推荐外置盘",
+                    StatusPillTone.Brand,
+                    "独立外置移动硬盘，与本机硬盘物理隔离，建议优先保存到这里。",
+                    IsSelectable: true,
+                    SortRank: 10));
+            }
+            else if (!isSameDisk && !isBootMediaDisk)
+            {
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    title,
+                    "✓ 独立内置盘",
+                    StatusPillTone.Safe,
+                    "本机上的另一块独立物理硬盘，可直接保存离线系统备份。",
+                    IsSelectable: true,
+                    SortRank: 20));
+            }
+            else if (isSameDisk)
+            {
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    title,
+                    "! 同盘其他分区",
+                    StatusPillTone.Warning,
+                    "与待备份系统在同一块物理硬盘的不同分区，支持直接保存（下一步勾选确认同盘单盘故障风险即可；建议事后另存外置盘）。",
+                    IsSelectable: true,
+                    SortRank: 35));
+            }
+            else
+            {
+                // 救援 U 盘的数据分区（NTFS/exFAT）在容量足够时也可存放备份
+                list.Add(new OfflineTargetVolumeCardModel(
+                    mountRoot,
+                    title,
+                    "可用数据区",
+                    StatusPillTone.Safe,
+                    "当前救援 U 盘上的可写大容量数据分区（如果空间充足也可存放备份）。",
+                    IsSelectable: true,
+                    SortRank: 45));
+            }
+        }
+
+        return list
+            .OrderBy(x => x.SortRank)
+            .ThenBy(x => x.RootPath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private void UpdateStep1NextEnabled()
@@ -264,7 +654,7 @@ public sealed class OfflineBackupWizardView : UserControl
         }
 
         CurrentStep = OfflineBackupWizardStep.ConfirmBackup;
-        Shell.StepText = "第 2 步（共 2 步）：核对离线备份信息并确认（默认焦点在“取消”）";
+        Shell.StepText = "第 2 / 2 步：核对离线备份信息并确认";
         Shell.BackButton.Visible = true;
         Shell.BackButton.Enabled = true;
         Shell.NextButton.Visible = true;
@@ -275,6 +665,11 @@ public sealed class OfflineBackupWizardView : UserControl
         bool isSameDisk = IsTargetOnSamePhysicalDisk(_selectedInstallation.DiskNumber, _targetDirectoryPath);
 
         var root = CreateScrollColumn();
+
+        _step2HotPlugWarningLabel = CreateBannerLabel(string.Empty);
+        _step2HotPlugWarningLabel.Visible = false;
+        root.Controls.Add(_step2HotPlugWarningLabel);
+
         if (isSameDisk)
         {
             root.Controls.Add(CreateBannerLabel(
@@ -334,6 +729,8 @@ public sealed class OfflineBackupWizardView : UserControl
         SwapBody(col);
 
         bool sameDisk = IsTargetOnSamePhysicalDisk(_selectedInstallation.DiskNumber, _targetDirectoryPath);
+        DateTimeOffset startedUtc = DateTimeOffset.UtcNow;
+        DateTimeOffset? byteWritePhaseStartedUtc = null;
         try
         {
             _backupResult = await _toolsBackend.ExecuteOfflineBackupAsync(
@@ -345,15 +742,30 @@ public sealed class OfflineBackupWizardView : UserControl
                     TargetRootDirectory = _targetDirectoryPath,
                     IncludeSeparateWinReImage = _includeSeparateRecovery,
                     AcknowledgeSamePhysicalDiskRisk = sameDisk,
+                    Compression = _useMaxCompression
+                        ? Core.Manifest.WimCompression.Lzx
+                        : Core.Manifest.WimCompression.Xpress,
                     JournalFilePath = _workspace.Journal.Location
                 },
                 new Progress<OnlineBackupProgress>(p =>
+                {
+                    DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+                    if (byteWritePhaseStartedUtc is null && p.Percent is >= 16)
+                    {
+                        byteWritePhaseStartedUtc = nowUtc;
+                    }
+
+                    TimeSpan totalElapsed = nowUtc - startedUtc;
+                    TimeSpan? writePhaseElapsed = byteWritePhaseStartedUtc.HasValue ? nowUtc - byteWritePhaseStartedUtc.Value : null;
+                    string timeInfo = FormatOfflineElapsedAndEta(totalElapsed, writePhaseElapsed, p.Percent);
                     prog.UpdateDetailedProgress(
                         RePlanningHelper.SanitizePlainUiText(FormatOfflineBackupStageTitle(p.Stage)),
                         p.Percent,
                         transferMetricsText: string.IsNullOrWhiteSpace(p.CurrentItem) ? null : RePlanningHelper.SanitizePlainUiText(p.CurrentItem),
+                        timeEstimateOrElapsed: timeInfo,
                         bannerMode: ProgressBannerMode.DiskWriteDoNotPowerOff,
-                        isDegradedJournal: _workspace.Journal.Location is null)),
+                        isDegradedJournal: _workspace.Journal.Location is null);
+                }),
                 _activeCts.Token);
 
             RenderCompleted();
@@ -385,7 +797,7 @@ public sealed class OfflineBackupWizardView : UserControl
         Shell.StepText = "备份已安全保存，随时可用于系统恢复";
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = false;
-        Shell.CancelButton.Text = "返回更多工具(&H)";
+        Shell.CancelButton.Text = "返回救援首页(&H)";
 
         var root = CreateScrollColumn();
         root.Controls.Add(new Label
@@ -415,19 +827,43 @@ public sealed class OfflineBackupWizardView : UserControl
     private static string FormatOfflineBackupStageTitle(BackupWorkflowStage stage) => stage switch
     {
         BackupWorkflowStage.Preflight or BackupWorkflowStage.ScanningEfs => "第 1 步：检查离线系统状态与可用空间",
-        BackupWorkflowStage.CapturingWindows => "第 2 步：纯净环境极速高压缩打包系统分区",
+        BackupWorkflowStage.CapturingWindows => "第 2 步：纯净环境极速打包系统分区",
         BackupWorkflowStage.CapturingEsp or BackupWorkflowStage.CapturingWinRe => "第 3 步：保存启动分区与恢复功能分区",
         BackupWorkflowStage.HashingWim or BackupWorkflowStage.WritingManifest or BackupWorkflowStage.VerifyingPublishedBackup => "第 4 步：完整读取并核对备份文件完整性",
         BackupWorkflowStage.Completed => "离线系统备份已完成",
         _ => "正在执行离线系统备份"
     };
 
+    private static string FormatOfflineElapsedAndEta(TimeSpan totalElapsed, TimeSpan? writePhaseElapsed, int? percent)
+    {
+        string elapsedStr = totalElapsed.TotalHours >= 1
+            ? $"已耗时 {(int)totalElapsed.TotalHours} 小时 {totalElapsed.Minutes:D2} 分 {totalElapsed.Seconds:D2} 秒"
+            : totalElapsed.TotalMinutes >= 1
+                ? $"已耗时 {(int)totalElapsed.TotalMinutes:D2} 分 {totalElapsed.Seconds:D2} 秒"
+                : $"已耗时 {Math.Max(1, (int)totalElapsed.TotalSeconds)} 秒";
+
+        if (percent is int p and > 16 and < 100 && writePhaseElapsed is TimeSpan wp && wp.TotalSeconds >= 5)
+        {
+            double progressRatio = (p - 15) / 85.0;
+            if (progressRatio > 0.03)
+            {
+                double remainSec = Math.Max(1, (wp.TotalSeconds / progressRatio) - wp.TotalSeconds);
+                string etaStr = remainSec < 60
+                    ? $"预计剩余约 {(int)Math.Ceiling(remainSec)} 秒"
+                    : $"预计剩余约 {(int)Math.Ceiling(remainSec / 60.0)} 分钟";
+                return $"{elapsedStr} · {etaStr}";
+            }
+        }
+
+        return elapsedStr;
+    }
+
     private void ShowError(SysBackError error)
     {
         CurrentStep = OfflineBackupWizardStep.Error;
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = false;
-        Shell.CancelButton.Text = "返回更多工具(&H)";
+        Shell.CancelButton.Text = "返回救援首页(&H)";
 
         UserErrorMessage msg = ErrorMessageCatalog.Format(error, OperationKind.BackupOffline, wasWriteStarted: false);
         var errCtrl = new StructuredErrorControl(msg) { Dock = DockStyle.Top };
@@ -442,16 +878,107 @@ public sealed class OfflineBackupWizardView : UserControl
 
     private bool IsTargetOnSamePhysicalDisk(int sourceDiskNumber, string targetPath)
     {
-        string? root = Path.GetPathRoot(targetPath);
-        if (string.IsNullOrWhiteSpace(root) || root.Length < 2 || root[1] != ':')
+        DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: true);
+        VolumeInfo? vol = FindVolumeForPath(snap, targetPath);
+        if (vol is null)
         {
             return false;
         }
 
-        char dl = char.ToUpperInvariant(root[0]);
-        DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: false);
-        VolumeInfo? vol = snap.Volumes.FirstOrDefault(v => v.DriveLetter.HasValue && char.ToUpperInvariant(v.DriveLetter.Value) == dl);
-        return vol is not null && vol.DiskExtents.Any(e => e.DiskNumber == sourceDiskNumber);
+        if (_selectedInstallation is not null)
+        {
+            DiskInfo? liveSourceDisk = snap.Disks.FirstOrDefault(d =>
+                d.Partitions.Any(p => p.UniqueGuid == _selectedInstallation.WindowsPartitionGuid));
+            if (liveSourceDisk is not null)
+            {
+                return vol.DiskExtents.Any(e => e.DiskNumber == liveSourceDisk.DiskNumber);
+            }
+        }
+
+        return vol.DiskExtents.Any(e => e.DiskNumber == sourceDiskNumber);
+    }
+
+    private static bool IsPathOnSourceWindowsVolume(
+        DeviceSnapshot snap,
+        OfflineWindowsInstallationCandidate sourceInstall,
+        string path)
+    {
+        VolumeInfo? targetVol = FindVolumeForPath(snap, path);
+        if (targetVol is null || targetVol.DiskExtents.Count != 1)
+        {
+            return false;
+        }
+
+        DiskInfo? hostDisk = snap.Disks.FirstOrDefault(d => d.DiskNumber == targetVol.DiskExtents[0].DiskNumber);
+        return hostDisk is not null && IsVolumeMatchingSourcePartition(targetVol, hostDisk, sourceInstall);
+    }
+
+    private static bool IsVolumeMatchingSourcePartition(
+        VolumeInfo vol,
+        DiskInfo hostDisk,
+        OfflineWindowsInstallationCandidate sourceInstall)
+    {
+        PartitionInfo? winPart = hostDisk.Partitions.FirstOrDefault(p => p.UniqueGuid == sourceInstall.WindowsPartitionGuid);
+        if (winPart is null || vol.DiskExtents.Count != 1)
+        {
+            return false;
+        }
+
+        VolumeDiskExtent ext = vol.DiskExtents[0];
+        return ext.DiskNumber == hostDisk.DiskNumber &&
+               (ext.PartitionNumber == winPart.PartitionNumber || ext.OffsetBytes == winPart.OffsetBytes);
+    }
+
+    private static VolumeInfo? FindVolumeForPath(DeviceSnapshot snap, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        string normalizedPath = path.Trim();
+        string? root = Path.GetPathRoot(normalizedPath);
+        if (!string.IsNullOrWhiteSpace(root) && root.Length >= 2 && root[1] == ':')
+        {
+            char dl = char.ToUpperInvariant(root[0]);
+            VolumeInfo? byLetter = snap.Volumes.FirstOrDefault(v =>
+                (v.DriveLetter.HasValue && char.ToUpperInvariant(v.DriveLetter.Value) == dl) ||
+                v.MountPoints.Any(m => m.Length >= 2 && char.ToUpperInvariant(m[0]) == dl && m[1] == ':'));
+            if (byLetter is not null)
+            {
+                return byLetter;
+            }
+        }
+
+        return snap.Volumes
+            .SelectMany(v => v.MountPoints.Select(mp => (Vol: v, Root: mp.EndsWith('\\') ? mp : mp + "\\")))
+            .Where(x => !x.Root.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) &&
+                        normalizedPath.StartsWith(x.Root, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.Root.Length)
+            .Select(x => x.Vol)
+            .FirstOrDefault();
+    }
+
+    private static bool DirectoryRootExistsInSnapshot(DeviceSnapshot snap, string path) =>
+        FindVolumeForPath(snap, path) is not null;
+
+    private static string? GetPrimaryRoot(VolumeInfo vol)
+    {
+        if (vol.DriveLetter is char dl)
+        {
+            return $"{char.ToUpperInvariant(dl)}:\\";
+        }
+
+        string? mp = vol.MountPoints.FirstOrDefault(m =>
+            !string.IsNullOrWhiteSpace(m) &&
+            !m.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) &&
+            !m.StartsWith("X:", StringComparison.OrdinalIgnoreCase));
+        if (mp is null)
+        {
+            return null;
+        }
+
+        return mp.EndsWith('\\') ? mp : mp + "\\";
     }
 
     private void HandleCancel()
@@ -469,7 +996,7 @@ public sealed class OfflineBackupWizardView : UserControl
     {
         if (!_isBusy && CurrentStep == OfflineBackupWizardStep.ConfirmBackup)
         {
-            LoadStep1SelectSourceAndTarget();
+            LoadStep1SelectSourceAndTarget(preserveSelectionIfStillPresent: true);
         }
     }
 
@@ -540,4 +1067,13 @@ public sealed class OfflineBackupWizardView : UserControl
 
         RePlanningHelper.ApplySafeFocusToButton(Shell.CancelButton, FindForm());
     }
+
+    private sealed record OfflineTargetVolumeCardModel(
+        string RootPath,
+        string TitleText,
+        string BadgeText,
+        StatusPillTone BadgeTone,
+        string HoverDetailText,
+        bool IsSelectable,
+        int SortRank);
 }

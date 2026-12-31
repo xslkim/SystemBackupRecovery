@@ -84,6 +84,23 @@ public sealed class DryRunWizardView : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public StructuredErrorControl? ActiveErrorControl { get; private set; }
 
+    public void NotifyHardwareEnvironmentChanged()
+    {
+        if (_isVerifying)
+        {
+            return;
+        }
+
+        if (CurrentStep == DryRunWizardStep.SelectBackup)
+        {
+            LoadStep1SelectBackup();
+        }
+        else if (CurrentStep == DryRunWizardStep.SelectTargetAndMode)
+        {
+            LoadStep2SelectTargetAndMode();
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -176,12 +193,24 @@ public sealed class DryRunWizardView : UserControl
             Margin = new Padding(0, 6, 0, 0)
         };
 
-        Button unlockBtn = CreateActionButton("解锁加密分区(&U)...");
+        var inlineUnlockHint = new Label
+        {
+            AutoSize = true,
+            Visible = false,
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.SafeBannerFore,
+            Margin = new Padding(0, 4, 0, 4)
+        };
+
+        Button unlockBtn = CreateActionButton("🔑 解锁加密(&U)");
+        HoverHelp.Bind(unlockBtn, "测试解锁加密的移动硬盘或内置系统分区。", includeChildren: false);
         unlockBtn.Click += (_, _) =>
         {
             IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
             if (locked.Count == 0)
             {
+                inlineUnlockHint.Text = "[✓] 当前没有发现处于加密锁定状态的分区，无需解锁。";
+                inlineUnlockHint.Visible = true;
                 return;
             }
 
@@ -192,10 +221,11 @@ public sealed class DryRunWizardView : UserControl
             }
         };
 
-        Button browseBtn = CreateActionButton("浏览其他中文文件夹(&B)...");
+        Button browseBtn = CreateActionButton("📁 浏览目录(&B)");
+        HoverHelp.Bind(browseBtn, "只读浏览本地分区与中文文件夹（演练模式禁用任何删除或新建操作）。", includeChildren: false);
         browseBtn.Click += (_, _) =>
         {
-            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择存放系统备份的文件夹", selectInfFileMode: false);
+            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择存放系统备份的文件夹", selectInfFileMode: false, allowFileManagement: false);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
             {
                 _extraBrowsedDirectories.Add(dlg.SelectedPath);
@@ -203,10 +233,11 @@ public sealed class DryRunWizardView : UserControl
             }
         };
 
-        Button drvBtn = CreateActionButton("加载硬盘控制器驱动(&D)...");
+        Button drvBtn = CreateActionButton("⚙ 加载驱动(&D)");
+        HoverHelp.Bind(drvBtn, "选择硬件厂商 .inf 驱动文件测试加载，验证能否识别内置硬盘。", includeChildren: false);
         drvBtn.Click += (_, _) =>
         {
-            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择硬盘控制器驱动文件（.inf）", selectInfFileMode: true);
+            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择硬盘控制器驱动文件（.inf）", selectInfFileMode: true, allowFileManagement: false);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
             {
                 _ = _workspace.LoadDriverAndRescan(dlg.SelectedPath);
@@ -214,7 +245,8 @@ public sealed class DryRunWizardView : UserControl
             }
         };
 
-        Button rescanBtn = CreateActionButton("重新扫描(&F)");
+        Button rescanBtn = CreateActionButton("↻ 重新扫描(&F)");
+        HoverHelp.Bind(rescanBtn, "重新枚举所有已连接硬盘与备份。", includeChildren: false);
         rescanBtn.Click += (_, _) => LoadStep1SelectBackup();
 
         toolsRow.Controls.Add(unlockBtn);
@@ -222,6 +254,7 @@ public sealed class DryRunWizardView : UserControl
         toolsRow.Controls.Add(drvBtn);
         toolsRow.Controls.Add(rescanBtn);
         root.Controls.Add(toolsRow);
+        root.Controls.Add(inlineUnlockHint);
 
         SwapBody(root);
     }
@@ -755,30 +788,104 @@ public sealed class DryRunWizardView : UserControl
         Shell.StepText = "本次演练全程仅做只读检查，未在目标卷保存报告，未对任何硬盘做任何修改";
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = false;
-        Shell.CancelButton.Text = "返回救援首页(&H)";
+        Shell.CancelButton.Text = "返回更多工具(&H)";
 
         var root = CreateScrollColumn();
 
-        root.Controls.Add(new Label
+        var heroCard = new ModernCardTable
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 12,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.SafeBannerBorder,
+            LeftAccentColor = UiTheme.EmeraldAccent,
+            Padding = new Padding(16, 14, 16, 14),
+            Margin = new Padding(0, 0, 0, 12),
+            ColumnCount = 2,
+            RowCount = 2
+        };
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        var okIcon = new FeatureIconBadge(FeatureIconKind.SafeInspect, size: 48)
+        {
+            Margin = new Padding(0, 2, 14, 0),
+            Anchor = AnchorStyles.Left
+        };
+        heroCard.Controls.Add(okIcon, 0, 0);
+        heroCard.SetRowSpan(okIcon, 2);
+
+        heroCard.Controls.Add(new Label
         {
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.2f, FontStyle.Bold),
+            Font = new Font(Font.FontFamily, Font.Size * 1.18f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Text = $"[✓] {UiTerminologyCatalog.DryRunCompletedTitle}",
-            Margin = new Padding(0, 0, 0, 10)
-        });
+            Margin = new Padding(0, 0, 0, 6)
+        }, 1, 0);
 
-        if (_workspace.Journal.Location is null)
+        heroCard.Controls.Add(new StatusPillControl(
+            "✓ 全程只读 · 零硬盘写入",
+            StatusPillTone.Safe,
+            _previewSummaryText)
         {
-            root.Controls.Add(CreateBannerLabel(
-                $"[!] {UiTerminologyCatalog.JournalDegradedBanner} 程序未向任何硬盘写入演练报告文件。"));
-        }
+            Margin = Padding.Empty
+        }, 1, 1);
+        root.Controls.Add(heroCard);
 
-        root.Controls.Add(new Label
+        // 2x2 只读检查结果图标卡（对照设计稿 18-re-dryrun-done.jpg）
+        DeviceSnapshot snap = _workspace.GetLatestDevices(forceRescan: false);
+        var grid = new TableLayoutPanel
         {
+            Dock = DockStyle.Top,
             AutoSize = true,
-            Text = _previewSummaryText + "\n\n您已验证这台电脑的救援启动环境、硬盘驱动与备份文件均能正常工作。现在可安全返回首页并重启回原系统。",
-            Margin = new Padding(0, 4, 0, 10)
-        });
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 2,
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+        grid.Controls.Add(CreateDryRunTile(
+            FeatureIconKind.DriverChip,
+            "硬盘与驱动",
+            $"✓ 已识别 {snap.Disks.Count} 盘",
+            StatusPillTone.Safe,
+            _previewSummaryText,
+            new Padding(0, 0, 8, 10)), 0, 0);
+
+        grid.Controls.Add(CreateDryRunTile(
+            FeatureIconKind.CheckCircle,
+            "备份完整性",
+            "✓ 校验通过",
+            StatusPillTone.Safe,
+            "已顺序完整读取并核对系统备份文件完整性。",
+            new Padding(8, 0, 0, 10)), 1, 0);
+
+        grid.Controls.Add(CreateDryRunTile(
+            FeatureIconKind.ShieldCheck,
+            "恢复方案",
+            "✓ 布局已核对",
+            StatusPillTone.Safe,
+            _previewSummaryText,
+            new Padding(0, 0, 8, 4)), 0, 1);
+
+        bool degradedLog = _workspace.Journal.Location is null;
+        grid.Controls.Add(CreateDryRunTile(
+            FeatureIconKind.DiagnosticsDoc,
+            "只读日志",
+            degradedLog ? "✓ 内存记录 · 未写目标盘" : "✓ 未改动硬盘",
+            degradedLog ? StatusPillTone.Warning : StatusPillTone.Safe,
+            degradedLog
+                ? $"{UiTerminologyCatalog.JournalDegradedBanner} 程序未向任何硬盘写入演练报告。"
+                : "本次演练未注入任何写盘组件，未对任何硬盘执行修改，现在可安全重启回原系统。",
+            new Padding(8, 0, 0, 4)), 1, 1);
+
+        root.Controls.Add(grid);
 
         SwapBody(root);
     }
@@ -788,7 +895,7 @@ public sealed class DryRunWizardView : UserControl
         CurrentStep = DryRunWizardStep.Error;
         Shell.BackButton.Visible = false;
         Shell.NextButton.Visible = false;
-        Shell.CancelButton.Text = "返回救援首页(&H)";
+        Shell.CancelButton.Text = "返回更多工具(&H)";
 
         UserErrorMessage msg = ErrorMessageCatalog.Format(error, OperationKind.RestoreModeA, wasWriteStarted: false);
         var errCtrl = new StructuredErrorControl(msg) { Dock = DockStyle.Top };
@@ -855,6 +962,52 @@ public sealed class DryRunWizardView : UserControl
             BackupMeta = $"所在硬盘：{diskName} · 原系统盘符：{item.Manifest.Source.WindowsDriveLetter}",
             UserNote = captureNote
         };
+    }
+
+    private static Control CreateDryRunTile(
+        FeatureIconKind iconKind,
+        string title,
+        string badgeText,
+        StatusPillTone tone,
+        string hoverTooltip,
+        Padding margin)
+    {
+        var card = new ModernCardTable
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(190, 96),
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            LeftAccentColor = tone == StatusPillTone.Warning ? UiTheme.AmberAccent : UiTheme.EmeraldAccent,
+            Padding = new Padding(14, 12, 14, 12),
+            Margin = margin,
+            ColumnCount = 2,
+            RowCount = 2,
+            Cursor = Cursors.Help
+        };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        var icon = new FeatureIconBadge(iconKind, size: 38) { Margin = new Padding(0, 2, 10, 0) };
+        card.Controls.Add(icon, 0, 0);
+        card.SetRowSpan(icon, 2);
+
+        card.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Control.DefaultFont, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Text = title,
+            Margin = new Padding(0, 0, 0, 6)
+        }, 1, 0);
+
+        card.Controls.Add(new StatusPillControl(badgeText, tone) { Margin = Padding.Empty }, 1, 1);
+        HoverHelp.Bind(card, hoverTooltip, includeChildren: true);
+        return card;
     }
 
     private TableLayoutPanel CreateScrollColumn()

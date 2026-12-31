@@ -145,21 +145,30 @@ public sealed class Win32RestoreTargetVolumeBinder : IRestoreTargetVolumeBinder
         return g;
     }
 
-    private static VolumeInfo FindSingleExtentVolumeOrThrow(DeviceSnapshot snap, int diskNumber, ByteRange range, string roleName)
+    private VolumeInfo FindSingleExtentVolumeOrThrow(DeviceSnapshot initialSnap, int diskNumber, ByteRange range, string roleName)
     {
-        // Wait briefly & re-enumerate once if storage stack is finishing volume arrival
-        VolumeInfo? match = snap.Volumes.FirstOrDefault(v =>
-            v.DiskExtents.Count == 1 &&
-            v.DiskExtents[0].DiskNumber == diskNumber &&
-            v.DiskExtents[0].OffsetBytes == range.StartByte &&
-            v.DiskExtents[0].LengthBytes == range.LengthBytes);
-
-        if (match is null)
+        DeviceSnapshot current = initialSnap;
+        for (int poll = 0; poll < 16; poll++)
         {
-            throw CreateBindError($"Could not locate volume extent for {roleName} partition on disk {diskNumber} at offset {range.StartByte}.");
+            VolumeInfo? match = current.Volumes.FirstOrDefault(v =>
+                v.DiskExtents.Count == 1 &&
+                v.DiskExtents[0].DiskNumber == diskNumber &&
+                v.DiskExtents[0].OffsetBytes == range.StartByte &&
+                v.DiskExtents[0].LengthBytes == range.LengthBytes);
+
+            if (match is not null)
+            {
+                return match;
+            }
+
+            if (poll < 15)
+            {
+                Thread.Sleep(150);
+                current = _deviceEnumerator.Enumerate();
+            }
         }
 
-        return match;
+        throw CreateBindError($"Could not locate volume extent for {roleName} partition on disk {diskNumber} at offset {range.StartByte}.");
     }
 
     private static SysBackException CreateBindError(string detail) =>

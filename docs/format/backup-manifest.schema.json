@@ -227,7 +227,7 @@
         },
         "compression": {
           "type": "string",
-          "enum": ["lzx"]
+          "enum": ["lzx", "xpress"]
         },
         "sha256": {
           "type": "string",

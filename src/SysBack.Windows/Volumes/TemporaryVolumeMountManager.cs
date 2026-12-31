@@ -107,6 +107,13 @@ public sealed class TemporaryVolumeMountManager : IDisposable
     public static bool IsHiddenSystemPartition(VolumeInfo volume, DeviceSnapshot? snapshot)
     {
         ArgumentNullException.ThrowIfNull(volume);
+
+        if (string.Equals(volume.Label?.Trim(), "SYSBACK_PE", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(volume.FileSystem?.Trim(), "FAT32", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         if (snapshot is null || volume.DiskExtents.Count != 1)
         {
             return false;

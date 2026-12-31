@@ -321,10 +321,10 @@ public sealed class FourDigitConfirmControl : UserControl
             int capW = Math.Max(26, (Width - 20) / 4);
             const int gap = 5;
 
-            using var digitFont = new Font(Font.FontFamily, Font.Size * 1.06f, FontStyle.Bold);
-            Color fill = _matched ? UiTheme.SafeBannerBack : Color.FromArgb(241, 245, 249);
-            Color border = _matched ? UiTheme.SafeBannerBorder : Color.FromArgb(203, 213, 225);
-            Color fore = _matched ? UiTheme.SafeBannerFore : UiTheme.TextPrimary;
+            using var digitFont = new Font(Font.FontFamily, Font.Size * 1.08f, FontStyle.Bold);
+            Color fill = _matched ? UiTheme.SafeBannerBack : Color.FromArgb(15, 23, 42);
+            Color border = _matched ? UiTheme.SafeBannerBorder : Color.FromArgb(51, 65, 85);
+            Color fore = _matched ? UiTheme.SafeBannerFore : Color.White;
 
             for (int i = 0; i < Math.Min(4, _code.Length); i++)
             {
@@ -367,6 +367,7 @@ public sealed class FourDigitConfirmControl : UserControl
 public sealed class RecoveryKeyInputControl : UserControl
 {
     private readonly Label _guidanceLabel;
+    private readonly string _guidanceFullText;
     private readonly TextBox[] _groupBoxes = new TextBox[BitLockerKeyValidator.GroupCount];
     private readonly Label _validationStatusLabel;
     private bool _suppressEvents;
@@ -405,15 +406,36 @@ public sealed class RecoveryKeyInputControl : UserControl
         rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
+        var guideRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 8),
+        };
+
+        string fullGuidance = $"此分区已开启加密。请输入密钥 ID 前 8 位为【{safeKeyPrefix}】的 48 位 BitLocker 恢复密钥。\n" +
+                              "可在手机浏览器打开 https://aka.ms/myrecoverykey 登录查询，密钥仅留内存绝不落盘。";
+
         _guidanceLabel = new Label
         {
             AutoSize = true,
+            Font = new Font(Font, FontStyle.Bold),
             ForeColor = UiTheme.TextPrimary,
             BackColor = Color.Transparent,
-            Text = $"此分区已开启加密。请输入密钥 ID 前 8 位为【{safeKeyPrefix}】的 48 位 BitLocker 恢复密钥。\n" +
-                   "可在手机浏览器打开 https://aka.ms/myrecoverykey 登录查询。",
-            Margin = new Padding(0, 0, 0, 8),
+            Text = $"密钥 ID：{safeKeyPrefix}",
+            Margin = new Padding(0, 4, 8, 2),
         };
+        _guidanceFullText = fullGuidance;
+
+        var helpPill = new StatusPillControl("? 如何查找恢复密钥", StatusPillTone.Brand, fullGuidance)
+        {
+            Margin = Padding.Empty,
+        };
+        guideRow.Controls.Add(_guidanceLabel);
+        guideRow.Controls.Add(helpPill);
 
         var groupsPanel = new FlowLayoutPanel
         {
@@ -471,7 +493,7 @@ public sealed class RecoveryKeyInputControl : UserControl
             Margin = Padding.Empty,
         };
 
-        rootLayout.Controls.Add(_guidanceLabel, 0, 0);
+        rootLayout.Controls.Add(guideRow, 0, 0);
         rootLayout.Controls.Add(groupsPanel, 0, 1);
         rootLayout.Controls.Add(_validationStatusLabel, 0, 2);
 
@@ -480,7 +502,7 @@ public sealed class RecoveryKeyInputControl : UserControl
 
     public event EventHandler? ValidationChanged;
 
-    public string GuidanceText => _guidanceLabel.Text;
+    public string GuidanceText => _guidanceFullText;
 
     public string ValidationStatusText => _validationStatusLabel.Text;
 
@@ -593,14 +615,19 @@ public sealed class RecoveryKeyInputControl : UserControl
         for (int i = 0; i < _groupBoxes.Length; i++)
         {
             string t = _groupBoxes[i].Text;
+            bool isBad = false;
             if (t.Length == BitLockerKeyValidator.DigitsPerGroup)
             {
                 completedCount++;
                 if (!BitLockerKeyValidator.IsValidSixDigitGroup(t))
                 {
                     wrongCompletedGroups.Add(i + 1);
+                    isBad = true;
                 }
             }
+
+            _groupBoxes[i].BackColor = isBad ? UiTheme.DangerBannerBack : Color.White;
+            _groupBoxes[i].ForeColor = isBad ? UiTheme.DangerBannerFore : UiTheme.TextPrimary;
         }
 
         if (wrongCompletedGroups.Count > 0)

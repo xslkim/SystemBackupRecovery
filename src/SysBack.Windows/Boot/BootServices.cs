@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using SysBack.Core.Diagnostics;
+using SysBack.Windows.Files;
 
 namespace SysBack.Windows.Boot;
 
@@ -42,7 +43,7 @@ public sealed class OfflineMountedDevicesService
         string configDir = Path.Combine(windowsRootPath, @"Windows\System32\config");
         string systemHivePath = Path.Combine(configDir, "SYSTEM");
 
-        if (!File.Exists(systemHivePath))
+        if (!ProtectedFileAccess.FileExistsBackupSemantics(systemHivePath))
         {
             throw CreateBootError(SysBackErrorId.DriveLetterFixFailed, OperationPhase.WindowsApplied, $"Offline SYSTEM hive missing at '{systemHivePath}'.");
         }
@@ -191,7 +192,7 @@ public sealed class OfflineMountedDevicesService
         }
 
         string systemHivePath = Path.Combine(windowsRootPath, @"Windows\System32\config\SYSTEM");
-        if (!File.Exists(systemHivePath))
+        if (!ProtectedFileAccess.FileExistsBackupSemantics(systemHivePath))
         {
             return null;
         }
@@ -236,7 +237,7 @@ public sealed class OfflineMountedDevicesService
             {
                 string fileName = Path.GetFileName(srcFile);
                 string dstFile = Path.Combine(backupDir, fileName);
-                File.Copy(srcFile, dstFile, overwrite: true);
+                ProtectedFileAccess.CopyFileReadBackupSemantics(srcFile, dstFile, overwrite: true);
 
                 long srcLen = new FileInfo(srcFile).Length;
                 long dstLen = new FileInfo(dstFile).Length;

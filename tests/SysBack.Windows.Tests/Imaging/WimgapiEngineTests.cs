@@ -17,7 +17,7 @@ namespace SysBack.Windows.Tests.Imaging;
 public sealed class WimgapiEngineTests
 {
     [Fact]
-    public void WimExclusionPolicy_ExcludesOnlyRootSystemFilesAndFolders_NotNestedNamesakes()
+    public void WimExclusionPolicy_ExcludesRootSystemFilesAndEphemeralCacheChildren_WhilePreservingCacheFoldersAndUserData()
     {
         Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath("pagefile.sys"));
         Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath("HIBERFIL.SYS"));
@@ -26,9 +26,44 @@ public sealed class WimgapiEngineTests
         Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"System Volume Information\SPP\data.bin"));
         Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"$Recycle.Bin\S-1-5-21\file.txt"));
 
+        // Ephemeral OS & user temp / update download / crash dump / browser HTTP & code cache CHILDREN are excluded:
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\Temp\stale_01.tmp"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\Prefetch\CALC.EXE-1234.pf"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\SoftwareDistribution\Download\9a8b7c\payload.cab"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\Minidump\010126-01.dmp"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\MEMORY.DMP"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Temp\scoped_dir123\chunk.bin"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\CrashDumps\app.exe.1234.dmp"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Microsoft\Edge\User Data\Profile 1\Code Cache\js\entry_01"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Microsoft\Edge\User Data\Default\Service Worker\CacheStorage\abc"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Mozilla\Firefox\Profiles\xyz.default-release\cache2\entries"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Packages\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\TempState\tmp1.dat"));
+        Assert.True(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Packages\Microsoft.WindowsSearch_cw5n1h2txyewy\AC\INetCache\ab12\data.bin"));
+
+        // Parent directories themselves MUST NOT be excluded so folder structure & NTFS ACLs are preserved!
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\Temp"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\Prefetch"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\SoftwareDistribution\Download"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Temp"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Cache"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Packages\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\TempState"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Packages\MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy\LocalState\settings.dat"));
+
+        // User documents, browser bookmarks/logins/cookies, MSI Package Cache, and system hives MUST NEVER be excluded!
         Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\Documents\pagefile.sys"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\Documents\Temp\important.docx"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Bookmarks"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Login Data"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Network\Cookies"));
+        Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"ProgramData\Package Cache\{1111}\setup.msi"));
         Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"ProgramData\Application Data"));
         Assert.False(WimExclusionPolicy.ShouldExcludeRelativePath(@"Windows\System32\config\SYSTEM"));
+
+        // Large disk images / installers skip futile CPU compression via ShouldSkipCompressionForPath:
+        Assert.True(WimExclusionPolicy.ShouldSkipCompressionForPath(@"C:\Users\Alice\Downloads\Win11.iso"));
+        Assert.True(WimExclusionPolicy.ShouldSkipCompressionForPath(@"C:\Users\Alice\AppData\Local\Docker\wsl\data\ext4.vhdx"));
+        Assert.True(WimExclusionPolicy.ShouldSkipCompressionForPath(@"C:\Windows\Installer\12345.msi"));
     }
 
     [Fact]
@@ -95,7 +130,7 @@ public sealed class WimgapiEngineTests
             OnCapture = (sourcePath, flags, cb) =>
             {
                 Assert.EndsWith(@"\", sourcePath, StringComparison.Ordinal);
-                Assert.Equal(WimgapiConstants.FlagNoRpFix | WimgapiConstants.FlagSupportEa, flags);
+                Assert.Equal(WimgapiConstants.FlagNoRpFix, flags);
 
                 SimulateProcessCallback(cb, sourcePath + "pagefile.sys", excludedInCallback, includedInCallback);
                 SimulateProcessCallback(cb, sourcePath + @"System Volume Information\snap.dat", excludedInCallback, includedInCallback);
@@ -122,7 +157,8 @@ public sealed class WimgapiEngineTests
         Assert.Contains("SeBackupPrivilege", privs.EnabledPrivileges);
         Assert.Contains("SeSecurityPrivilege", privs.EnabledPrivileges);
         Assert.Equal(WimgapiConstants.CreateNew, fakeBackend.LastCreationDisposition);
-        Assert.Equal(WimgapiConstants.CompressLzx, fakeBackend.LastCompressionType);
+        Assert.Equal(WimgapiConstants.CompressXpress, fakeBackend.LastCompressionType);
+        Assert.Equal(0u, fakeBackend.LastFlagsAndAttributes);
         Assert.Equal(1, img1.Index);
         Assert.Equal(backupId, img1.BackupId);
         Assert.Equal(ImageRole.Windows, img1.Role);
@@ -531,6 +567,96 @@ public sealed class WimgapiEngineTests
         }
     }
 
+    [Fact]
+    public async Task CaptureImageAsync_SkipsCpuCompressionOnPreCompressedFilesViaWimMsgCompress_AndSupportsExplicitLzxAndXpress()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempTestDir();
+        string wimPath = Path.Combine(temp.Root, "fast.wim");
+        var compressionSkipped = new List<string>();
+        var compressionKept = new List<string>();
+
+        var fakeBackend = new FakeWimgapiBackend
+        {
+            ReportedCompressionType = WimgapiConstants.CompressXpress,
+            OnCapture = (sourcePath, _, cb) =>
+            {
+                SimulateCompressCallback(cb, sourcePath + @"Windows\System32\Recovery\Winre.wim", compressionSkipped, compressionKept);
+                SimulateCompressCallback(cb, sourcePath + @"Windows\SoftwareDistribution\Download\patch.cab", compressionSkipped, compressionKept);
+                SimulateCompressCallback(cb, sourcePath + @"Users\Admin\Videos\demo.mp4", compressionSkipped, compressionKept);
+                SimulateCompressCallback(cb, sourcePath + @"Users\Admin\Downloads\archive.zip", compressionSkipped, compressionKept);
+                SimulateCompressCallback(cb, sourcePath + @"Windows\System32\ntoskrnl.exe", compressionSkipped, compressionKept);
+                SimulateCompressCallback(cb, sourcePath + @"Windows\System32\config\SOFTWARE", compressionSkipped, compressionKept);
+            }
+        };
+
+        var engine = new WimgapiEngine(fakeBackend, new RecordingPrivilegeEnabler());
+        await engine.CaptureImageAsync(new WimCaptureRequest
+        {
+            SourceRootPath = @"D:\",
+            WimPath = wimPath,
+            TemporaryPath = temp.CreateSubDir("tmp"),
+            BackupId = Guid.NewGuid(),
+            Role = ImageRole.Windows
+        }, cancellationToken: ct);
+
+        Assert.Equal(WimgapiConstants.CompressXpress, fakeBackend.LastCompressionType);
+        Assert.Equal(0u, fakeBackend.LastFlagsAndAttributes);
+        Assert.Equal(4, compressionSkipped.Count);
+        Assert.Equal(2, compressionKept.Count);
+
+        // Explicit LZX mode still passes CompressLzx
+        await engine.CaptureImageAsync(new WimCaptureRequest
+        {
+            SourceRootPath = @"D:\",
+            WimPath = Path.Combine(temp.Root, "max.wim"),
+            TemporaryPath = temp.CreateSubDir("tmp2"),
+            BackupId = Guid.NewGuid(),
+            Role = ImageRole.Windows,
+            Compression = WimCompression.Lzx
+        }, cancellationToken: ct);
+        Assert.Equal(WimgapiConstants.CompressLzx, fakeBackend.LastCompressionType);
+
+        // ReadInfoAsync recognizes CompressXpress WIM header
+        await File.WriteAllBytesAsync(wimPath, new byte[1024], ct);
+        Guid bid = Guid.NewGuid();
+        var xpressReadBackend = new FakeWimgapiBackend
+        {
+            ReportedCompressionType = WimgapiConstants.CompressXpress,
+            WimRootXml = $"<WIM><IMAGE INDEX=\"1\"><NAME>SysBack-windows</NAME><DESCRIPTION>D</DESCRIPTION><FILECOUNT>10</FILECOUNT><TOTALBYTES>1024</TOTALBYTES>{WimXmlMetadata.CreateSysBackElementXml(bid, ImageRole.Windows, 1)}</IMAGE></WIM>"
+        };
+        WimInfo readInfo = await new WimgapiEngine(xpressReadBackend, new RecordingPrivilegeEnabler()).ReadInfoAsync(wimPath, ct);
+        Assert.Equal(WimCompression.Xpress, readInfo.Compression);
+    }
+
+    private static void SimulateCompressCallback(
+        WimgapiMessageProc? cb,
+        string fullPath,
+        List<string> skipped,
+        List<string> kept)
+    {
+        IntPtr pathPtr = Marshal.StringToHGlobalUni(fullPath);
+        IntPtr flagPtr = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            Marshal.WriteInt32(flagPtr, 1);
+            cb?.Invoke(WimgapiConstants.WimMsgCompress, pathPtr, flagPtr, IntPtr.Zero);
+            if (Marshal.ReadInt32(flagPtr) == 0)
+            {
+                skipped.Add(fullPath);
+            }
+            else
+            {
+                kept.Add(fullPath);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(flagPtr);
+            Marshal.FreeHGlobal(pathPtr);
+        }
+    }
+
     private static void SimulateProcessCallback(
         WimgapiMessageProc? cb,
         string fullPath,
@@ -796,9 +922,11 @@ public sealed class WimgapiEngineTests
         public int OpenHandles { get; private set; }
         public uint LastDesiredAccess { get; private set; }
         public uint LastCreationDisposition { get; private set; }
+        public uint LastFlagsAndAttributes { get; private set; }
         public uint LastCompressionType { get; private set; }
         public uint LastApplyFlags { get; private set; }
         public uint ImageCount { get; set; } = 1;
+        public uint ReportedCompressionType { get; set; } = WimgapiConstants.CompressLzx;
         public int SimulatedCaptureFailureWin32Error { get; init; }
         public string WimRootXml { get; init; } = "<WIM />";
         public byte[]? LastSetXmlBytes { get; private set; }
@@ -810,6 +938,7 @@ public sealed class WimgapiEngineTests
             OpenHandles++;
             LastDesiredAccess = desiredAccess;
             LastCreationDisposition = creationDisposition;
+            LastFlagsAndAttributes = flagsAndAttributes;
             LastCompressionType = compressionType;
             creationResult = 0;
             lastWin32Error = 0;
@@ -881,7 +1010,7 @@ public sealed class WimgapiEngineTests
             {
                 WimPath = "sample.wim",
                 ImageCount = ImageCount,
-                CompressionType = WimgapiConstants.CompressLzx
+                CompressionType = ReportedCompressionType
             };
             lastWin32Error = 0;
             return true;

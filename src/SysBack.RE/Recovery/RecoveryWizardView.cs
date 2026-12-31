@@ -23,6 +23,7 @@ public sealed class RecoveryWizardView : UserControl
     private readonly IReShellWorkspace _workspace;
     private readonly IRecoveryWriteBackend _backend;
     private readonly Action _onReturnHome;
+    private readonly Action? _onNavigateBootRepair;
     private readonly List<string> _extraBrowsedDirectories = [];
     private readonly List<BackupSummaryCardControl> _backupCards = [];
     private readonly List<CheckBox> _uninspectedCheckBoxes = [];
@@ -50,7 +51,8 @@ public sealed class RecoveryWizardView : UserControl
     public RecoveryWizardView(
         IReShellWorkspace workspace,
         IRecoveryWriteBackend backend,
-        Action onReturnHome)
+        Action onReturnHome,
+        Action? onNavigateBootRepair = null)
     {
         ArgumentNullException.ThrowIfNull(workspace);
         ArgumentNullException.ThrowIfNull(backend);
@@ -59,6 +61,7 @@ public sealed class RecoveryWizardView : UserControl
         _workspace = workspace;
         _backend = backend;
         _onReturnHome = onReturnHome;
+        _onNavigateBootRepair = onNavigateBootRepair;
 
         AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
@@ -276,12 +279,24 @@ public sealed class RecoveryWizardView : UserControl
             Margin = new Padding(0, 6, 0, 0)
         };
 
-        Button unlockBtn = CreateActionButton("解锁加密分区(&U)...");
+        var inlineUnlockHint = new Label
+        {
+            AutoSize = true,
+            Visible = false,
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.SafeBannerFore,
+            Margin = new Padding(0, 4, 0, 4)
+        };
+
+        Button unlockBtn = CreateActionButton("🔑 解锁加密(&U)");
+        HoverHelp.Bind(unlockBtn, "输入 48 位 BitLocker 恢复密钥或移动硬盘密码解锁加密分区。", includeChildren: false);
         unlockBtn.Click += (_, _) =>
         {
             IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
             if (locked.Count == 0)
             {
+                inlineUnlockHint.Text = "[✓] 当前没有发现处于加密锁定状态的分区，无需解锁。";
+                inlineUnlockHint.Visible = true;
                 return;
             }
 
@@ -292,10 +307,11 @@ public sealed class RecoveryWizardView : UserControl
             }
         };
 
-        Button browseBtn = CreateActionButton("浏览其他文件夹(&B)...");
+        Button browseBtn = CreateActionButton("📁 浏览目录(&B)");
+        HoverHelp.Bind(browseBtn, "打开完整中文文件浏览器，手动指定存放系统备份的文件夹。", includeChildren: false);
         browseBtn.Click += (_, _) =>
         {
-            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择存放系统备份的文件夹", selectInfFileMode: false);
+            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择存放系统备份的文件夹", selectInfFileMode: false, allowFileManagement: false);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
             {
                 _extraBrowsedDirectories.Add(dlg.SelectedPath);
@@ -303,10 +319,11 @@ public sealed class RecoveryWizardView : UserControl
             }
         };
 
-        Button drvBtn = CreateActionButton("加载硬盘控制器驱动(&D)...");
+        Button drvBtn = CreateActionButton("⚙ 加载驱动(&D)");
+        HoverHelp.Bind(drvBtn, "如果看不到电脑内置固态硬盘，可选择硬件厂商的 .inf 驱动文件现场加载。", includeChildren: false);
         drvBtn.Click += (_, _) =>
         {
-            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择硬盘控制器驱动文件（.inf）", selectInfFileMode: true);
+            using var dlg = new PeDirectoryAndDriverBrowserDialog(_workspace, "选择硬盘控制器驱动文件（.inf）", selectInfFileMode: true, allowFileManagement: false);
             if (dlg.ShowDialog(FindForm()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
             {
                 _ = _workspace.LoadDriverAndRescan(dlg.SelectedPath);
@@ -314,7 +331,8 @@ public sealed class RecoveryWizardView : UserControl
             }
         };
 
-        Button rescanBtn = CreateActionButton("重新扫描(&F)");
+        Button rescanBtn = CreateActionButton("↻ 重新扫描(&F)");
+        HoverHelp.Bind(rescanBtn, "重新枚举所有已连接的硬盘与可用系统备份。", includeChildren: false);
         rescanBtn.Click += (_, _) => LoadStep1SelectBackup();
 
         toolsRow.Controls.Add(unlockBtn);
@@ -322,6 +340,7 @@ public sealed class RecoveryWizardView : UserControl
         toolsRow.Controls.Add(drvBtn);
         toolsRow.Controls.Add(rescanBtn);
         root.Controls.Add(toolsRow);
+        root.Controls.Add(inlineUnlockHint);
 
         SwapBody(root);
     }
@@ -1185,31 +1204,83 @@ public sealed class RecoveryWizardView : UserControl
 
         var root = CreateScrollColumn();
 
-        root.Controls.Add(new Label
+        var heroCard = new ModernCardTable
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 12,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.SafeBannerBorder,
+            LeftAccentColor = UiTheme.EmeraldAccent,
+            Padding = new Padding(16, 12, 16, 12),
+            Margin = new Padding(0, 0, 0, 12),
+            ColumnCount = 2,
+            RowCount = 1
+        };
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        heroCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        heroCard.Controls.Add(new FeatureIconBadge(FeatureIconKind.CheckCircle, size: 42) { Margin = new Padding(0, 0, 12, 0) }, 0, 0);
+        heroCard.Controls.Add(new Label
         {
             AutoSize = true,
-            Font = new Font(Font.FontFamily, Font.Size * 1.2f, FontStyle.Bold),
-            Text = $"[✓] {UiTerminologyCatalog.RestoreWriteCompletedPendingFirstBootTitle}",
-            Margin = new Padding(0, 0, 0, 10)
-        });
+            Anchor = AnchorStyles.Left,
+            Font = new Font(Font.FontFamily, Font.Size * 1.18f, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Text = $"[✓] {UiTerminologyCatalog.RestoreWriteCompletedPendingFirstBootTitle}"
+        }, 1, 0);
+        root.Controls.Add(heroCard);
 
-        root.Controls.Add(new Label
+        // 3 张横向视觉引导图标卡片（对照设计稿 17-re-restore-step6-done.jpg），详细说明放悬停
+        var stepsGrid = new TableLayoutPanel
         {
+            Dock = DockStyle.Top,
             AutoSize = true,
-            Text = "Windows 系统文件与电脑启动配置均已写入目标硬盘并通过写入后自检。\n\n" +
-                   "请按以下步骤完成首次启动验证：\n" +
-                   "  1. 点击下方“关闭电脑”或“重启电脑”；\n" +
-                   "  2. 拔下当前救援 U 盘和外置备份移动硬盘（若是换新硬盘，请确认旧系统盘已断开）；\n" +
-                   "  3. 按电源键独立冷启动进入 Windows，双击桌面上的“恢复后检查”核对系统盘符、Windows 自带的恢复功能以及硬盘加密状态。",
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3,
+            RowCount = 1,
             Margin = new Padding(0, 0, 0, 10)
-        });
+        };
+        stepsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        stepsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+        stepsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+
+        stepsGrid.Controls.Add(CreateStepGuideCard(
+            FeatureIconKind.PowerOff,
+            "1. 关机或重启",
+            StatusPillTone.Neutral,
+            "点击下方“关闭电脑”或“重启电脑”安全退出救援环境。",
+            new Padding(0, 0, 8, 0)), 0, 0);
+
+        stepsGrid.Controls.Add(CreateStepGuideCard(
+            FeatureIconKind.UsbDrive,
+            "2. 拔下 U 盘与备份盘",
+            StatusPillTone.Warning,
+            "请拔下当前救援 U 盘和外置备份移动硬盘（换新盘时断开旧系统盘），仅从新恢复的硬盘独立冷启动。",
+            new Padding(4, 0, 4, 0)), 1, 0);
+
+        stepsGrid.Controls.Add(CreateStepGuideCard(
+            FeatureIconKind.ShieldCheck,
+            "3. 独立开机并自检",
+            StatusPillTone.Safe,
+            "正常登录桌面后，双击“SysBack 恢复后检查”核对 C 盘盘符、Windows 自带的恢复功能与硬盘加密状态。",
+            new Padding(8, 0, 0, 0)), 2, 0);
+
+        root.Controls.Add(stepsGrid);
 
         if (_restoreResult is not null)
         {
             string winReNotice = RePlanningHelper.SanitizePlainUiText(_restoreResult.WinReResult.UserNotice);
             if (!string.IsNullOrWhiteSpace(winReNotice))
             {
-                root.Controls.Add(CreateBannerLabel($"• {UiTerminologyCatalog.PartitionWinReDisplayName}状态：{winReNotice}"));
+                root.Controls.Add(new StatusPillControl(
+                    $"• {UiTerminologyCatalog.PartitionWinReDisplayName}状态（悬停查看）",
+                    StatusPillTone.Brand,
+                    winReNotice)
+                {
+                    Margin = new Padding(0, 0, 0, 8)
+                });
             }
 
             if (!_restoreResult.PostRestoreDeployed || !string.IsNullOrWhiteSpace(_restoreResult.PostRestoreDeploymentWarning))
@@ -1219,16 +1290,19 @@ public sealed class RecoveryWizardView : UserControl
                 var stepsLines = _restoreResult.PostRestoreManualSteps
                     .Select(s => "  - " + RePlanningHelper.SanitizePlainUiText(s));
                 string manualBlock = _restoreResult.PostRestoreManualSteps.Count > 0
-                    ? "\n请按以下手动步骤检查：\n" + string.Join("\n", stepsLines)
+                    ? "\n手动检查步骤：\n" + string.Join("\n", stepsLines)
                     : string.Empty;
 
-                root.Controls.Add(CreateBannerLabel($"[!] 附加提示：{warn}{manualBlock}"));
+                root.Controls.Add(CreateBannerLabel($"[!] {warn}{manualBlock}"));
             }
         }
 
         if (_workspace.Journal.Location is null)
         {
-            root.Controls.Add(CreateBannerLabel($"[!] {UiTerminologyCatalog.JournalDegradedBanner}"));
+            root.Controls.Add(new StatusPillControl("内存日志模式", StatusPillTone.Warning, UiTerminologyCatalog.JournalDegradedBanner)
+            {
+                Margin = new Padding(0, 0, 0, 8)
+            });
         }
 
         var powerRow = new FlowLayoutPanel
@@ -1237,13 +1311,13 @@ public sealed class RecoveryWizardView : UserControl
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
-            Margin = new Padding(0, 6, 0, 0)
+            Margin = new Padding(0, 4, 0, 0)
         };
 
-        Button rebootBtn = CreateActionButton("重启电脑(&R)");
+        Button rebootBtn = CreateActionButton("↻ 重启电脑(&R)");
         rebootBtn.Click += (_, _) => _workspace.RequestSystemPowerAction(reboot: true);
 
-        Button shutdownBtn = CreateActionButton("关闭电脑(&S)");
+        Button shutdownBtn = CreateActionButton("⏻ 关闭电脑(&S)");
         shutdownBtn.Click += (_, _) => _workspace.RequestSystemPowerAction(reboot: false);
 
         powerRow.Controls.Add(rebootBtn);
@@ -1276,7 +1350,20 @@ public sealed class RecoveryWizardView : UserControl
 
         var errCtrl = new StructuredErrorControl(msg) { Dock = DockStyle.Top };
         errCtrl.CancelOrReturnButton.Click += (_, _) => ReturnHomeCleanly();
-        errCtrl.PrimaryActionButton.Click += (_, _) => LoadStep1SelectBackup();
+        errCtrl.PrimaryActionButton.Click += (_, _) =>
+        {
+            if (wasWriteStarted &&
+                error.Id is SysBackErrorId.DriveLetterFixFailed or SysBackErrorId.BootRepairRequired &&
+                _onNavigateBootRepair is not null)
+            {
+                _verifiedLease?.Dispose();
+                _verifiedLease = null;
+                _onNavigateBootRepair();
+                return;
+            }
+
+            LoadStep1SelectBackup();
+        };
 
         ActiveErrorControl = errCtrl;
         var root = CreateScrollColumn();
@@ -1367,6 +1454,46 @@ public sealed class RecoveryWizardView : UserControl
             BackupMeta = $"所在硬盘：{diskName} · 原系统盘符：{item.Manifest.Source.WindowsDriveLetter}",
             UserNote = captureNote
         };
+    }
+
+    private static Control CreateStepGuideCard(
+        FeatureIconKind iconKind,
+        string stepTitle,
+        StatusPillTone tone,
+        string hoverTooltip,
+        Padding margin)
+    {
+        Color border = tone == StatusPillTone.Warning ? UiTheme.WarnBannerBorder : UiTheme.CardBorder;
+        Color fill = tone == StatusPillTone.Warning ? UiTheme.WarnBannerBack : UiTheme.CardBack;
+        var card = new ModernCardTable
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(150, 96),
+            CornerRadius = 10,
+            CardFillColor = fill,
+            BorderColor = border,
+            Padding = new Padding(12, 12, 12, 12),
+            Margin = margin,
+            ColumnCount = 1,
+            RowCount = 2,
+            Cursor = Cursors.Help
+        };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        card.Controls.Add(new FeatureIconBadge(iconKind, size: 36) { Margin = new Padding(0, 0, 0, 8) }, 0, 0);
+        card.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Control.DefaultFont, FontStyle.Bold),
+            ForeColor = tone == StatusPillTone.Warning ? UiTheme.WarnBannerFore : UiTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Text = stepTitle,
+            Margin = Padding.Empty
+        }, 0, 1);
+
+        HoverHelp.Bind(card, hoverTooltip, includeChildren: true);
+        return card;
     }
 
     private TableLayoutPanel CreateScrollColumn()

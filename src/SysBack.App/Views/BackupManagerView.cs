@@ -164,8 +164,8 @@ public sealed class BackupManagerView : UserControl
         IsShowingVerificationError = false;
         Shell.HeaderTitle = UiTerminologyCatalog.AppHomeEntryManage;
         Shell.StepText = string.IsNullOrWhiteSpace(_explicitCatalogDir)
-            ? "已扫描已连接硬盘上的备份（无需管理员权限即可浏览与检查）"
-            : $"当前目录：{_explicitCatalogDir}";
+            ? "悬停卡片查看完整路径与备注"
+            : _explicitCatalogDir;
 
         Shell.FooterPanel.Visible = true;
         Shell.CancelButton.Visible = true;
@@ -173,8 +173,10 @@ public sealed class BackupManagerView : UserControl
         Shell.CancelButton.Text = "返回首页(&H)";
         Shell.BackButton.Visible = true;
         Shell.BackButton.Text = "完整检查(&V)";
+        HoverHelp.Bind(Shell.BackButton, "顺序读取整份备份文件并核对完整性校验值（只读，不改动硬盘）。", includeChildren: false);
         Shell.NextButton.Visible = true;
         Shell.NextButton.Text = "删除所选备份(&D)";
+        HoverHelp.Bind(Shell.NextButton, "核对身份后弹出精确文件清单确认删除，绝不删除无关文件。", includeChildren: false);
 
         Shell.BodyPanel.SuspendLayout();
         Shell.BodyPanel.Controls.Clear();
@@ -202,21 +204,23 @@ public sealed class BackupManagerView : UserControl
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(150, 34),
+            MinimumSize = new Size(116, 34),
             Padding = new Padding(10, 4, 10, 4),
             Margin = new Padding(0, 0, 8, 0),
-            Text = "浏览其他文件夹(&O)...",
+            Text = "浏览目录(&O)",
         };
+        HoverHelp.Bind(browseBtn, "打开完整文件浏览器，浏览或管理任意本地硬盘目录以查找备份。", includeChildren: false);
         browseBtn.Click += (_, _) => BrowseOtherBackupFolder();
 
         var rescanAllBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(140, 34),
+            MinimumSize = new Size(106, 34),
             Padding = new Padding(10, 4, 10, 4),
-            Text = "重新扫描全部硬盘(&R)",
+            Text = "全部扫描(&R)",
         };
+        HoverHelp.Bind(rescanAllBtn, "重新扫描所有已连接硬盘上的 SysBack 备份目录。", includeChildren: false);
         rescanAllBtn.Click += (_, _) => _ = RefreshBackupListAsync(null);
 
         toolbar.Controls.Add(browseBtn);
@@ -251,13 +255,14 @@ public sealed class BackupManagerView : UserControl
 
         if (_backups.Count == 0)
         {
-            body.Controls.Add(new Label
+            var emptyPill = new StatusPillControl(
+                "[!] 未找到可用系统备份",
+                StatusPillTone.Warning,
+                "请插上存有备份的移动硬盘后点击“全部扫描”，或点击“浏览目录”指定自定义位置。")
             {
-                AutoSize = true,
-                Font = new Font(Font, FontStyle.Bold),
-                Text = "当前未找到可用的系统备份。您可以插上存有备份的移动硬盘后点击“重新扫描全部硬盘”，或点击“浏览其他文件夹”指定自定义保存目录。",
                 Margin = new Padding(0, 8, 0, 10)
-            });
+            };
+            body.Controls.Add(emptyPill);
         }
         else
         {
@@ -266,7 +271,7 @@ public sealed class BackupManagerView : UserControl
                 int indexCapture = i;
                 DiscoveredBackupItem item = _backups[i];
                 BackupManifest m = item.Entry.Manifest;
-                string snapLocal = m.Capture.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                string snapLocal = m.Capture.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 string edition = SanitizeDisplay(string.IsNullOrWhiteSpace(m.Source.Edition) ? "Windows 系统" : m.Source.Edition);
                 string sizeStr = BackupLocationRecommender.FormatGigabytes(m.Wim.FileSizeBytes);
                 bool verifiedNow = _verifiedInSessionIds.Contains(m.BackupId);
@@ -275,11 +280,13 @@ public sealed class BackupManagerView : UserControl
                 {
                     Dock = DockStyle.Top,
                     BackupTitle = $"{snapLocal} · {edition}",
-                    VerificationBadge = verifiedNow ? "[✓ 已通过完整检查]" : "[待完整检查]",
-                    BackupMeta = $"大小：{sizeStr}　｜　所在硬盘：{item.DriveDisplayName}　｜　目录：{item.Entry.DirectoryPath}",
+                    VerificationBadge = verifiedNow ? "[✓ 已校验]" : "[待检查]",
+                    BackupMeta = $"{sizeStr} · {item.DriveDisplayName}",
                     UserNote = item.UserNote,
                     IsSelected = i == _selectedIndex
                 };
+                string notePart = string.IsNullOrWhiteSpace(item.UserNote) ? string.Empty : $"\n备注：{item.UserNote}";
+                card.HoverTooltipText = $"完整路径：{item.Entry.DirectoryPath}\n所在硬盘：{item.DriveDisplayName} · 大小：{sizeStr}{notePart}";
 
                 card.SelectedChanged += (_, _) =>
                 {
@@ -306,27 +313,15 @@ public sealed class BackupManagerView : UserControl
         if (_invalidEntries.Count > 0)
         {
             string badLines = string.Join(Environment.NewLine, _invalidEntries.Take(8).Select(e =>
-                $"• {e.DirectoryPath}（原因：{SanitizeDisplay(e.Reason)}）"));
-            var badPanel = new ModernCardPanel
+                $"• {e.DirectoryPath}（{SanitizeDisplay(e.Reason)}）"));
+            var badPill = new StatusPillControl(
+                $"[!] 已排除 {_invalidEntries.Count} 个损坏或不完整目录（悬停查看）",
+                StatusPillTone.Warning,
+                badLines)
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                CornerRadius = 8,
-                CardFillColor = UiTheme.WarnBannerBack,
-                BorderColor = UiTheme.WarnBannerBorder,
-                LeftAccentColor = UiTheme.AmberAccent,
-                Padding = new Padding(14, 10, 14, 10),
                 Margin = new Padding(0, 6, 0, 6)
             };
-            badPanel.Controls.Add(new Label
-            {
-                AutoSize = true,
-                ForeColor = UiTheme.WarnBannerFore,
-                BackColor = Color.Transparent,
-                Text = $"[!] 另有 {_invalidEntries.Count} 个损坏或不完整的目录已被自动排除（无法用于恢复）：{Environment.NewLine}{badLines}"
-            });
-            body.Controls.Add(badPanel);
+            body.Controls.Add(badPill);
         }
 
         Shell.BodyPanel.Controls.Add(body);
@@ -613,9 +608,9 @@ public sealed class BackupManagerView : UserControl
     {
         IReadOnlyList<BrowserVolumeItem> volumes = _backend.GetBrowsableVolumes(forBackupTarget: false);
         using var dlg = new DirectoryPickerDialog(
-            "选择存放系统备份的文件夹",
+            "浏览并选择系统备份目录",
             volumes,
-            _backend.ListSubdirectoriesSafe,
+            _backend.CreateFileBrowserCallbacks(allowManagement: true),
             _explicitCatalogDir,
             allowAppendSubfolderName: false);
 

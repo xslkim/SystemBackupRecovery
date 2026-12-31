@@ -237,7 +237,7 @@ internal static class RePlanningHelper
         RecoveryModeSelection? mode,
         out string protectionReason)
     {
-        if (bootSource.Kind == BootSourceKind.PhysicalDisk && bootSource.BootDiskNumber == disk.DiskNumber)
+        if (bootSource.IsDiskProtectedBootMedia(disk))
         {
             protectionReason = "当前救援启动盘，已自动保护";
             return true;

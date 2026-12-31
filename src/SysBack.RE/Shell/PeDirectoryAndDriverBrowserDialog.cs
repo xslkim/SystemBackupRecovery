@@ -6,14 +6,16 @@ using SysBack.UI.Controls;
 namespace SysBack.RE.Shell;
 
 /// <summary>
-/// WinPE 自绘分区/中文目录及驱动文件选择窗口（完全基于 <see cref="VolumeDirectoryBrowserControl"/>，不调用任何 Shell 文件对话框）。
+/// 完整重制的 WinPE 自绘分区、文件/目录与驱动(.inf)选择弹窗（基于新版 <see cref="VolumeDirectoryBrowserControl"/>，绝不调用 Shell 对话框）。
+/// 同时展示文件夹与文件、支持实时筛选、显示隐藏项、悬停属性浮层，以及在非只读场景下支持新建/重命名/安全删除。
 /// </summary>
 public sealed class PeDirectoryAndDriverBrowserDialog : Form
 {
     private readonly IReShellWorkspace _workspace;
     private readonly bool _selectInfFileMode;
+    private readonly bool _allowFileManagement;
+    private readonly bool _standaloneBrowseOnlyMode;
     private readonly Panel _browserHost;
-    private readonly ListBox? _infFilesListBox;
     private readonly Button _unlockButton;
     private readonly Button _okButton;
     private readonly Button _cancelButton;
@@ -22,17 +24,23 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
     public PeDirectoryAndDriverBrowserDialog(
         IReShellWorkspace workspace,
         string title,
-        bool selectInfFileMode)
+        bool selectInfFileMode,
+        bool allowFileManagement = false,
+        bool standaloneBrowseOnlyMode = false)
     {
         ArgumentNullException.ThrowIfNull(workspace);
         _workspace = workspace;
         _selectInfFileMode = selectInfFileMode;
+        _allowFileManagement = allowFileManagement && !selectInfFileMode;
+        _standaloneBrowseOnlyMode = standaloneBrowseOnlyMode && !selectInfFileMode;
 
         Text = title;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(700, 480);
-        Size = new Size(760, 520);
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MinimumSize = new Size(760, 500);
+        Size = new Size(860, 560);
+        BackColor = UiTheme.CanvasBack;
         MaximizeBox = false;
         MinimizeBox = false;
         AcceptButton = null;
@@ -41,17 +49,12 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = selectInfFileMode ? 4 : 3,
+            RowCount = 3,
             Padding = new Padding(14)
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        if (selectInfFileMode)
-        {
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        }
-
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var topBar = new FlowLayoutPanel
@@ -60,32 +63,47 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true,
-            Margin = new Padding(0, 0, 0, 6)
+            Margin = new Padding(0, 0, 0, 8)
         };
 
         _unlockButton = new ModernButton(ModernButtonKind.Secondary)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(160, 32),
-            Padding = new Padding(8, 3, 8, 3),
+            MinimumSize = new Size(136, 32),
+            Padding = new Padding(10, 3, 10, 3),
             Margin = new Padding(0, 0, 8, 0),
-            Text = "解锁加密分区(&U)...",
+            Text = "🔑 解锁加密(&U)",
         };
+        HoverHelp.Bind(_unlockButton, "输入 48 位恢复密钥或移动硬盘密码解锁加密分区，解锁后自动刷新分区列表。", includeChildren: false);
         _unlockButton.Click += (_, _) => OpenUnlockAndReload();
 
         var refreshBtn = new ModernButton(ModernButtonKind.Subtle)
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(130, 32),
-            Padding = new Padding(8, 3, 8, 3),
-            Text = "刷新分区列表(&R)",
+            MinimumSize = new Size(110, 32),
+            Padding = new Padding(10, 3, 10, 3),
+            Margin = new Padding(0, 0, 8, 0),
+            Text = "↻ 刷新分区(&R)",
         };
+        HoverHelp.Bind(refreshBtn, "重新枚举所有已连接硬盘分区并按需临时挂载数据分区。", includeChildren: false);
         refreshBtn.Click += (_, _) => ReloadBrowser();
 
         topBar.Controls.Add(_unlockButton);
         topBar.Controls.Add(refreshBtn);
+
+        if (_selectInfFileMode)
+        {
+            topBar.Controls.Add(new StatusPillControl(
+                "仅显示文件夹与 .inf 驱动文件",
+                StatusPillTone.Brand,
+                "双击进入驱动所在文件夹，单击或双击目标 .inf 文件即可加载。")
+            {
+                Margin = new Padding(4, 2, 0, 0)
+            });
+        }
+
         layout.Controls.Add(topBar, 0, 0);
 
         _browserHost = new Panel
@@ -94,46 +112,13 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
         };
         layout.Controls.Add(_browserHost, 0, 1);
 
-        int footerRow = 2;
-        if (selectInfFileMode)
-        {
-            var infPanel = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1,
-                RowCount = 2,
-                Margin = new Padding(0, 8, 0, 6)
-            };
-            infPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            infPanel.Controls.Add(new Label
-            {
-                AutoSize = true,
-                Font = new Font(Font, FontStyle.Bold),
-                Text = "3. 选择当前文件夹内的硬盘控制器驱动文件（.inf）：",
-                Margin = new Padding(0, 0, 0, 4)
-            }, 0, 0);
-
-            _infFilesListBox = new ListBox
-            {
-                Dock = DockStyle.Top,
-                Height = 90,
-                IntegralHeight = false,
-                AccessibleName = "当前目录内的驱动文件列表"
-            };
-            _infFilesListBox.SelectedIndexChanged += (_, _) => UpdateOkState();
-            infPanel.Controls.Add(_infFilesListBox, 0, 1);
-            layout.Controls.Add(infPanel, 0, 2);
-            footerRow = 3;
-        }
-
         var footer = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 8, 0, 0)
         };
 
         _cancelButton = new ModernButton(ModernButtonKind.Secondary)
@@ -142,8 +127,8 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             MinimumSize = new Size(100, 34),
             Padding = new Padding(10, 4, 10, 4),
-            Margin = new Padding(0, 0, 8, 0),
-            Text = "取消(&C)",
+            Margin = new Padding(0, 0, _standaloneBrowseOnlyMode ? 0 : 8, 0),
+            Text = _standaloneBrowseOnlyMode ? "关闭(&C)" : "取消(&C)",
             TabIndex = 0,
             DialogResult = DialogResult.Cancel
         };
@@ -152,17 +137,22 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(116, 34),
+            MinimumSize = new Size(120, 34),
             Padding = new Padding(10, 4, 10, 4),
-            Text = selectInfFileMode ? "加载所选驱动(&L)" : "选定此文件夹(&O)",
+            Text = _selectInfFileMode ? "加载所选驱动(&L)" : "选定此文件夹(&O)",
             TabIndex = 1,
-            Enabled = false
+            Enabled = false,
+            Visible = !_standaloneBrowseOnlyMode
         };
         _okButton.Click += (_, _) => ConfirmSelection();
 
-        footer.Controls.Add(_okButton);
+        if (!_standaloneBrowseOnlyMode)
+        {
+            footer.Controls.Add(_okButton);
+        }
+
         footer.Controls.Add(_cancelButton);
-        layout.Controls.Add(footer, 0, footerRow);
+        layout.Controls.Add(footer, 0, 2);
 
         Controls.Add(layout);
         CancelButton = _cancelButton;
@@ -183,14 +173,25 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
     private VolumeDirectoryBrowserControl BuildBrowserInstance()
     {
         IReadOnlyList<BrowserVolumeItem> vols = _workspace.MountAndGetBrowsableDataVolumes();
-        var ctrl = new VolumeDirectoryBrowserControl(vols, _workspace.ListSubdirectoriesSafe)
+        BrowserFileSystemCallbacks callbacks = _workspace.CreateFileBrowserCallbacks(allowManagement: _allowFileManagement);
+
+        var ctrl = new VolumeDirectoryBrowserControl(
+            vols,
+            callbacks,
+            fileExtensionFilter: _selectInfFileMode ? ".inf" : null)
         {
             Dock = DockStyle.Fill
         };
-        ctrl.CurrentPathChanged += (_, _) =>
+        ctrl.CurrentPathChanged += (_, _) => UpdateOkState();
+        ctrl.SelectionChanged += (_, _) => UpdateOkState();
+        ctrl.FileActivated += (_, entry) =>
         {
-            PopulateInfFiles(ctrl.CurrentPath);
-            UpdateOkState();
+            if (_selectInfFileMode && entry.Name.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedPath = entry.FullPath;
+                DialogResult = DialogResult.OK;
+                Close();
+            }
         };
         return ctrl;
     }
@@ -205,7 +206,6 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
         _browserHost.ResumeLayout();
         old.Dispose();
 
-        PopulateInfFiles(_browser.CurrentPath);
         RefreshUnlockButtonState();
         UpdateOkState();
     }
@@ -236,66 +236,45 @@ public sealed class PeDirectoryAndDriverBrowserDialog : Form
     {
         IReadOnlyList<VolumeInfo> locked = _workspace.GetLockedBitLockerVolumes();
         _unlockButton.Text = locked.Count > 0
-            ? $"解锁加密分区（共 {locked.Count} 个）(&U)..."
-            : "检查加密分区(&U)";
-    }
-
-    private void PopulateInfFiles(string directoryPath)
-    {
-        if (_infFilesListBox is null)
-        {
-            return;
-        }
-
-        _infFilesListBox.Items.Clear();
-        if (string.IsNullOrWhiteSpace(directoryPath))
-        {
-            return;
-        }
-
-        foreach (string inf in _workspace.ListInfFilesSafe(directoryPath))
-        {
-            _infFilesListBox.Items.Add(inf);
-        }
-
-        if (_infFilesListBox.Items.Count > 0)
-        {
-            _infFilesListBox.SelectedIndex = 0;
-        }
+            ? $"🔑 解锁加密 ({locked.Count})(&U)"
+            : "🔑 检查加密(&U)";
     }
 
     private void UpdateOkState()
     {
         if (_selectInfFileMode)
         {
-            _okButton.Enabled = !string.IsNullOrWhiteSpace(_browser.CurrentPath) &&
-                                _infFilesListBox?.SelectedItem is string;
+            string? file = _browser.SelectedFilePath;
+            _okButton.Enabled = !string.IsNullOrWhiteSpace(file)
+                                && file.EndsWith(".inf", StringComparison.OrdinalIgnoreCase);
         }
         else
         {
-            _okButton.Enabled = !string.IsNullOrWhiteSpace(_browser.CurrentPath);
+            _okButton.Enabled = !string.IsNullOrWhiteSpace(_browser.EffectiveSelectedDirectoryPath);
         }
     }
 
     private void ConfirmSelection()
     {
-        if (string.IsNullOrWhiteSpace(_browser.CurrentPath))
-        {
-            return;
-        }
-
         if (_selectInfFileMode)
         {
-            if (_infFilesListBox?.SelectedItem is not string infName)
+            string? file = _browser.SelectedFilePath;
+            if (string.IsNullOrWhiteSpace(file) || !file.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            SelectedPath = Path.Combine(_browser.CurrentPath, infName);
+            SelectedPath = file;
         }
         else
         {
-            SelectedPath = _browser.CurrentPath;
+            string dir = _browser.EffectiveSelectedDirectoryPath;
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                return;
+            }
+
+            SelectedPath = dir;
         }
 
         DialogResult = DialogResult.OK;

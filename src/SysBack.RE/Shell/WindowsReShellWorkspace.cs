@@ -23,20 +23,25 @@ public sealed class WindowsReShellWorkspace : IReShellWorkspace, IDisposable
     private readonly BitLockerVolumeUnlocker _bitLockerUnlocker = new();
     private readonly PeDriverLoader _driverLoader;
     private readonly FileBackedOperationJournal _journal;
+    private readonly WinPeStartupReport _startupBaselineReport;
+    private WinPeStartupReport _currentStartupReport;
     private DeviceSnapshot _latestSnapshot;
 
     public WindowsReShellWorkspace()
     {
-        StartupReport = new WinPeStartupInspector().Inspect();
+        SysBack.Windows.Backup.Win32ExecutionStateSleepInhibitor.TryActivateWinPeHighPerformanceSchemeBestEffort();
+        WinPeStartupReport rawStartup = new WinPeStartupInspector().Inspect();
         _driverLoader = new PeDriverLoader(_deviceEnumerator);
         _latestSnapshot = _deviceEnumerator.Enumerate();
+        _startupBaselineReport = WinPeStartupInspector.BindStartupHardwareIdentity(rawStartup, _latestSnapshot);
+        _currentStartupReport = _startupBaselineReport;
         _journal = OutOfScopeWorkspaceLocator.CreateOutOfScopeJournal(
             _latestSnapshot,
-            StartupReport.BootSource,
+            _currentStartupReport.BootSource,
             _mountManager);
     }
 
-    public WinPeStartupReport StartupReport { get; }
+    public WinPeStartupReport StartupReport => _currentStartupReport;
 
     public int HardwareEpoch => _driverLoader.HardwareEpoch;
 
@@ -49,6 +54,7 @@ public sealed class WindowsReShellWorkspace : IReShellWorkspace, IDisposable
         if (forceRescan)
         {
             _latestSnapshot = _deviceEnumerator.Enumerate();
+            RefreshLiveSessionState();
         }
 
         return _latestSnapshot;
@@ -80,6 +86,7 @@ public sealed class WindowsReShellWorkspace : IReShellWorkspace, IDisposable
         if (outcome.Succeeded)
         {
             _latestSnapshot = _deviceEnumerator.Enumerate();
+            RefreshLiveSessionState();
         }
 
         return outcome;
@@ -95,6 +102,7 @@ public sealed class WindowsReShellWorkspace : IReShellWorkspace, IDisposable
         if (outcome.Succeeded)
         {
             _latestSnapshot = _deviceEnumerator.Enumerate();
+            RefreshLiveSessionState();
         }
 
         return outcome;
@@ -106,9 +114,16 @@ public sealed class WindowsReShellWorkspace : IReShellWorkspace, IDisposable
         if (_driverLoader.LatestRescannedSnapshot is not null)
         {
             _latestSnapshot = _driverLoader.LatestRescannedSnapshot;
+            RefreshLiveSessionState();
         }
 
         return outcome;
+    }
+
+    private void RefreshLiveSessionState()
+    {
+        _currentStartupReport = WinPeStartupInspector.RefreshForLiveHardware(_startupBaselineReport, _latestSnapshot);
+        _ = _journal.CheckBackingMediumOrDegrade();
     }
 
     public IReadOnlyList<BrowserVolumeItem> MountAndGetBrowsableDataVolumes()
@@ -227,6 +242,41 @@ public sealed class WindowsReShellWorkspace : IReShellWorkspace, IDisposable
             return [];
         }
     }
+
+    public BrowserFileSystemCallbacks CreateFileBrowserCallbacks(bool allowManagement) =>
+        new(
+            ListEntries: (dir, includeHidden) => SysBack.Windows.Files.SafeLocalFileBrowserService
+                .ListEntriesSafe(dir, includeHidden, hidePartialTempDirs: true)
+                .Select(e => new BrowserFileSystemEntry(
+                    e.Name,
+                    e.FullPath,
+                    e.IsDirectory ? BrowserEntryKind.Directory : BrowserEntryKind.File,
+                    e.SizeBytes,
+                    e.ModifiedLocal,
+                    e.IsHiddenOrSystem,
+                    e.IsReparsePoint))
+                .ToArray(),
+            CreateDirectory: allowManagement
+                ? (parent, name) =>
+                {
+                    SysBack.Windows.Files.LocalFileBrowserResult r = SysBack.Windows.Files.SafeLocalFileBrowserService.CreateDirectorySafe(parent, name);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null,
+            RenameEntry: allowManagement
+                ? (path, newName) =>
+                {
+                    SysBack.Windows.Files.LocalFileBrowserResult r = SysBack.Windows.Files.SafeLocalFileBrowserService.RenameEntrySafe(path, newName);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null,
+            DeleteEntry: allowManagement
+                ? (path, isDir) =>
+                {
+                    SysBack.Windows.Files.LocalFileBrowserResult r = SysBack.Windows.Files.SafeLocalFileBrowserService.DeleteEntrySafe(path, isDir);
+                    return new BrowserOperationResult(r.Succeeded, r.ErrorMessage, r.ResultPath);
+                }
+                : null);
 
     public void RequestSystemPowerAction(bool reboot)
     {

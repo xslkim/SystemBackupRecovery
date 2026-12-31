@@ -1,4 +1,5 @@
 using SysBack.Core.Devices;
+using SysBack.Core.Manifest;
 using SysBack.Core.Planning;
 using SysBack.Windows.Backup;
 
@@ -45,6 +46,9 @@ public sealed record OfflineBackupRequest
     public bool IncludeSeparateWinReImage { get; init; } = true;
 
     public bool AcknowledgeSamePhysicalDiskRisk { get; init; }
+
+    /// <summary>WIM 压缩模式；默认采用高速 <see cref="WimCompression.Xpress"/>，可选 <see cref="WimCompression.Lzx"/>。</summary>
+    public WimCompression Compression { get; init; } = WimCompression.Xpress;
 
     public string? JournalFilePath { get; init; }
 }

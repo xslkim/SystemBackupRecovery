@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 using SysBack.Core.Devices;
 using SysBack.Core.Diagnostics;
 using SysBack.Core.Imaging;
@@ -10,6 +11,14 @@ using SysBack.Windows.Files;
 using SysBack.Windows.Imaging;
 
 namespace SysBack.Windows.Backup;
+
+public sealed record WimStagingAllocation(
+    string CaptureWimPath,
+    string FinalPartialWimPath,
+    string WimTempDirectory,
+    string? ExternalWorkspaceDirectory,
+    string? ExternalSessionMarkerPath,
+    bool IsStagedOnFastLocalVolume);
 
 /// <summary>
 /// 不依赖任何 VSS 组件的备份共用步骤（供 T23 在线备份与 T43 WinPE 离线备份共同复用）。
@@ -23,7 +32,7 @@ public sealed class BackupSharedPipeline
     public static readonly Guid WinRePartitionTypeGuid = Guid.Parse("de94bba4-06d1-4d40-a16a-bfd50179d6ac");
 
     private const long MinimumReserveBytes = 512L * 1024 * 1024;
-    private const int HashBufferBytes = 4 * 1024 * 1024;
+    private const int HashBufferBytes = 16 * 1024 * 1024;
 
     private readonly WindowsFileIdentityResolver _fileIdentityResolver;
     private readonly BackupRepository _backupRepository;
@@ -91,7 +100,7 @@ public sealed class BackupSharedPipeline
         PartitionInfo? espPart = sourceDisk.Partitions.FirstOrDefault(p => p.TypeGuid == EspPartitionTypeGuid);
         VolumeInfo? espVol = espPart is not null ? MatchVolumeForPartition(snapshot, sourceDisk.DiskNumber, espPart) : null;
 
-        PartitionInfo? winRePart = sourceDisk.Partitions.FirstOrDefault(p => p.TypeGuid == WinRePartitionTypeGuid);
+        PartitionInfo? winRePart = SelectAssociatedWinRePartition(sourceDisk, sourceWinPart);
         VolumeInfo? winReVol = winRePart is not null ? MatchVolumeForPartition(snapshot, sourceDisk.DiskNumber, winRePart) : null;
 
         // Resolve target directory handle on nearest existing ancestor BEFORE creating directories!
@@ -228,6 +237,411 @@ public sealed class BackupSharedPipeline
         throw CreateError(SysBackErrorId.WimFailed, "无法在目标目录下分配唯一的备份工作目录。");
     }
 
+    /// <summary>
+    /// 当备份目标位于外置 USB 移动硬盘时，优先从本机高速内置 NVMe/SATA 数据分区（排除源 Windows/ESP/WinRE、目标盘、WinPE X: 与隐藏启动区）
+    /// 分配独立暂存目录用于 <c>WIMSetTemporaryPath</c>，彻底消除机械移动硬盘同时写入暂存块与主 WIM 文件导致的磁头来回寻道抖动。
+    /// 若本机无其他可写内置数据分区，则安全回退到 <c>.partial\.wimtemp</c>。
+    /// </summary>
+    public static bool IsExternalOrUsbBackedDisk(DiskInfo? disk) =>
+        disk is not null &&
+        (disk.BusType is StorageBusType.Usb or StorageBusType.Sd or StorageBusType.Mmc or StorageBusType.Ieee1394 ||
+         disk.DeviceInstanceId?.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase) == true ||
+         disk.DeviceInstanceId?.StartsWith(@"USBSTOR\", StringComparison.OrdinalIgnoreCase) == true);
+
+    public static (string WimTempDirectory, string? ExternalSessionMarkerPath) AllocateOptimalWimTempDirectory(
+        DeviceSnapshot snapshot,
+        BackupPreflightReport preflight,
+        string partialDirectory,
+        Guid operationId)
+    {
+        string fallbackDir = Path.Combine(partialDirectory, ".wimtemp");
+        bool targetIsUsb = preflight.TargetVolume.DiskExtents.Any(ext =>
+            IsExternalOrUsbBackedDisk(snapshot.Disks.FirstOrDefault(d => d.DiskNumber == ext.DiskNumber)));
+
+        if (targetIsUsb)
+        {
+            long minScratchBytes = Math.Max(
+                4L * 1024 * 1024 * 1024,
+                Math.Min(16L * 1024 * 1024 * 1024, preflight.SpaceEstimate.TemporaryAndSafetyReserveBytes));
+
+            var fastLocalCandidates = snapshot.Volumes
+                .Where(v =>
+                    !v.IsReadOnly &&
+                    !v.IsOffline &&
+                    v.BitLockerState != BitLockerState.Locked &&
+                    v.DriveLetter is not ('X' or 'x') &&
+                    !string.Equals(v.Label, "SYSBACK_PE", StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(v.FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(v.FileSystem, "exFAT", StringComparison.OrdinalIgnoreCase)) &&
+                    (v.FreeBytes ?? 0) >= minScratchBytes &&
+                    v.DiskExtents.Count == 1 &&
+                    !VolumesOverlap(v, preflight.SourceWindowsVolume) &&
+                    (preflight.SourceEspVolume is null || !VolumesOverlap(v, preflight.SourceEspVolume)) &&
+                    (preflight.SourceWinReVolume is null || !VolumesOverlap(v, preflight.SourceWinReVolume)) &&
+                    !VolumesOverlap(v, preflight.TargetVolume))
+                .Select(v =>
+                {
+                    DiskInfo? hostDisk = snapshot.Disks.FirstOrDefault(d => d.DiskNumber == v.DiskExtents[0].DiskNumber);
+                    return (Volume: v, Disk: hostDisk);
+                })
+                .Where(x => x.Disk is not null &&
+                            !x.Disk.IsReadOnly &&
+                            !x.Disk.IsOffline &&
+                            !IsExternalOrUsbBackedDisk(x.Disk) &&
+                            x.Disk.BusType is StorageBusType.Nvme or StorageBusType.Sata or StorageBusType.Sas or StorageBusType.Scsi or StorageBusType.Raid)
+                .OrderBy(x => x.Disk!.BusType == StorageBusType.Nvme ? 0 : 1)
+                .ThenByDescending(x => x.Volume.FreeBytes ?? 0);
+
+            foreach (var candidate in fastLocalCandidates)
+            {
+                string? mountRoot = TryGetAccessibleDosRoot(candidate.Volume);
+                if (string.IsNullOrWhiteSpace(mountRoot))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    string baseTempRoot = Path.Combine(mountRoot, "SysBackTemp");
+                    string sessionTempDir = Path.Combine(baseTempRoot, $".wimtemp_{operationId:N}");
+                    Directory.CreateDirectory(sessionTempDir);
+                    string marker = Path.Combine(sessionTempDir, $".sysback-session-{operationId:N}");
+                    File.WriteAllText(marker, operationId.ToString("D"), Encoding.ASCII);
+                    return (sessionTempDir, marker);
+                }
+                catch
+                {
+                    // Fall through to next candidate or fallback inside .partial
+                }
+            }
+        }
+
+        Directory.CreateDirectory(fallbackDir);
+        return (fallbackDir, null);
+    }
+
+    /// <summary>
+    /// 为备份捕获分配最优的 WIM 写入与暂存策略：
+    /// 1. 若目标位于外置 USB 移动硬盘，且本机存在空间充裕的非源内置 NVMe/SATA 数据分区，则将整个 <c>.wim</c> 捕获与追加过程
+    ///    暂存在高速内置 SSD 上完成（消除数十万次 32 KB 分块写入与偏移表回写跨越 USB 总线的延迟），随后以 16 MB 纯顺序流拷贝至目标盘并同步计算 SHA-256；
+    /// 2. 若内置分区仅够放暂存块，则仅分流 <c>.wimtemp</c>；
+    /// 3. 若本机只有单一系统分区 + 外置移动硬盘，则安全回退到 <c>.partial</c> 内，并配合 <see cref="UsbTargetWriteCacheScope"/> 合并写缓存。
+    /// </summary>
+    public static WimStagingAllocation AllocateOptimalWimStagingPlan(
+        DeviceSnapshot snapshot,
+        BackupPreflightReport preflight,
+        string partialDirectory,
+        string backupStem,
+        Guid operationId)
+    {
+        string finalPartialWimPath = Path.Combine(partialDirectory, backupStem + ".wim");
+        string fallbackTempDir = Path.Combine(partialDirectory, ".wimtemp");
+
+        bool targetIsUsb = preflight.TargetVolume.DiskExtents.Any(ext =>
+            IsExternalOrUsbBackedDisk(snapshot.Disks.FirstOrDefault(d => d.DiskNumber == ext.DiskNumber)));
+
+        if (targetIsUsb)
+        {
+            long fullStageRequiredBytes = checked(
+                preflight.SpaceEstimate.SelectedSourceUsedBytes +
+                Math.Max(2L * 1024 * 1024 * 1024, preflight.SpaceEstimate.TemporaryAndSafetyReserveBytes));
+
+            long minScratchOnlyBytes = Math.Max(
+                4L * 1024 * 1024 * 1024,
+                Math.Min(16L * 1024 * 1024 * 1024, preflight.SpaceEstimate.TemporaryAndSafetyReserveBytes));
+
+            var fastLocalCandidates = snapshot.Volumes
+                .Where(v =>
+                    !v.IsReadOnly &&
+                    !v.IsOffline &&
+                    v.BitLockerState != BitLockerState.Locked &&
+                    v.DriveLetter is not ('X' or 'x') &&
+                    !string.Equals(v.Label, "SYSBACK_PE", StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(v.FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(v.FileSystem, "exFAT", StringComparison.OrdinalIgnoreCase)) &&
+                    (v.FreeBytes ?? 0) >= minScratchOnlyBytes &&
+                    v.DiskExtents.Count == 1 &&
+                    !VolumesOverlap(v, preflight.SourceWindowsVolume) &&
+                    (preflight.SourceEspVolume is null || !VolumesOverlap(v, preflight.SourceEspVolume)) &&
+                    (preflight.SourceWinReVolume is null || !VolumesOverlap(v, preflight.SourceWinReVolume)) &&
+                    !VolumesOverlap(v, preflight.TargetVolume))
+                .Select(v =>
+                {
+                    DiskInfo? hostDisk = snapshot.Disks.FirstOrDefault(d => d.DiskNumber == v.DiskExtents[0].DiskNumber);
+                    return (Volume: v, Disk: hostDisk);
+                })
+                .Where(x => x.Disk is not null &&
+                            !x.Disk.IsReadOnly &&
+                            !x.Disk.IsOffline &&
+                            !IsExternalOrUsbBackedDisk(x.Disk) &&
+                            x.Disk.BusType is StorageBusType.Nvme or StorageBusType.Sata or StorageBusType.Sas or StorageBusType.Scsi or StorageBusType.Raid)
+                .OrderBy(x => x.Disk!.BusType == StorageBusType.Nvme ? 0 : 1)
+                .ThenByDescending(x => x.Volume.FreeBytes ?? 0);
+
+            foreach (var candidate in fastLocalCandidates)
+            {
+                string? mountRoot = TryGetAccessibleDosRoot(candidate.Volume);
+                if (string.IsNullOrWhiteSpace(mountRoot))
+                {
+                    continue;
+                }
+
+                bool canFullStage = (candidate.Volume.FreeBytes ?? 0) >= fullStageRequiredBytes;
+                try
+                {
+                    string baseTempRoot = Path.Combine(mountRoot, "SysBackTemp");
+                    string sessionDir = Path.Combine(baseTempRoot, canFullStage ? $".wimstage_{operationId:N}" : $".wimtemp_{operationId:N}");
+                    string tempSubDir = canFullStage ? Path.Combine(sessionDir, ".wimtemp") : sessionDir;
+                    Directory.CreateDirectory(tempSubDir);
+
+                    string marker = Path.Combine(sessionDir, $".sysback-session-{operationId:N}");
+                    File.WriteAllText(marker, operationId.ToString("D"), Encoding.ASCII);
+
+                    string captureWim = canFullStage
+                        ? Path.Combine(sessionDir, backupStem + ".wim")
+                        : finalPartialWimPath;
+
+                    return new WimStagingAllocation(
+                        CaptureWimPath: captureWim,
+                        FinalPartialWimPath: finalPartialWimPath,
+                        WimTempDirectory: tempSubDir,
+                        ExternalWorkspaceDirectory: sessionDir,
+                        ExternalSessionMarkerPath: marker,
+                        IsStagedOnFastLocalVolume: canFullStage);
+                }
+                catch
+                {
+                    // Fall through to next candidate or fallback inside .partial
+                }
+            }
+        }
+
+        Directory.CreateDirectory(fallbackTempDir);
+        return new WimStagingAllocation(
+            CaptureWimPath: finalPartialWimPath,
+            FinalPartialWimPath: finalPartialWimPath,
+            WimTempDirectory: fallbackTempDir,
+            ExternalWorkspaceDirectory: null,
+            ExternalSessionMarkerPath: null,
+            IsStagedOnFastLocalVolume: false);
+    }
+
+    public async Task<(long FileSizeBytes, string Sha256Hex, FileIdentityInfo WimIdentity)> CommitStagedWimAndComputeSha256Async(
+        WimStagingAllocation staging,
+        Guid operationId,
+        Action<int>? onPercent,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(staging);
+
+        if (!staging.IsStagedOnFastLocalVolume)
+        {
+            return await ComputeLockedWimSizeSha256AndIdentityAsync(
+                staging.FinalPartialWimPath,
+                onPercent,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return await Task.Run(() =>
+        {
+            string? dstParent = Path.GetDirectoryName(staging.FinalPartialWimPath);
+            if (!string.IsNullOrEmpty(dstParent))
+            {
+                Directory.CreateDirectory(dstParent);
+            }
+
+            long totalLength;
+            string sha256Hex;
+
+            using (var srcStream = new FileStream(
+                       staging.CaptureWimPath,
+                       FileMode.Open,
+                       FileAccess.Read,
+                       FileShare.Read,
+                       HashBufferBytes,
+                       FileOptions.SequentialScan))
+            {
+                totalLength = srcStream.Length;
+                if (totalLength <= 0)
+                {
+                    throw CreateError(SysBackErrorId.WimFailed, "本地暂存生成的 WIM 文件长度为 0。");
+                }
+
+                using var dstStream = new FileStream(
+                    staging.FinalPartialWimPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    HashBufferBytes,
+                    FileOptions.SequentialScan);
+
+                dstStream.SetLength(totalLength);
+
+                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                byte[] activeBuf = new byte[HashBufferBytes];
+                byte[] nextBuf = new byte[HashBufferBytes];
+                long copied = 0;
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw CreateCanceled("Streaming staged WIM to target volume canceled.");
+                }
+
+                int activeLen = srcStream.Read(activeBuf, 0, activeBuf.Length);
+                while (activeLen > 0)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        throw CreateCanceled("Streaming staged WIM to target volume canceled.");
+                    }
+
+                    byte[] bufToWriteAndHash = activeBuf;
+                    int lenToWriteAndHash = activeLen;
+                    byte[] bufForNextRead = nextBuf;
+                    bool hasMore = copied + lenToWriteAndHash < totalLength;
+
+                    Task writeTask = Task.Run(() => dstStream.Write(bufToWriteAndHash, 0, lenToWriteAndHash));
+                    Task<int>? nextReadTask = hasMore
+                        ? Task.Run(() => srcStream.Read(bufForNextRead, 0, bufForNextRead.Length))
+                        : null;
+
+                    sha.AppendData(bufToWriteAndHash, 0, lenToWriteAndHash);
+                    writeTask.GetAwaiter().GetResult();
+
+                    copied += lenToWriteAndHash;
+                    onPercent?.Invoke((int)Math.Clamp((copied * 100L) / totalLength, 0, 100));
+
+                    activeLen = nextReadTask is not null ? nextReadTask.GetAwaiter().GetResult() : 0;
+                    (activeBuf, nextBuf) = (nextBuf, activeBuf);
+                }
+
+                if (copied != totalLength)
+                {
+                    throw CreateError(SysBackErrorId.WimFailed, $"向目标盘顺序写入 WIM 文件不完整（已写 {copied} / 预期 {totalLength} 字节）。");
+                }
+
+                dstStream.Flush(flushToDisk: true);
+                sha256Hex = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            }
+
+            // Clean up fast local SSD staging directory immediately after verified flush to target
+            TryCleanupExternalWimTempDirectory(
+                staging.ExternalWorkspaceDirectory,
+                staging.ExternalSessionMarkerPath,
+                operationId);
+
+            using LockedFileIdentity targetWimLock = _fileIdentityResolver.OpenReadAndResolve(
+                staging.FinalPartialWimPath,
+                disallowReparsePoint: true);
+
+            if (targetWimLock.Identity.FileSizeBytes != totalLength)
+            {
+                throw CreateError(SysBackErrorId.BackupInvalid, "目标盘落盘后的 WIM 文件长度与流式传输长度不一致。");
+            }
+
+            return (totalLength, sha256Hex, targetWimLock.Identity);
+        }, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    public static void TryCleanupExternalWimTempDirectory(
+        string? wimTempDirectory,
+        string? externalSessionMarkerPath,
+        Guid operationId)
+    {
+        if (string.IsNullOrWhiteSpace(wimTempDirectory) || string.IsNullOrWhiteSpace(externalSessionMarkerPath))
+        {
+            return;
+        }
+
+        TryCleanupSessionPartialDirectory(wimTempDirectory, externalSessionMarkerPath, operationId);
+        try
+        {
+            string? parent = Path.GetDirectoryName(wimTempDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!string.IsNullOrWhiteSpace(parent) &&
+                string.Equals(Path.GetFileName(parent), "SysBackTemp", StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(parent) &&
+                !Directory.EnumerateFileSystemEntries(parent).Any())
+            {
+                FileAttributes attrs = File.GetAttributes(parent);
+                if ((attrs & FileAttributes.ReparsePoint) == 0)
+                {
+                    Directory.Delete(parent, recursive: false);
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup of empty SysBackTemp wrapper directory
+        }
+    }
+
+    public async Task<(long FileSizeBytes, string Sha256Hex, FileIdentityInfo WimIdentity)> ComputeLockedWimSizeSha256AndIdentityAsync(
+        string wimPath,
+        Action<int>? onPercent,
+        CancellationToken cancellationToken)
+    {
+        return await Task.Run(() =>
+        {
+            using LockedFileIdentity wimLock = _fileIdentityResolver.OpenReadAndResolve(
+                wimPath,
+                disallowReparsePoint: true);
+
+            long total = wimLock.Identity.FileSizeBytes;
+            if (total <= 0)
+            {
+                throw CreateError(SysBackErrorId.WimFailed, "生成的 WIM 文件长度为 0。");
+            }
+
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] activeBuf = new byte[HashBufferBytes];
+            byte[] nextBuf = new byte[HashBufferBytes];
+            long offset = 0;
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw CreateCanceled("Hashing WIM canceled.");
+            }
+
+            int initialToRead = (int)Math.Min(activeBuf.Length, total);
+            int activeLen = RandomAccess.Read(wimLock.Handle, activeBuf.AsSpan(0, initialToRead), 0);
+
+            while (activeLen > 0)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw CreateCanceled("Hashing WIM canceled.");
+                }
+
+                byte[] bufToHash = activeBuf;
+                int lenToHash = activeLen;
+                long nextOffset = offset + lenToHash;
+                byte[] bufForNextRead = nextBuf;
+
+                Task<int>? nextReadTask = null;
+                if (nextOffset < total)
+                {
+                    int nextToRead = (int)Math.Min(bufForNextRead.Length, total - nextOffset);
+                    SafeFileHandle handle = wimLock.Handle;
+                    nextReadTask = Task.Run(() => RandomAccess.Read(handle, bufForNextRead.AsSpan(0, nextToRead), nextOffset));
+                }
+
+                sha.AppendData(bufToHash, 0, lenToHash);
+                offset = nextOffset;
+                onPercent?.Invoke((int)Math.Clamp((offset * 100L) / total, 0, 100));
+
+                activeLen = nextReadTask is not null ? nextReadTask.GetAwaiter().GetResult() : 0;
+                (activeBuf, nextBuf) = (nextBuf, activeBuf);
+            }
+
+            if (offset != total)
+            {
+                throw CreateError(SysBackErrorId.WimFailed, $"读取生成的 WIM 文件提前遇到文件尾（已读 {offset} / 预期 {total} 字节）。");
+            }
+
+            return (total, Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant(), wimLock.Identity);
+        }, CancellationToken.None).ConfigureAwait(false);
+    }
+
     public static async Task<(long FileSizeBytes, string Sha256Hex)> ComputeWimSizeAndSha256Async(
         string wimPath,
         Action<int>? onPercent,
@@ -317,6 +731,47 @@ public sealed class BackupSharedPipeline
             .VerifyFullAsync(finalDirectory, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return verified.BackupIdentity;
+    }
+
+    public async Task<BackupFileIdentity> PublishAndVerifyDirectoryAfterHashingAsync(
+        string partialDirectory,
+        string sessionMarkerPath,
+        string wimTempDirectory,
+        string? externalWimTempMarkerPath,
+        Guid operationId,
+        string finalDirectory,
+        FileIdentityInfo preMoveHashedWimIdentity,
+        string preMoveWimSha256,
+        CancellationToken cancellationToken)
+    {
+        if (File.Exists(sessionMarkerPath))
+        {
+            File.Delete(sessionMarkerPath);
+        }
+
+        if (externalWimTempMarkerPath is not null)
+        {
+            TryCleanupExternalWimTempDirectory(wimTempDirectory, externalWimTempMarkerPath, operationId);
+        }
+        else if (Directory.Exists(wimTempDirectory))
+        {
+            Directory.Delete(wimTempDirectory, recursive: true);
+        }
+
+        if (Directory.Exists(finalDirectory))
+        {
+            throw CreateError(SysBackErrorId.BackupInvalid, "目标正式备份目录已存在，禁止覆盖。");
+        }
+
+        Directory.Move(partialDirectory, finalDirectory);
+
+        return await _backupRepository
+            .VerifyPublishedAfterHashingAsync(
+                finalDirectory,
+                preMoveHashedWimIdentity,
+                preMoveWimSha256,
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -475,6 +930,28 @@ public sealed class BackupSharedPipeline
         return CreateError(SysBackErrorId.WimFailed, ex.Message, ex);
     }
 
+    public static PartitionInfo? SelectAssociatedWinRePartition(DiskInfo? sourceDisk, PartitionInfo? sourceWindowsPartition)
+    {
+        if (sourceDisk is null)
+        {
+            return null;
+        }
+
+        PartitionInfo[] winRePartitions = sourceDisk.Partitions
+            .Where(p => p.TypeGuid == WinRePartitionTypeGuid)
+            .OrderBy(p => p.OffsetBytes)
+            .ToArray();
+
+        if (winRePartitions.Length <= 1 || sourceWindowsPartition is null)
+        {
+            return winRePartitions.FirstOrDefault();
+        }
+
+        long winEnd = sourceWindowsPartition.OffsetBytes + Math.Max(0L, sourceWindowsPartition.LengthBytes);
+        return winRePartitions.FirstOrDefault(p => p.OffsetBytes >= winEnd)
+               ?? winRePartitions[^1];
+    }
+
     public static long CalculateVolumeUsedBytes(VolumeInfo volume)
     {
         long size = volume.SizeBytes ?? 0;
@@ -552,6 +1029,60 @@ public sealed class BackupSharedPipeline
         return false;
     }
 
+    private static bool VolumesOverlap(VolumeInfo a, VolumeInfo b)
+    {
+        if (a.VolumeGuid is not null && a.VolumeGuid == b.VolumeGuid)
+        {
+            return true;
+        }
+
+        foreach (VolumeDiskExtent ea in a.DiskExtents)
+        {
+            foreach (VolumeDiskExtent eb in b.DiskExtents)
+            {
+                if (ea.DiskNumber == eb.DiskNumber)
+                {
+                    long eaEnd = checked(ea.OffsetBytes + ea.LengthBytes);
+                    long ebEnd = checked(eb.OffsetBytes + eb.LengthBytes);
+                    if (ea.OffsetBytes < ebEnd && eb.OffsetBytes < eaEnd)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string? TryGetAccessibleDosRoot(VolumeInfo volume)
+    {
+        if (volume.DriveLetter is char dl && char.IsAsciiLetter(dl))
+        {
+            string root = $"{char.ToUpperInvariant(dl)}:\\";
+            if (Directory.Exists(root))
+            {
+                return root;
+            }
+        }
+
+        foreach (string mp in volume.MountPoints)
+        {
+            if (!string.IsNullOrWhiteSpace(mp) &&
+                !mp.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) &&
+                !mp.StartsWith("X:", StringComparison.OrdinalIgnoreCase))
+            {
+                string norm = mp.EndsWith('\\') ? mp : mp + "\\";
+                if (Directory.Exists(norm))
+                {
+                    return norm;
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static string FindNearestExistingAncestorDirectory(string path)
     {
         string? current = Path.GetFullPath(path);
@@ -620,14 +1151,43 @@ public sealed class BackupSharedPipeline
             Detail = detail
         });
 
-    internal static SysBackException CreateError(SysBackErrorId id, string advice, Exception? inner = null) =>
-        new(
+    internal static SysBackException CreateError(SysBackErrorId id, string advice, Exception? inner = null, int? nativeErrorCode = null)
+    {
+        int? resolvedNativeCode = nativeErrorCode ?? ExtractWin32ErrorCode(inner);
+        string detail = inner is null
+            ? advice
+            : $"{advice} [{inner.GetType().Name}: {inner.Message}]";
+
+        return new SysBackException(
             new SysBackError
             {
                 Id = id,
+                NativeErrorCode = resolvedNativeCode,
                 Phase = OperationPhase.Verified,
                 Advice = advice,
-                Detail = advice
+                Detail = detail
             },
             inner);
+    }
+
+    private static int? ExtractWin32ErrorCode(Exception? ex)
+    {
+        if (ex is null)
+        {
+            return null;
+        }
+
+        if (ex is System.ComponentModel.Win32Exception w32)
+        {
+            return w32.NativeErrorCode;
+        }
+
+        if (ex is IOException or UnauthorizedAccessException && ex.HResult != 0)
+        {
+            int low16 = ex.HResult & 0xFFFF;
+            return low16 > 0 ? low16 : null;
+        }
+
+        return null;
+    }
 }

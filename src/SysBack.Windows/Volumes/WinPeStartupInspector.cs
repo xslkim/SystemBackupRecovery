@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Management.Infrastructure;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
+using SysBack.Core.Devices;
 using SysBack.Core.Planning;
 
 namespace SysBack.Windows.Volumes;
@@ -70,7 +71,7 @@ public sealed record WinPeStartupReport
         IsUefiBoot &&
         MeetsMemoryAndScratchThresholds &&
         HasRequiredRuntimeDependencies &&
-        BootSource.Kind is BootSourceKind.OpticalDrive or BootSourceKind.PhysicalDisk;
+        BootSource.Kind is BootSourceKind.OpticalDrive or BootSourceKind.PhysicalDisk or BootSourceKind.DetachedAfterRamdiskBoot;
 }
 
 /// <summary>
@@ -123,12 +124,7 @@ public sealed class WinPeStartupInspector
             xFreeMiB,
             bootSource);
 
-        string protectedSummary = bootSource.Kind switch
-        {
-            BootSourceKind.OpticalDrive => "当前救援启动介质：只读救援光盘（已自动保护，不会被选为写盘目标）",
-            BootSourceKind.PhysicalDisk => $"当前救援启动介质：救援启动盘（物理磁盘 #{bootSource.BootDiskNumber} 整盘已受保护，不会被误清空）",
-            _ => "当前救援启动介质：未能唯一确认位置（已自动锁定写盘功能，保护所有硬盘）"
-        };
+        string protectedSummary = FormatProtectedBootSourceSummary(bootSource);
 
         string techSummary = string.Join(Environment.NewLine,
         [
@@ -161,6 +157,191 @@ public sealed class WinPeStartupInspector
             TechnicalEnvironmentSummary = techSummary
         };
     }
+
+    /// <summary>
+    /// 启动完成首次枚举后，将启动阶段已校验的救援物理盘绑定到硬件唯一标识（<c>UniqueId</c> / <c>DeviceInstanceId</c>），
+    /// 避免用户拔掉救援 U 盘并插入移动硬盘复用盘号时发生误拦截或保护错盘（PLAN.md §5.1 第 3 项）。
+    /// </summary>
+    public static WinPeStartupReport BindStartupHardwareIdentity(
+        WinPeStartupReport startupReport,
+        DeviceSnapshot initialSnapshot)
+    {
+        ArgumentNullException.ThrowIfNull(startupReport);
+        ArgumentNullException.ThrowIfNull(initialSnapshot);
+
+        BootSourceResolution src = startupReport.BootSource;
+        if (src.Kind != BootSourceKind.PhysicalDisk || src.BootDiskNumber is not int bootDiskNum)
+        {
+            return startupReport;
+        }
+
+        DiskInfo? disk = initialSnapshot.Disks.FirstOrDefault(d => d.DiskNumber == bootDiskNum);
+        if (disk is null)
+        {
+            return startupReport;
+        }
+
+        BootSourceResolution enriched = BootSourceResolution.UniquePhysicalDisk(
+            bootDiskNumber: bootDiskNum,
+            isWinPeX64: src.IsWinPeX64,
+            isUefiBoot: src.IsUefiBoot,
+            bootDiskUniqueId: disk.UniqueId ?? src.BootDiskUniqueId,
+            bootDiskDeviceInstanceId: disk.DeviceInstanceId ?? src.BootDiskDeviceInstanceId,
+            bootMediaId: src.BootMediaId,
+            additionalProtectedRescueDiskNumbers: src.AdditionalProtectedRescueDiskNumbers);
+
+        return startupReport with
+        {
+            BootSource = enriched,
+            ProtectedBootSourceSummary = FormatProtectedBootSourceSummary(enriched)
+        };
+    }
+
+    /// <summary>
+    /// 热插拔、加载驱动或设备重扫后，按硬件标识与实时 <c>SysBack\media-marker.json</c> 重新解析当前救援启动源状态：
+    /// 1. 若启动阶段原本未通过唯一校验（<c>UnknownOrAmbiguous</c>），绝不解锁写盘；
+    /// 2. 若原救援 U 盘仍在位（即使更换 USB 口导致盘号改变），实时更新受保护盘号；
+    /// 3. 若原救援 U 盘已安全拔出（WinPE 已运行在内存 X:），切换为 <see cref="BootSourceKind.DetachedAfterRamdiskBoot"/>，
+    ///    防止新插入的移动硬盘复用旧盘号而被误锁，同时仍对任何在位的救援介质盘整盘保护。
+    /// </summary>
+    public static WinPeStartupReport RefreshForLiveHardware(
+        WinPeStartupReport startupBaselineReport,
+        DeviceSnapshot liveSnapshot,
+        IReadOnlyList<RawBootCandidateVolume>? liveCandidateVolumes = null)
+    {
+        ArgumentNullException.ThrowIfNull(startupBaselineReport);
+        ArgumentNullException.ThrowIfNull(liveSnapshot);
+
+        BootSourceResolution baseline = startupBaselineReport.BootSource;
+        if (!startupBaselineReport.IsWinPe ||
+            !startupBaselineReport.IsX64 ||
+            !startupBaselineReport.IsUefiBoot ||
+            baseline.Kind == BootSourceKind.UnknownOrAmbiguous)
+        {
+            return startupBaselineReport;
+        }
+
+        IReadOnlyList<RawBootCandidateVolume> rawVols = liveCandidateVolumes
+            ?? Win32WinPeEnvironmentProbe.EnumerateRawBootCandidateVolumesSafe();
+
+        RawBootCandidateVolume[] liveRescueVolumes = rawVols
+            .Where(v => !v.MountPoints.Any(m => m.StartsWith("X:", StringComparison.OrdinalIgnoreCase)))
+            .Where(v => v.HasValidMediaMarker && v.HasBootWim)
+            .ToArray();
+
+        int[] allLiveRescueDiskNumbers = liveRescueVolumes
+            .Where(v => !v.IsOpticalDrive)
+            .SelectMany(v => v.DiskNumbers)
+            .Distinct()
+            .OrderBy(n => n)
+            .ToArray();
+
+        if (baseline.Kind == BootSourceKind.OpticalDrive)
+        {
+            bool opticalStillPresent = baseline.OpticalVolumeGuid is Guid optGuid &&
+                liveSnapshot.Volumes.Any(v => v.VolumeGuid == optGuid && v.IsReadOnly && v.DiskExtents.Count == 0);
+
+            BootSourceResolution updatedOpt = opticalStillPresent
+                ? BootSourceResolution.UniqueOpticalDrive(
+                    baseline.OpticalVolumeGuid!.Value,
+                    isWinPeX64: baseline.IsWinPeX64,
+                    isUefiBoot: baseline.IsUefiBoot,
+                    bootMediaId: baseline.BootMediaId,
+                    additionalProtectedRescueDiskNumbers: allLiveRescueDiskNumbers)
+                : BootSourceResolution.DetachedAfterRamdiskBoot(
+                    bootMediaId: baseline.BootMediaId,
+                    additionalProtectedRescueDiskNumbers: allLiveRescueDiskNumbers,
+                    isWinPeX64: baseline.IsWinPeX64,
+                    isUefiBoot: baseline.IsUefiBoot);
+
+            return startupBaselineReport with
+            {
+                BootSource = updatedOpt,
+                ProtectedBootSourceSummary = FormatProtectedBootSourceSummary(updatedOpt)
+            };
+        }
+
+        // PhysicalDisk (or already DetachedAfterRamdiskBoot): locate original rescue USB by hardware identity or mediaId!
+        DiskInfo? liveMatchedBootDisk = null;
+
+        if (!string.IsNullOrWhiteSpace(baseline.BootDiskUniqueId))
+        {
+            liveMatchedBootDisk = liveSnapshot.Disks.FirstOrDefault(d =>
+                !string.IsNullOrWhiteSpace(d.UniqueId) &&
+                string.Equals(d.UniqueId.Trim(), baseline.BootDiskUniqueId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (liveMatchedBootDisk is null && !string.IsNullOrWhiteSpace(baseline.BootDiskDeviceInstanceId))
+        {
+            liveMatchedBootDisk = liveSnapshot.Disks.FirstOrDefault(d =>
+                !string.IsNullOrWhiteSpace(d.DeviceInstanceId) &&
+                string.Equals(d.DeviceInstanceId.Trim(), baseline.BootDiskDeviceInstanceId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (liveMatchedBootDisk is null && !string.IsNullOrWhiteSpace(baseline.BootMediaId))
+        {
+            int[] matchingMediaDisks = liveRescueVolumes
+                .Where(v => !v.IsOpticalDrive && string.Equals(v.MediaId, baseline.BootMediaId, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(v => v.DiskNumbers)
+                .Distinct()
+                .ToArray();
+
+            if (matchingMediaDisks.Length == 1)
+            {
+                liveMatchedBootDisk = liveSnapshot.Disks.FirstOrDefault(d => d.DiskNumber == matchingMediaDisks[0]);
+            }
+        }
+
+        // Fallback when startup had no hardware ID & no mediaId: only match old BootDiskNumber if that disk STILL carries rescue media!
+        if (liveMatchedBootDisk is null &&
+            string.IsNullOrWhiteSpace(baseline.BootDiskUniqueId) &&
+            string.IsNullOrWhiteSpace(baseline.BootDiskDeviceInstanceId) &&
+            string.IsNullOrWhiteSpace(baseline.BootMediaId) &&
+            baseline.BootDiskNumber is int origNum &&
+            allLiveRescueDiskNumbers.Contains(origNum))
+        {
+            liveMatchedBootDisk = liveSnapshot.Disks.FirstOrDefault(d => d.DiskNumber == origNum);
+        }
+
+        BootSourceResolution updated;
+        if (liveMatchedBootDisk is not null)
+        {
+            int[] extraRescueDisks = allLiveRescueDiskNumbers.Where(n => n != liveMatchedBootDisk.DiskNumber).ToArray();
+            updated = BootSourceResolution.UniquePhysicalDisk(
+                bootDiskNumber: liveMatchedBootDisk.DiskNumber,
+                isWinPeX64: baseline.IsWinPeX64,
+                isUefiBoot: baseline.IsUefiBoot,
+                bootDiskUniqueId: liveMatchedBootDisk.UniqueId ?? baseline.BootDiskUniqueId,
+                bootDiskDeviceInstanceId: liveMatchedBootDisk.DeviceInstanceId ?? baseline.BootDiskDeviceInstanceId,
+                bootMediaId: baseline.BootMediaId,
+                additionalProtectedRescueDiskNumbers: extraRescueDisks);
+        }
+        else
+        {
+            updated = BootSourceResolution.DetachedAfterRamdiskBoot(
+                bootDiskUniqueId: baseline.BootDiskUniqueId,
+                bootDiskDeviceInstanceId: baseline.BootDiskDeviceInstanceId,
+                bootMediaId: baseline.BootMediaId,
+                additionalProtectedRescueDiskNumbers: allLiveRescueDiskNumbers,
+                isWinPeX64: baseline.IsWinPeX64,
+                isUefiBoot: baseline.IsUefiBoot);
+        }
+
+        return startupBaselineReport with
+        {
+            BootSource = updated,
+            ProtectedBootSourceSummary = FormatProtectedBootSourceSummary(updated)
+        };
+    }
+
+    public static string FormatProtectedBootSourceSummary(BootSourceResolution bootSource) =>
+        bootSource.Kind switch
+        {
+            BootSourceKind.OpticalDrive => "当前救援启动介质：只读救援光盘（已自动保护，不会被选为写盘目标）",
+            BootSourceKind.PhysicalDisk => $"当前救援启动介质：救援启动盘（物理磁盘 #{bootSource.BootDiskNumber} 整盘已受保护，不会被误清空）",
+            BootSourceKind.DetachedAfterRamdiskBoot => "当前救援环境已完整运行在内存中（原救援 U 盘已拔出，可安全连接移动硬盘或其他硬盘操作）",
+            _ => "当前救援启动介质：未能唯一确认位置（已自动锁定写盘功能，保护所有硬盘）"
+        };
 
     private static BootSourceResolution ResolveBootSource(
         WinPeRawObservation obs,
@@ -195,7 +376,11 @@ public sealed class WinPeStartupInspector
             RawBootCandidateVolume[] opticalMatches = eligible.Where(v => v.IsOpticalDrive).ToArray();
             if (opticalMatches.Length == 1 && opticalMatches[0].VolumeGuid is Guid optGuid)
             {
-                return BootSourceResolution.UniqueOpticalDrive(optGuid, isWinPeX64: true, isUefiBoot: true);
+                return BootSourceResolution.UniqueOpticalDrive(
+                    optGuid,
+                    isWinPeX64: true,
+                    isUefiBoot: true,
+                    bootMediaId: opticalMatches[0].MediaId);
             }
 
             return BootSourceResolution.UnknownOrAmbiguous(
@@ -220,13 +405,21 @@ public sealed class WinPeStartupInspector
                 RawBootCandidateVolume hit = driveMatches[0];
                 if (hit.IsOpticalDrive && hit.VolumeGuid is Guid cdGuid)
                 {
-                    return BootSourceResolution.UniqueOpticalDrive(cdGuid, isWinPeX64: true, isUefiBoot: true);
+                    return BootSourceResolution.UniqueOpticalDrive(
+                        cdGuid,
+                        isWinPeX64: true,
+                        isUefiBoot: true,
+                        bootMediaId: hit.MediaId);
                 }
 
                 int[] distinctDisks = hit.DiskNumbers.Distinct().ToArray();
                 if (distinctDisks.Length == 1)
                 {
-                    return BootSourceResolution.UniquePhysicalDisk(distinctDisks[0], isWinPeX64: true, isUefiBoot: true);
+                    return BootSourceResolution.UniquePhysicalDisk(
+                        distinctDisks[0],
+                        isWinPeX64: true,
+                        isUefiBoot: true,
+                        bootMediaId: hit.MediaId);
                 }
             }
 
@@ -242,13 +435,21 @@ public sealed class WinPeStartupInspector
             RawBootCandidateVolume sole = eligible[0];
             if (sole.IsOpticalDrive && sole.VolumeGuid is Guid soleOptGuid)
             {
-                return BootSourceResolution.UniqueOpticalDrive(soleOptGuid, isWinPeX64: true, isUefiBoot: true);
+                return BootSourceResolution.UniqueOpticalDrive(
+                    soleOptGuid,
+                    isWinPeX64: true,
+                    isUefiBoot: true,
+                    bootMediaId: sole.MediaId);
             }
 
             int[] disks = sole.DiskNumbers.Distinct().ToArray();
             if (disks.Length == 1)
             {
-                return BootSourceResolution.UniquePhysicalDisk(disks[0], isWinPeX64: true, isUefiBoot: true);
+                return BootSourceResolution.UniquePhysicalDisk(
+                    disks[0],
+                    isWinPeX64: true,
+                    isUefiBoot: true,
+                    bootMediaId: sole.MediaId);
             }
         }
 
@@ -457,6 +658,9 @@ public sealed class Win32WinPeEnvironmentProbe : IWinPeEnvironmentProbe
             return false;
         }
     }
+
+    public static IReadOnlyList<RawBootCandidateVolume> EnumerateRawBootCandidateVolumesSafe() =>
+        EnumerateRawBootCandidateVolumes();
 
     private static IReadOnlyList<RawBootCandidateVolume> EnumerateRawBootCandidateVolumes()
     {

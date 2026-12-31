@@ -35,6 +35,9 @@ public sealed record OnlineBackupRequest
     /// <summary>当目标分区与源系统位于同一块物理硬盘时，用户是否已确认单盘故障风险（§3.3 第 1 项）。</summary>
     public bool AcknowledgeSamePhysicalDiskRisk { get; init; }
 
+    /// <summary>WIM 压缩模式；默认采用高速 <see cref="WimCompression.Xpress"/>（速度较 LZX 快 4–8 倍），亦支持 <see cref="WimCompression.Lzx"/>。</summary>
+    public WimCompression Compression { get; init; } = WimCompression.Xpress;
+
     /// <summary>可选操作记录文件路径（必须位于 <c>.partial</c> 临时目录及源卷之外）。</summary>
     public string? JournalFilePath { get; init; }
 }

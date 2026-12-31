@@ -27,8 +27,8 @@ public enum ReCenterScreenKind
 
 /// <summary>
 /// <c>SysBack.RE</c> 完整救援环境主窗体（PLAN.md §1.4、§1.5、§5.1、§5.7；docs/ux/re-flows-and-wireframes.md；TASKS.md T44）。
-/// 集成启动时上次未完成写盘提示页（<c>R_INT</c>）、救援三入口首页（<c>R0</c>）、恢复向导（<c>R1–R6</c>）、
-/// 只读演练（<c>D1–D4</c>）及“更多工具”（离线备份、独立启动修复、解锁、驱动加载与脱敏诊断导出）。
+/// 集成启动时上次未完成写盘提示页（<c>R_INT</c>）、救援三入口首页（<c>R0</c>：备份这台电脑 / 恢复这台电脑 / 更多工具）、
+/// 离线备份、恢复向导（<c>R1–R6</c>）及“更多工具”（只读演练检测 <c>D1–D4</c>、独立启动修复、文件浏览、解锁、驱动加载与脱敏诊断导出）。
 /// </summary>
 public sealed class ReCenterForm : Form
 {
@@ -152,7 +152,11 @@ public sealed class ReCenterForm : Form
         ClearActiveSubViews();
         CurrentScreen = ReCenterScreenKind.RecoveryWizard;
 
-        var wizard = new RecoveryWizardView(_workspace, _recoveryBackend, onReturnHome: NavigateToHome);
+        var wizard = new RecoveryWizardView(
+            _workspace,
+            _recoveryBackend,
+            onReturnHome: NavigateToHome,
+            onNavigateBootRepair: OpenBootRepairWizard);
         ActiveRecoveryWizard = wizard;
         SwapContent(wizard);
     }
@@ -163,7 +167,7 @@ public sealed class ReCenterForm : Form
         ClearActiveSubViews();
         CurrentScreen = ReCenterScreenKind.DryRunWizard;
 
-        var dryRun = new DryRunWizardView(_workspace, _dryRunBackend, onReturnHome: NavigateToHome);
+        var dryRun = new DryRunWizardView(_workspace, _dryRunBackend, onReturnHome: NavigateToMoreTools);
         ActiveDryRunWizard = dryRun;
         SwapContent(dryRun);
     }
@@ -178,7 +182,7 @@ public sealed class ReCenterForm : Form
             _workspace,
             _toolsBackend,
             onReturnHome: NavigateToHome,
-            onOpenOfflineBackup: OpenOfflineBackupWizard,
+            onOpenDryRun: OpenDryRunWizard,
             onOpenBootRepair: OpenBootRepairWizard);
         ActiveToolsHub = hub;
         SwapContent(hub);
@@ -195,7 +199,7 @@ public sealed class ReCenterForm : Form
         ClearActiveSubViews();
         CurrentScreen = ReCenterScreenKind.OfflineBackupWizard;
 
-        var wiz = new OfflineBackupWizardView(_workspace, _toolsBackend, onReturn: NavigateToMoreTools);
+        var wiz = new OfflineBackupWizardView(_workspace, _toolsBackend, onReturn: NavigateToHome);
         ActiveOfflineBackupWizard = wiz;
         SwapContent(wiz);
     }
@@ -250,6 +254,14 @@ public sealed class ReCenterForm : Form
                     _ = _workspace.GetLatestDevices(forceRescan: true);
                     ActiveRecoveryWizard?.NotifyHardwareEnvironmentChanged();
                     ActiveBootRepairWizard?.NotifyHardwareEnvironmentChanged();
+                    ActiveOfflineBackupWizard?.NotifyHardwareEnvironmentChanged();
+                    ActiveDryRunWizard?.NotifyHardwareEnvironmentChanged();
+                    ActiveToolsHub?.NotifyHardwareEnvironmentChanged();
+
+                    if (CurrentScreen == ReCenterScreenKind.Home)
+                    {
+                        NavigateToHome();
+                    }
                 }
             }
         }
@@ -340,8 +352,8 @@ public sealed class ReCenterForm : Form
     {
         var home = new ReHomeView(_workspace.StartupReport);
         home.FontScaleToggleButton.Text = _isLargeFontEnabled ? "恢复标准字号(&Z)" : "放大字号(&Z)";
+        home.BackupEntryButton.Click += (_, _) => OpenOfflineBackupWizard();
         home.RestoreEntryButton.Click += (_, _) => OpenRecoveryWizard();
-        home.DryRunEntryButton.Click += (_, _) => OpenDryRunWizard();
         home.MoreToolsEntryButton.Click += (_, _) => NavigateToMoreTools();
         home.FontScaleToggleButton.Click += (_, _) => ToggleFontScale();
         home.RebootButton.Click += (_, _) => ConfirmAndPowerAction(reboot: true);

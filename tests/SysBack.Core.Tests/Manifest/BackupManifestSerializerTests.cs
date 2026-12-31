@@ -542,6 +542,25 @@ public sealed class BackupManifestSerializerTests
     }
 
     [Fact]
+    public void RoundTrip_XpressAndLzxCompression_BothSupported_AndUnknownCompressionRejected()
+    {
+        BackupManifest xpressManifest = CreateValidOnlineManifest() with
+        {
+            Wim = CreateValidOnlineManifest().Wim with { Compression = WimCompression.Xpress }
+        };
+
+        string xpressJson = BackupManifestSerializer.Serialize(xpressManifest);
+        Assert.Contains("\"compression\": \"xpress\"", xpressJson, StringComparison.Ordinal);
+
+        BackupManifest parsedXpress = BackupManifestSerializer.Deserialize(xpressJson);
+        Assert.Equal(WimCompression.Xpress, parsedXpress.Wim.Compression);
+
+        string unknownJson = xpressJson.Replace("\"compression\": \"xpress\"", "\"compression\": \"lzms\"", StringComparison.Ordinal);
+        var badEx = Assert.Throws<SysBackException>(() => BackupManifestSerializer.Deserialize(unknownJson));
+        Assert.Equal(SysBackErrorId.BackupInvalid, badEx.Error.Id);
+    }
+
+    [Fact]
     public void FormatSamples_ExistAndPassStrictDeserialization()
     {
         string repoRoot = FindRepositoryRoot();

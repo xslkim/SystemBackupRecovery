@@ -196,6 +196,110 @@ public sealed class OperationPlanAndConfirmationTests
     }
 
     [Fact]
+    public void BootSource_DetachedAfterRamdiskBoot_AllowsRestoreOnReusedDiskNumber_WhileStillProtectingReinsertedOrAdditionalRescueMedia()
+    {
+        DeviceSnapshot baseSnap = CreateStandardMultiDiskSnapshot();
+        var externalBackup = new DetectedBackupLocation
+        {
+            DiskNumber = 1,
+            VolumeRange = new ByteRange(1 * MiB, 200 * GiB),
+            BackupId = Guid.NewGuid(),
+        };
+
+        // 1. Rescue USB (originally Disk 2, SN="SN-USB-BOOT-002") was unplugged after WinPE loaded into RAM,
+        //    and a brand-new blank target HDD took over Disk 2 with a different UniqueId ("SN-NEW-TARGET-HDD")!
+        DiskInfo replacedDisk2 = new()
+        {
+            DiskNumber = 2,
+            DeviceInstanceId = @"USBSTOR\DISK&VEN_NEW&PROD_HDD\2",
+            UniqueId = "SN-NEW-TARGET-HDD",
+            Model = "New Replacement SSD",
+            PartitionStyle = PartitionStyle.Unknown,
+            SizeBytes = 256 * GiB,
+            LogicalSectorSize = 512,
+            PhysicalSectorSize = 4096,
+            BusType = StorageBusType.Usb,
+            IsDynamic = false,
+            IsStorageSpaces = false,
+            IsVirtual = false,
+            IsReadOnly = false,
+            IsOffline = false,
+            IsSystem = false,
+            IsBoot = false,
+            Partitions = [],
+        };
+
+        DeviceSnapshot snapAfterSwap = baseSnap with
+        {
+            Disks = [.. baseSnap.Disks.Where(d => d.DiskNumber != 2), replacedDisk2],
+            Volumes = [.. baseSnap.Volumes.Where(v => v.DiskExtents.All(e => e.DiskNumber != 2))],
+        };
+
+        // 1a. Detached boot source allows restoring onto Disk 0 AND onto the newly plugged Disk 2!
+        BootSourceResolution detachedBoot = BootSourceResolution.DetachedAfterRamdiskBoot(
+            bootDiskUniqueId: "SN-USB-BOOT-002",
+            bootMediaId: "MEDIA-002");
+
+        PlanningEvaluationResult<OperationPlan> modeBOnDisk0 = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapAfterSwap,
+            BootSource = detachedBoot,
+            ActiveBackupLocation = externalBackup,
+            AllDetectedBackups = [externalBackup],
+            TargetDiskNumber = 0,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+        });
+        Assert.True(modeBOnDisk0.IsSuccess);
+
+        PlanningEvaluationResult<OperationPlan> modeBOnReusedDisk2 = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapAfterSwap,
+            BootSource = detachedBoot,
+            ActiveBackupLocation = externalBackup,
+            AllDetectedBackups = [externalBackup],
+            TargetDiskNumber = 2,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+        });
+        Assert.True(modeBOnReusedDisk2.IsSuccess);
+
+        // 1b. Stale PhysicalDisk(2, bootDiskUniqueId="SN-USB-BOOT-002") without refresh detects disk-number reuse mismatch!
+        PlanningEvaluationResult<OperationPlan> staleMismatch = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapAfterSwap,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(2, bootDiskUniqueId: "SN-USB-BOOT-002"),
+            ActiveBackupLocation = externalBackup,
+            AllDetectedBackups = [externalBackup],
+            TargetDiskNumber = 0,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+        });
+        Assert.False(staleMismatch.IsSuccess);
+        Assert.Equal(SysBackErrorId.BootDiskConflict, staleMismatch.Error!.Id);
+
+        // 2. If the original rescue USB is re-inserted at Disk 3 (same UniqueId) OR another rescue USB is at Disk 4, BOTH are protected!
+        DiskInfo reinsertedUsbAt3 = baseSnap.Disks.Single(d => d.DiskNumber == 2) with
+        {
+            DiskNumber = 3,
+            UniqueId = "SN-USB-BOOT-002",
+        };
+        DeviceSnapshot snapWithReinserted = snapAfterSwap with
+        {
+            Disks = [.. snapAfterSwap.Disks, reinsertedUsbAt3],
+        };
+
+        PlanningEvaluationResult<OperationPlan> blockedReinserted = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapWithReinserted,
+            BootSource = detachedBoot,
+            ActiveBackupLocation = externalBackup,
+            AllDetectedBackups = [externalBackup],
+            TargetDiskNumber = 3,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+        });
+        Assert.False(blockedReinserted.IsSuccess);
+        Assert.Equal(SysBackErrorId.BootDiskConflict, blockedReinserted.Error!.Id);
+    }
+
+    [Fact]
     public void UnrecognizedOrLockedPartitions_ModeAAgnosticOnNonTarget_ModeARepartitionOnTarget_ModeBRequiresPerPartitionAck()
     {
         // Add an unrecognized Linux/ext4 partition (no readable Windows FS) on Disk 0
@@ -494,6 +598,36 @@ public sealed class OperationPlanAndConfirmationTests
 
         // Revalidation passes with unchanged snapshot & payload
         ConfirmationManager.ValidateForExecution(cleanUsbOk.Value!, confirmation, baseSnap, payloadIdentity);
+
+        // 5. Cleared / factory-blank 0-partition removable USB stick with Windows synthetic whole-disk RAW volume (Offset=0, FileSystem=null) MUST be allowed!
+        DiskInfo clearedUsbDisk = baseSnap.Disks.Single(d => d.DiskNumber == 2) with
+        {
+            Partitions = [],
+        };
+        VolumeInfo syntheticWholeDiskRawVol = baseSnap.Volumes.Single(v => v.VolumeGuid == UsbBootVolGuid) with
+        {
+            DriveLetter = null,
+            MountPoints = [],
+            FileSystem = null,
+            BitLockerState = BitLockerState.Unknown,
+            DiskExtents = [new VolumeDiskExtent { DiskNumber = 2, PartitionNumber = null, OffsetBytes = 0, LengthBytes = 32 * GiB }],
+        };
+        DeviceSnapshot snapClearedUsb = baseSnap with
+        {
+            Disks = [.. baseSnap.Disks.Where(d => d.DiskNumber != 2), clearedUsbDisk],
+            Volumes = [.. baseSnap.Volumes.Where(v => v.VolumeGuid != UsbBootVolGuid), syntheticWholeDiskRawVol],
+        };
+        PlanningEvaluationResult<OperationPlan> clearedUsbOk = OperationPlanBuilder.BuildUsbMediaPlan(new UsbMediaPlanRequest
+        {
+            Snapshot = snapClearedUsb,
+            CandidateUsbDiskNumber = 2,
+            RunningProgramDiskNumbers = [0],
+            TemporaryWorkingDiskNumbers = [0],
+            PayloadSourceDiskNumbers = [0],
+            AllDetectedBackups = [],
+            LayoutRequest = CreateUsbLayoutRequest(32 * GiB),
+        });
+        Assert.True(clearedUsbOk.IsSuccess);
     }
 
     [Fact]

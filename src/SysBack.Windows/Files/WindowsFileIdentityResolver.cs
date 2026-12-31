@@ -110,6 +110,7 @@ internal sealed class Win32FileIdentityBackend : IFileIdentityBackend
     private const uint OpenExisting = 3;
     private const uint FileFlagBackupSemantics = 0x02000000;
     private const uint FileFlagOpenReparsePoint = 0x00200000;
+    private const uint FileFlagSequentialScan = 0x08000000;
 
     private const uint VolumeNameDos = 0x0;
     private const uint VolumeNameGuid = 0x1;
@@ -118,7 +119,7 @@ internal sealed class Win32FileIdentityBackend : IFileIdentityBackend
 
     public SafeFileHandle OpenReadHandle(string path, bool openReparsePoint)
     {
-        uint flags = FileFlagBackupSemantics | (openReparsePoint ? FileFlagOpenReparsePoint : 0u);
+        uint flags = FileFlagBackupSemantics | FileFlagSequentialScan | (openReparsePoint ? FileFlagOpenReparsePoint : 0u);
         SafeFileHandle handle = CreateFileW(path, GenericRead, FileShareRead, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         if (handle.IsInvalid)
         {
