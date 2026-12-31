@@ -24,6 +24,7 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
     private readonly WindowsDeviceEnumerator _deviceEnumerator = new();
     private readonly WindowsFileIdentityResolver _identityResolver = new();
     private readonly WimgapiEngine _wimEngine = WimgapiEngine.CreateDefault();
+    private readonly SbkPartitionBlockEngine _blockEngine = SbkPartitionBlockEngine.CreateDefault();
     private readonly BackupRepository _backupRepository;
     private readonly BackupSharedPipeline _sharedPipeline;
     private readonly FileSystemEfsScanner _efsScanner = new();
@@ -33,7 +34,7 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
 
     public WindowsAppWorkspaceBackend()
     {
-        _backupRepository = new BackupRepository(_wimEngine, _identityResolver);
+        _backupRepository = new BackupRepository(_wimEngine, _identityResolver, _blockEngine);
         _sharedPipeline = new BackupSharedPipeline(_identityResolver, _backupRepository);
     }
 
@@ -105,36 +106,40 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
             request.IncludeSeparateWinReImage,
             osMeta);
 
-        IReadOnlyList<ProgressStageBadge> efsStages =
-        [
-            new ProgressStageBadge("1. 检查系统与分区", IsCompleted: true, IsActive: false),
-            new ProgressStageBadge("2. 核算目标盘空间", IsCompleted: true, IsActive: false),
-            new ProgressStageBadge("3. 检查单文件加密状态", IsCompleted: false, IsActive: true)
-        ];
+        IReadOnlyList<string> efsFiles = [];
+        if (request.Engine != Core.Manifest.BackupEngineKind.Block)
+        {
+            IReadOnlyList<ProgressStageBadge> efsStages =
+            [
+                new ProgressStageBadge("1. 检查系统与分区", IsCompleted: true, IsActive: false),
+                new ProgressStageBadge("2. 核算目标盘空间", IsCompleted: true, IsActive: false),
+                new ProgressStageBadge("3. 检查单文件加密状态", IsCompleted: false, IsActive: true)
+            ];
 
-        progress?.Report(new BackupPreflightProgress(
-            StageTitle: "正在检查系统盘是否存在单文件加密…",
-            Percent: null,
-            DetailText: "正在快速扫描系统分区文件",
-            Stages: efsStages));
+            progress?.Report(new BackupPreflightProgress(
+                StageTitle: "正在检查系统盘是否存在单文件加密…",
+                Percent: null,
+                DetailText: "正在快速扫描系统分区文件",
+                Stages: efsStages));
 
-        long lastReportTick = Environment.TickCount64;
-        IReadOnlyList<string> efsFiles = _efsScanner.ScanForEncryptedFiles(
-            _systemInspector.ActiveWindowsRootPath,
-            count =>
-            {
-                long now = Environment.TickCount64;
-                if (now - lastReportTick >= 100)
+            long lastReportTick = Environment.TickCount64;
+            efsFiles = _efsScanner.ScanForEncryptedFiles(
+                _systemInspector.ActiveWindowsRootPath,
+                count =>
                 {
-                    lastReportTick = now;
-                    progress?.Report(new BackupPreflightProgress(
-                        StageTitle: "正在检查系统盘是否存在单文件加密…",
-                        Percent: null,
-                        DetailText: $"已快速扫描 {count:N0} 个系统文件",
-                        Stages: efsStages));
-                }
-            },
-            cancellationToken);
+                    long now = Environment.TickCount64;
+                    if (now - lastReportTick >= 100)
+                    {
+                        lastReportTick = now;
+                        progress?.Report(new BackupPreflightProgress(
+                            StageTitle: "正在检查系统盘是否存在单文件加密…",
+                            Percent: null,
+                            DetailText: $"已快速扫描 {count:N0} 个系统文件",
+                            Stages: efsStages));
+                    }
+                },
+                cancellationToken);
+        }
 
         bool lowBatteryNoAc = CheckLowBatteryWithoutAc();
         IReadOnlyList<string> otherDataVolumes = BuildExcludedDataVolumesSummary(snapshot, activeWinVol);
@@ -399,6 +404,7 @@ public sealed class WindowsAppWorkspaceBackend : IAppWorkspaceBackend
 
         // 支持用户直接选中某个具体备份子目录，也支持选中外层总目录（如 E:\SysBack）
         bool hasDirectPair = Directory.GetFiles(full, "*.wim", SearchOption.TopDirectoryOnly).Length > 0 ||
+                             Directory.GetFiles(full, "*.sbk", SearchOption.TopDirectoryOnly).Length > 0 ||
                              Directory.GetFiles(full, "*.json", SearchOption.TopDirectoryOnly).Length > 0;
 
         if (hasDirectPair)

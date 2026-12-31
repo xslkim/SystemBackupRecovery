@@ -425,7 +425,7 @@ public sealed class BackupRepositoryTests
         var pair = await WriteSyntheticBackupPairAsync(partialDir, "SysBack_20261231_001", backupId, 16384, ct);
         BackupManifest xpressManifest = pair.Manifest with
         {
-            Wim = pair.Manifest.Wim with { Compression = WimCompression.Xpress }
+            Wim = pair.Manifest.Wim! with { Compression = WimCompression.Xpress }
         };
         await File.WriteAllBytesAsync(
             Path.Combine(partialDir, "SysBack_20261231_001.json"),

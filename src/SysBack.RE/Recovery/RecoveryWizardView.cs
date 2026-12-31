@@ -939,6 +939,11 @@ public sealed class RecoveryWizardView : UserControl
                 TargetEspPartitionGuid = _selectedEspPartitionGuid.Value,
                 ReusedEspRequest = reusedEsp,
                 WindowsBudget = RePlanningHelper.BuildWindowsSpaceBudget(_verifiedLease.Manifest),
+                BackupEngine = _verifiedLease.Manifest.Engine,
+                RequiredLogicalSectorSize = _verifiedLease.Manifest.Engine == BackupEngineKind.Block
+                    ? _verifiedLease.Manifest.Source.LogicalSectorSize
+                    : null,
+                RequiredMinimumWindowsPartitionBytes = _verifiedLease.Manifest.BlockImage?.SourcePartitionLengthBytes,
                 EspArchiveDestinationDiskNumber = aux.DiskNumber,
                 EspArchiveDestinationRange = aux.VolumeRange
             });
@@ -987,6 +992,11 @@ public sealed class RecoveryWizardView : UserControl
             AllDetectedBackups = _discovery.AllDetectedLocations,
             TargetDiskNumber = diskNum,
             WindowsBudget = RePlanningHelper.BuildWindowsSpaceBudget(_verifiedLease.Manifest),
+            BackupEngine = _verifiedLease.Manifest.Engine,
+            RequiredLogicalSectorSize = _verifiedLease.Manifest.Engine == BackupEngineKind.Block
+                ? _verifiedLease.Manifest.Source.LogicalSectorSize
+                : null,
+            RequiredMinimumWindowsPartitionBytes = _verifiedLease.Manifest.BlockImage?.SourcePartitionLengthBytes,
             WinReContentSizeBytes = RePlanningHelper.ResolveWinReContentSizeBytes(_verifiedLease.Manifest),
             AcknowledgedUninspectedPartitionRanges = ackRanges
         });
@@ -1442,9 +1452,10 @@ public sealed class RecoveryWizardView : UserControl
     {
         string dateText = item.Manifest.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         string osName = RePlanningHelper.SanitizePlainUiText($"{item.Manifest.Source.WindowsVersion} {item.Manifest.Source.Edition}");
-        string sizeText = RePlanningHelper.FormatCapacity(item.Manifest.Wim.FileSizeBytes);
+        string sizeText = RePlanningHelper.FormatCapacity(item.Manifest.PrimaryPayloadSizeBytes);
         string diskName = RePlanningHelper.SanitizePlainUiText(item.HostDiskDisplayModel);
-        string captureNote = item.Manifest.Capture.Method == CaptureMethod.Offline ? "救援环境离线备份" : "系统运行中热备份";
+        string engineTag = item.Manifest.Engine == BackupEngineKind.Block ? "极速整分区镜像" : "文件级兼容镜像";
+        string captureNote = $"{(item.Manifest.Capture.Method == CaptureMethod.Offline ? "救援环境离线备份" : "系统运行中热备份")} · {engineTag}";
 
         return new BackupSummaryCardControl
         {

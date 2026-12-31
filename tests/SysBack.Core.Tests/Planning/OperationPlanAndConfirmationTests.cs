@@ -932,4 +932,129 @@ public sealed class OperationPlanAndConfirmationTests
         PayloadFileSizes = [500 * MiB, 50 * MiB, 2 * MiB],
         DataPartitionFileSystem = UsbDataFileSystem.Ntfs,
     };
+
+    [Fact]
+    public void BlockEngineRestorePlans_EnforceTargetPartitionSizeAndLogicalSectorSize_InBothModeAAndModeB()
+    {
+        DeviceSnapshot snapshot = CreateStandardMultiDiskSnapshot();
+        var externalBackupOnDisk1 = new DetectedBackupLocation
+        {
+            DiskNumber = 1,
+            VolumeRange = new ByteRange(1 * MiB, 200 * GiB),
+            BackupId = Guid.Parse("99999999-0000-4000-8000-000000000099"),
+        };
+
+        // Target Disk 0 has 512-byte logical sector and 70 GiB Windows partition (128 GiB total disk)
+        // 1. Mode A with 80 GiB source block image -> rejected with InsufficientSpace
+        PlanningEvaluationResult<OperationPlan> modeATooSmall = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
+        {
+            Snapshot = snapshot,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            TargetWindowsPartitionGuid = WinPartGuid,
+            TargetEspPartitionGuid = EspPartGuid,
+            ReusedEspRequest = CreateHealthyReusedEspRequest(),
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            BackupEngine = BackupEngineKind.Block,
+            RequiredLogicalSectorSize = 512,
+            RequiredMinimumWindowsPartitionBytes = 80 * GiB,
+            EspArchiveDestinationDiskNumber = 2,
+            EspArchiveDestinationRange = new ByteRange(2 * GiB, 10 * GiB),
+        });
+        Assert.False(modeATooSmall.IsSuccess);
+        Assert.Equal(SysBackErrorId.InsufficientSpace, modeATooSmall.Error!.Id);
+
+        // 2. Mode A with 4096-byte logical sector block image onto 512e disk -> rejected with VersionUnsupported
+        PlanningEvaluationResult<OperationPlan> modeASectorMismatch = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
+        {
+            Snapshot = snapshot,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            TargetWindowsPartitionGuid = WinPartGuid,
+            TargetEspPartitionGuid = EspPartGuid,
+            ReusedEspRequest = CreateHealthyReusedEspRequest(),
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            BackupEngine = BackupEngineKind.Block,
+            RequiredLogicalSectorSize = 4096,
+            RequiredMinimumWindowsPartitionBytes = 50 * GiB,
+            EspArchiveDestinationDiskNumber = 2,
+            EspArchiveDestinationRange = new ByteRange(2 * GiB, 10 * GiB),
+        });
+        Assert.False(modeASectorMismatch.IsSuccess);
+        Assert.Equal(SysBackErrorId.VersionUnsupported, modeASectorMismatch.Error!.Id);
+
+        // 3. Mode A with exact 70 GiB source block image & 512-byte sector -> succeeds
+        PlanningEvaluationResult<OperationPlan> modeAExactOk = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
+        {
+            Snapshot = snapshot,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            TargetWindowsPartitionGuid = WinPartGuid,
+            TargetEspPartitionGuid = EspPartGuid,
+            ReusedEspRequest = CreateHealthyReusedEspRequest(),
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            BackupEngine = BackupEngineKind.Block,
+            RequiredLogicalSectorSize = 512,
+            RequiredMinimumWindowsPartitionBytes = 70 * GiB,
+            EspArchiveDestinationDiskNumber = 2,
+            EspArchiveDestinationRange = new ByteRange(2 * GiB, 10 * GiB),
+        });
+        Assert.True(modeAExactOk.IsSuccess);
+
+        // 4. Mode B onto 128 GiB target disk when source block Windows partition was 127.9 GiB (e.g. 512G -> 500G after ESP+MSR+WinRE overhead) -> rejected with InsufficientSpace
+        PlanningEvaluationResult<OperationPlan> modeBTooSmall = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapshot,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            WinReContentSizeBytes = 600 * MiB,
+            BackupEngine = BackupEngineKind.Block,
+            RequiredLogicalSectorSize = 512,
+            RequiredMinimumWindowsPartitionBytes = (128 * GiB) - (200 * MiB),
+        });
+        Assert.False(modeBTooSmall.IsSuccess);
+        Assert.Equal(SysBackErrorId.InsufficientSpace, modeBTooSmall.Error!.Id);
+
+        // 5. Mode B with 4096-byte logical sector mismatch -> rejected with VersionUnsupported
+        PlanningEvaluationResult<OperationPlan> modeBSectorMismatch = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapshot,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            WinReContentSizeBytes = 600 * MiB,
+            BackupEngine = BackupEngineKind.Block,
+            RequiredLogicalSectorSize = 4096,
+            RequiredMinimumWindowsPartitionBytes = 70 * GiB,
+        });
+        Assert.False(modeBSectorMismatch.IsSuccess);
+        Assert.Equal(SysBackErrorId.VersionUnsupported, modeBSectorMismatch.Error!.Id);
+
+        // 6. Mode B onto larger 128 GiB disk from 70 GiB source block image -> succeeds!
+        PlanningEvaluationResult<OperationPlan> modeBLargerOk = OperationPlanBuilder.BuildRestoreModeBPlan(new RestoreModeBPlanRequest
+        {
+            Snapshot = snapshot,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            WinReContentSizeBytes = 600 * MiB,
+            BackupEngine = BackupEngineKind.Block,
+            RequiredLogicalSectorSize = 512,
+            RequiredMinimumWindowsPartitionBytes = 70 * GiB,
+        });
+        Assert.True(modeBLargerOk.IsSuccess);
+    }
 }

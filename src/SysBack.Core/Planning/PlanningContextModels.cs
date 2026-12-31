@@ -226,6 +226,12 @@ public sealed record RestoreModeAPlanRequest
 
     public required WindowsSpaceBudgetRequest WindowsBudget { get; init; }
 
+    public BackupEngineKind BackupEngine { get; init; } = BackupEngineKind.Wim;
+
+    public int? RequiredLogicalSectorSize { get; init; }
+
+    public long? RequiredMinimumWindowsPartitionBytes { get; init; }
+
     /// <summary>模式 A 写入前用于独立留档现有 ESP 内容的外部可写目标盘与区间（§5.2、§5.7）。</summary>
     public required int EspArchiveDestinationDiskNumber { get; init; }
 
@@ -255,6 +261,12 @@ public sealed record RestoreModeBPlanRequest
     public required int TargetDiskNumber { get; init; }
 
     public required WindowsSpaceBudgetRequest WindowsBudget { get; init; }
+
+    public BackupEngineKind BackupEngine { get; init; } = BackupEngineKind.Wim;
+
+    public int? RequiredLogicalSectorSize { get; init; }
+
+    public long? RequiredMinimumWindowsPartitionBytes { get; init; }
 
     public long? WinReContentSizeBytes { get; init; }
 

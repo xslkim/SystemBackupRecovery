@@ -330,9 +330,8 @@ internal sealed class UsbTargetWriteCacheScope : IDisposable
         public int WriteRetentionPriority;
         public ushort DisablePrefetchTransferLength;
         public byte PrefetchScalar;
-        public ushort PrefetchMinimum;
-        public ushort PrefetchMaximum;
-        public ushort PrefetchMaximumBlocks;
+        // Preserves all 8 bytes (offsets 16..23) of the ntdddisk.h ScalarPrefetch / BlockPrefetch union
+        public ulong PrefetchUnionRaw;
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

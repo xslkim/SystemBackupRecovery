@@ -31,6 +31,7 @@ public sealed class OfflineBackupWizardView : UserControl
     private string _targetDirectoryPath = string.Empty;
     private bool _includeSeparateRecovery = true;
     private bool _useMaxCompression;
+    private Core.Manifest.BackupEngineKind _selectedEngine = Core.Manifest.BackupEngineKind.Block;
     private OnlineBackupResult? _backupResult;
     private CancellationTokenSource? _activeCts;
     private bool _isBusy;
@@ -75,6 +76,13 @@ public sealed class OfflineBackupWizardView : UserControl
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public OfflineWindowsInstallationCandidate? SelectedInstallation => _selectedInstallation;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Core.Manifest.BackupEngineKind SelectedEngine
+    {
+        get => _selectedEngine;
+        set => _selectedEngine = value;
+    }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public CheckBox? ConfirmCheckBox { get; private set; }
@@ -168,6 +176,11 @@ public sealed class OfflineBackupWizardView : UserControl
             _selectedInstallation = _candidates.FirstOrDefault(c => c.WindowsPartitionGuid == prevSelectedWinGuid.Value);
         }
 
+        if (_selectedInstallation?.IsBitLockerEncryptedUnlocked == true)
+        {
+            _selectedEngine = Core.Manifest.BackupEngineKind.Wim;
+        }
+
         if (!string.IsNullOrWhiteSpace(prevTarget) && DirectoryRootExistsInSnapshot(snap, prevTarget))
         {
             _targetDirectoryPath = prevTarget;
@@ -235,6 +248,9 @@ public sealed class OfflineBackupWizardView : UserControl
                 {
                     _selectedInstallation = item;
                     _targetDirectoryPath = string.Empty;
+                    _selectedEngine = item.IsBitLockerEncryptedUnlocked
+                        ? Core.Manifest.BackupEngineKind.Wim
+                        : Core.Manifest.BackupEngineKind.Block;
                     RenderStep1Body(snap, singleAutoSelected: false);
                 }
             };
@@ -381,6 +397,48 @@ public sealed class OfflineBackupWizardView : UserControl
         };
         root.Controls.Add(_step1InlineWarningLabel);
 
+        bool encryptedInstall = _selectedInstallation?.IsBitLockerEncryptedUnlocked == true;
+        var engineFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = new Padding(0, 4, 0, 4)
+        };
+        engineFlow.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = "备份引擎：",
+            Margin = new Padding(0, 4, 8, 2)
+        });
+        var rbBlock = new RadioButton
+        {
+            AutoSize = true,
+            Checked = !encryptedInstall && _selectedEngine == Core.Manifest.BackupEngineKind.Block,
+            Enabled = !encryptedInstall,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = "⚡ 极速整分区备份（推荐 · 只打包已用数据并压缩，不占全盘空间）",
+            Margin = new Padding(0, 2, 12, 2)
+        };
+        HoverHelp.Bind(
+            rbBlock,
+            encryptedInstall
+                ? "所选系统盘开启了磁盘加密，为保证恢复后加密状态稳妥，已自动选用文件级兼容备份。"
+                : "自动跳过空闲未使用空间及虚拟内存、休眠文件，只并行压缩实际已用有效数据块（如 256 GB 系统盘实际占用 100 GB，备份文件仅约 40～60 GB，无需 256 GB 空间；仅要求将来恢复的目标分区容量不小于原系统分区）。");
+
+        var rbWim = new RadioButton
+        {
+            AutoSize = true,
+            Checked = encryptedInstall || _selectedEngine == Core.Manifest.BackupEngineKind.Wim,
+            Text = "📦 文件级兼容备份（支持迁移到更小硬盘或加密盘）",
+            Margin = new Padding(0, 2, 4, 2)
+        };
+        HoverHelp.Bind(
+            rbWim,
+            "逐个文件打包压缩，耗时较长，但支持将来恢复到总容量更小的新硬盘，且适配开启了磁盘加密的系统分区。");
+
         var includeWinReCb = new CheckBox
         {
             AutoSize = true,
@@ -390,18 +448,40 @@ public sealed class OfflineBackupWizardView : UserControl
             Margin = new Padding(0, 4, 0, 4)
         };
         includeWinReCb.CheckedChanged += (_, _) => _includeSeparateRecovery = includeWinReCb.Checked;
-        root.Controls.Add(includeWinReCb);
 
         var maxCompCb = new CheckBox
         {
             AutoSize = true,
             Checked = _useMaxCompression,
-            Text = "使用极限高压缩（体积约再小 10%，但耗时会增加数倍；默认不勾选以极速备份）(&M)",
+            Visible = encryptedInstall || _selectedEngine == Core.Manifest.BackupEngineKind.Wim,
+            Text = "文件级模式下使用极限高压缩（体积约再小 10%，但耗时会增加数倍；默认不勾选以极速备份）(&M)",
             UseMnemonic = true,
             Margin = new Padding(0, 2, 0, 8)
         };
-        HoverHelp.Bind(maxCompCb, "默认采用高速压缩引擎并自动直通已压缩音视频与压缩包，速度提升数倍；仅在备份盘空间极度紧张时才需勾选此项。");
+        HoverHelp.Bind(maxCompCb, "默认采用高速压缩引擎并自动直通已压缩音视频与压缩包；仅在文件级模式且空间极度紧张时才需勾选此项。");
         maxCompCb.CheckedChanged += (_, _) => _useMaxCompression = maxCompCb.Checked;
+
+        rbBlock.CheckedChanged += (_, _) =>
+        {
+            if (rbBlock.Checked)
+            {
+                _selectedEngine = Core.Manifest.BackupEngineKind.Block;
+                maxCompCb.Visible = false;
+            }
+        };
+        rbWim.CheckedChanged += (_, _) =>
+        {
+            if (rbWim.Checked)
+            {
+                _selectedEngine = Core.Manifest.BackupEngineKind.Wim;
+                maxCompCb.Visible = true;
+            }
+        };
+
+        engineFlow.Controls.Add(rbBlock);
+        engineFlow.Controls.Add(rbWim);
+        root.Controls.Add(engineFlow);
+        root.Controls.Add(includeWinReCb);
         root.Controls.Add(maxCompCb);
 
         var btnBar = new FlowLayoutPanel
@@ -742,6 +822,9 @@ public sealed class OfflineBackupWizardView : UserControl
                     TargetRootDirectory = _targetDirectoryPath,
                     IncludeSeparateWinReImage = _includeSeparateRecovery,
                     AcknowledgeSamePhysicalDiskRisk = sameDisk,
+                    Engine = _selectedInstallation.IsBitLockerEncryptedUnlocked
+                        ? Core.Manifest.BackupEngineKind.Wim
+                        : _selectedEngine,
                     Compression = _useMaxCompression
                         ? Core.Manifest.WimCompression.Lzx
                         : Core.Manifest.WimCompression.Xpress,
@@ -814,9 +897,9 @@ public sealed class OfflineBackupWizardView : UserControl
             {
                 AutoSize = true,
                 Text = $"• 保存文件夹：{_backupResult.BackupDirectoryPath}\n" +
-                       $"• 备份文件大小：{RePlanningHelper.FormatCapacity(_backupResult.Manifest.Wim.FileSizeBytes)}\n" +
+                       $"• 备份文件大小：{RePlanningHelper.FormatCapacity(_backupResult.Manifest.PrimaryPayloadSizeBytes)}\n" +
                        $"• 原系统内盘符：{_backupResult.Manifest.Source.WindowsDriveLetter}\n" +
-                       "• 完整性状态：已顺序完整读取并核对通过。",
+                       "• 完整性状态：已强制落盘并核对通过。",
                 Margin = new Padding(0, 0, 0, 8)
             });
         }

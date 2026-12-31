@@ -25,6 +25,8 @@ public sealed class OfflineBackupCoordinator
 {
     private readonly IDeviceEnumerator _deviceEnumerator;
     private readonly IWimEngine _wimEngine;
+    private readonly IPartitionBlockEngine _blockEngine;
+    private readonly WindowsFileIdentityResolver _fileIdentityResolver;
     private readonly BackupSharedPipeline _sharedPipeline;
     private readonly IEfsScanner _efsScanner;
     private readonly IOfflineSourceSystemInspector _offlineInspector;
@@ -44,7 +46,9 @@ public sealed class OfflineBackupCoordinator
         ISingleInstanceGuard? singleInstanceGuard = null,
         ISleepInhibitor? sleepInhibitor = null,
         TimeProvider? timeProvider = null,
-        Func<VolumeInfo, string>? volumeMountResolver = null)
+        Func<VolumeInfo, string>? volumeMountResolver = null,
+        IPartitionBlockEngine? blockEngine = null,
+        WindowsFileIdentityResolver? fileIdentityResolver = null)
     {
         ArgumentNullException.ThrowIfNull(deviceEnumerator);
         ArgumentNullException.ThrowIfNull(wimEngine);
@@ -52,6 +56,8 @@ public sealed class OfflineBackupCoordinator
 
         _deviceEnumerator = deviceEnumerator;
         _wimEngine = wimEngine;
+        _blockEngine = blockEngine ?? SbkPartitionBlockEngine.CreateDefault();
+        _fileIdentityResolver = fileIdentityResolver ?? new WindowsFileIdentityResolver();
         _sharedPipeline = sharedPipeline;
         _efsScanner = efsScanner ?? new FileSystemEfsScanner();
         _offlineInspector = offlineInspector ?? new Win32OfflineSourceSystemInspector();
@@ -66,10 +72,11 @@ public sealed class OfflineBackupCoordinator
     {
         var enumerator = new WindowsDeviceEnumerator();
         var wim = WimgapiEngine.CreateDefault();
+        var block = SbkPartitionBlockEngine.CreateDefault();
         var resolver = new WindowsFileIdentityResolver();
-        var repo = new BackupRepository(wim, resolver);
+        var repo = new BackupRepository(wim, resolver, block);
         var shared = new BackupSharedPipeline(resolver, repo);
-        return new OfflineBackupCoordinator(enumerator, wim, shared);
+        return new OfflineBackupCoordinator(enumerator, wim, shared, blockEngine: block, fileIdentityResolver: resolver);
     }
 
     public IReadOnlyList<OfflineWindowsInstallationCandidate> DiscoverOfflineWindowsInstallations(
@@ -140,7 +147,8 @@ public sealed class OfflineBackupCoordinator
                         CurrentPeMountedRootPath = mountedRoot,
                         OfflineRegistryWindowsDriveLetter = osMeta.WindowsDriveLetter,
                         ProductName = Win32OfflineSourceSystemInspector.FormatFriendlyWindowsDisplayName(null, osMeta.Edition, osMeta.WindowsBuild),
-                        WindowsBuild = osMeta.WindowsBuild
+                        WindowsBuild = osMeta.WindowsBuild,
+                        IsBitLockerEncryptedUnlocked = vol.BitLockerState == BitLockerState.Unlocked
                     });
                 }
                 catch
@@ -294,9 +302,20 @@ public sealed class OfflineBackupCoordinator
                 });
             }
 
-            // 5. EFS pre-scan on offline Windows volume before capture
-            ReportStage(progress, BackupWorkflowStage.ScanningEfs, 10, "正在检查离线系统分区中是否存在单文件加密（EFS）…");
-            BackupSharedPipeline.VerifyNoEfsFilesOrThrow(_efsScanner, mountedWinRoot, cancellationToken);
+            bool useBlockEngine = request.Engine == BackupEngineKind.Block;
+            if (useBlockEngine && preflight.SourceEncryption != SourceEncryptionState.NotEncrypted)
+            {
+                throw BackupSharedPipeline.CreateError(
+                    SysBackErrorId.UnsupportedFile,
+                    "检测到离线系统分区启用了磁盘加密；为确保恢复后加密状态稳妥一致，请改选“文件级兼容备份”模式。");
+            }
+
+            if (!useBlockEngine)
+            {
+                // 5. EFS pre-scan on offline Windows volume before WIM capture
+                ReportStage(progress, BackupWorkflowStage.ScanningEfs, 10, "正在检查离线系统分区中是否存在单文件加密（EFS）…");
+                BackupSharedPipeline.VerifyNoEfsFilesOrThrow(_efsScanner, mountedWinRoot, cancellationToken);
+            }
 
             // 6. Acquire concurrent-write protection guard!
             using IDisposable? writeGuard = _healthAndLockProvider.TryAcquireConcurrentWriteGuard(
@@ -318,7 +337,7 @@ public sealed class OfflineBackupCoordinator
                 TimestampUtc = _timeProvider.GetUtcNow(),
                 Kind = JournalEntryKind.OperationStarted,
                 Phase = OperationPhase.Verified,
-                Message = $"Starting offline backup {backupId:D} of disk {sourceDisk.DiskNumber}."
+                Message = $"Starting offline backup {backupId:D} of disk {sourceDisk.DiskNumber} (engine={request.Engine})."
             }, cancellationToken).ConfigureAwait(false);
 
             using UsbTargetWriteCacheScope usbWriteCache = UsbTargetWriteCacheScope.TryEnableForTargetVolume(
@@ -336,10 +355,54 @@ public sealed class OfflineBackupCoordinator
 
             partialDir = allocPartialDir;
             sessionMarkerPath = marker;
-            string wimPathInPartial = Path.Combine(partialDir, stem + ".wim");
+            string archiveExt = useBlockEngine ? ".sbk" : ".wim";
+            string wimPathInPartial = Path.Combine(partialDir, stem + archiveExt);
             string jsonPathInPartial = Path.Combine(partialDir, stem + ".json");
 
-            // 若目标位于 USB 移动硬盘，按需挂载本机尚未分配盘符的内置 NVMe/SATA 数据分区，以便将暂存或整包构建分流至内置高速盘
+            if (useBlockEngine)
+            {
+                // .sbk 整分区引擎本身即为 16 MiB 纯前向单遍顺序流（零回跳寻道 + 边写边算 SHA-256），
+                // 直接顺序流式写入目标盘即可吃满带宽，避免先写本地暂存盘再二次拷贝导致的双倍落盘耗时。
+                string blockTempDir = Path.Combine(partialDir, ".wimtemp");
+                var directBlockStaging = new WimStagingAllocation(
+                    CaptureWimPath: wimPathInPartial,
+                    FinalPartialWimPath: wimPathInPartial,
+                    WimTempDirectory: blockTempDir,
+                    ExternalWorkspaceDirectory: null,
+                    ExternalSessionMarkerPath: null,
+                    IsStagedOnFastLocalVolume: false);
+
+                return await ExecuteOfflineBlockCaptureAndPublishAsync(
+                    request,
+                    preflight,
+                    sourceWinVol,
+                    mountedWinRoot,
+                    mountedWinReRoot,
+                    offlineOsMeta,
+                    sessionMounts,
+                    activeJournal,
+                    usbWriteCache,
+                    directBlockStaging,
+                    operationId,
+                    backupId,
+                    finalDir,
+                    partialDir,
+                    sessionMarkerPath,
+                    wimPathInPartial,
+                    jsonPathInPartial,
+                    stem,
+                    progress,
+                    () =>
+                    {
+                        partialDir = null;
+                        sessionMarkerPath = null;
+                        allocatedWimTempDir = null;
+                        externalWimTempMarker = null;
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            // 若文件级 WIM 目标位于 USB 移动硬盘，按需挂载本机尚未分配盘符的内置 NVMe/SATA 数据分区，将随机寻道重的 .wim 构建分流至内置高速盘
             if (TryMountFastInternalScratchVolumesBestEffort(snapshot, preflight, sessionMounts))
             {
                 snapshot = _deviceEnumerator.Enumerate(cancellationToken);
@@ -350,7 +413,8 @@ public sealed class OfflineBackupCoordinator
                 preflight,
                 partialDir,
                 stem,
-                operationId);
+                operationId,
+                archiveExtension: archiveExt);
             string activeCaptureWimPath = staging.CaptureWimPath;
             string wimTempDir = staging.WimTempDirectory;
             allocatedWimTempDir = staging.ExternalWorkspaceDirectory;
@@ -654,6 +718,282 @@ public sealed class OfflineBackupCoordinator
 
             throw classified;
         }
+    }
+
+    private async Task<OnlineBackupResult> ExecuteOfflineBlockCaptureAndPublishAsync(
+        OfflineBackupRequest request,
+        BackupPreflightReport preflight,
+        VolumeInfo sourceWinVol,
+        string mountedWinRoot,
+        string? mountedWinReRoot,
+        SourceOsMetadata offlineOsMeta,
+        TemporaryVolumeMountManager sessionMounts,
+        IOperationJournal activeJournal,
+        UsbTargetWriteCacheScope usbWriteCache,
+        WimStagingAllocation staging,
+        Guid operationId,
+        Guid backupId,
+        string finalDir,
+        string partialDir,
+        string sessionMarkerPath,
+        string sbkPathInPartial,
+        string jsonPathInPartial,
+        string stem,
+        IProgress<OnlineBackupProgress>? progress,
+        Action markPublishedClean,
+        CancellationToken cancellationToken)
+    {
+        var auxRequests = new List<BlockAuxiliarySectionRequest>(2);
+        var auxTimestamps = new List<(string SourceLabel, DateTimeOffset CapturedUtc)>(2);
+
+        if (request.IncludeEspImage)
+        {
+            if (preflight.SourceEspPartition?.UniqueGuid is not Guid espGuid || preflight.SourceEspVolume is null)
+            {
+                throw BackupSharedPipeline.CreateError(SysBackErrorId.WimFailed, "已选择包含启动分区，但无法读取源硬盘启动分区。");
+            }
+
+            string espSrcRoot = ResolveMountedRoot(preflight.SourceEspVolume, sessionMounts);
+            auxRequests.Add(new BlockAuxiliarySectionRequest
+            {
+                Role = ImageRole.Esp,
+                SourceRootPath = espSrcRoot,
+                SourcePartitionGuid = espGuid,
+                SourceUsedBytes = BackupSharedPipeline.CalculateVolumeUsedBytes(preflight.SourceEspVolume)
+            });
+            auxTimestamps.Add(("offline-esp", _timeProvider.GetUtcNow()));
+        }
+
+        if (request.IncludeSeparateWinReImage && preflight.SourceWinRePartition is not null)
+        {
+            if (preflight.SourceWinRePartition.UniqueGuid is not Guid reGuid || preflight.SourceWinReVolume is null)
+            {
+                throw BackupSharedPipeline.CreateError(SysBackErrorId.WimFailed, "已选择包含恢复分区，但无法读取源恢复分区。");
+            }
+
+            string reSrcRoot = mountedWinReRoot ?? ResolveMountedRoot(preflight.SourceWinReVolume, sessionMounts);
+            auxRequests.Add(new BlockAuxiliarySectionRequest
+            {
+                Role = ImageRole.WinRe,
+                SourceRootPath = reSrcRoot,
+                SourcePartitionGuid = reGuid,
+                SourceUsedBytes = BackupSharedPipeline.CalculateVolumeUsedBytes(preflight.SourceWinReVolume)
+            });
+            auxTimestamps.Add(("offline-winre", _timeProvider.GetUtcNow()));
+        }
+
+        await WriteStepIntentAsync(activeJournal, operationId, 1, "capture-windows-block-offline", cancellationToken).ConfigureAwait(false);
+        ReportStage(progress, BackupWorkflowStage.CapturingWindows, 15, "正在读取离线系统分区有效空间位图…");
+        DateTimeOffset winCapUtc = _timeProvider.GetUtcNow();
+
+        string rawVolumeDevPath = !string.IsNullOrWhiteSpace(sourceWinVol.VolumePath)
+            ? sourceWinVol.VolumePath
+            : $@"\\.\{mountedWinRoot.TrimEnd('\\')}";
+
+        var blkProg = new SynchronousProgress<BlockProgress>(bp =>
+        {
+            int scaled = bp.Percent is int pct ? 15 + (pct * 68 / 100) : 45;
+            ReportStage(progress, BackupWorkflowStage.CapturingWindows, scaled, bp.PhaseText);
+        });
+
+        BlockCaptureResult blockResult = await _blockEngine.CaptureAsync(new BlockCaptureRequest
+        {
+            SourceVolumeDevicePath = rawVolumeDevPath,
+            SourceMountedRootPath = mountedWinRoot,
+            SbkPath = staging.CaptureWimPath,
+            BackupId = backupId,
+            SourceWindowsPartitionGuid = request.SourceWindowsPartitionGuid,
+            SourcePartitionLengthBytes = preflight.SourceWindowsPartition.LengthBytes,
+            LogicalSectorSize = preflight.SourceDisk.LogicalSectorSize ?? 512,
+            Compression = BlockCompressionKind.Zstd,
+            AuxiliarySections = auxRequests
+        }, blkProg, cancellationToken).ConfigureAwait(false);
+
+        if (!_healthAndLockProvider.TryCheckVolumeDirtyState(sourceWinVol, out bool postDirty, out string? postReason) || postDirty)
+        {
+            throw BackupSharedPipeline.CreateError(
+                SysBackErrorId.VolumeInUse,
+                postReason ?? "离线整分区捕获期间检测到源分区文件系统状态异常，已中止并丢弃半成品。");
+        }
+
+        await WriteStepResultAsync(activeJournal, operationId, 1, "capture-windows-block-offline", cancellationToken).ConfigureAwait(false);
+        await WriteStepIntentAsync(activeJournal, operationId, 4, "verify-and-write-block-manifest", cancellationToken).ConfigureAwait(false);
+
+        long finalSbkBytes;
+        string finalSbkSha256;
+        FileIdentityInfo hashedSbkIdentity;
+
+        if (staging.IsStagedOnFastLocalVolume)
+        {
+            const string commitMsg = "正在以大块顺序高速写入移动硬盘并同步复核校验值";
+            ReportStage(progress, BackupWorkflowStage.HashingWim, 85, $"{commitMsg}…");
+            (finalSbkBytes, finalSbkSha256, hashedSbkIdentity) = await _sharedPipeline.CommitStagedWimAndComputeSha256Async(
+                staging,
+                operationId,
+                pct => ReportStage(progress, BackupWorkflowStage.HashingWim, 85 + (pct * 11 / 100), $"{commitMsg}（{pct}%）…"),
+                cancellationToken).ConfigureAwait(false);
+
+            if (!string.Equals(finalSbkSha256, blockResult.Sha256Hex, StringComparison.OrdinalIgnoreCase))
+            {
+                throw BackupSharedPipeline.CreateError(SysBackErrorId.BackupInvalid, "从本地高速暂存传输到目标盘后的整分区镜像校验值不一致。");
+            }
+
+            usbWriteCache.FlushTargetToPhysicalMediaBestEffort(sbkPathInPartial);
+            await _blockEngine.VerifyPostWriteFastAsync(sbkPathInPartial, backupId, finalSbkBytes, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            ReportStage(progress, BackupWorkflowStage.HashingWim, 92, "正在强制刷盘并抽样复核整分区镜像块索引…");
+            usbWriteCache.FlushTargetToPhysicalMediaBestEffort(sbkPathInPartial);
+            await _blockEngine.VerifyPostWriteFastAsync(sbkPathInPartial, backupId, blockResult.FileSizeBytes, cancellationToken).ConfigureAwait(false);
+            using LockedFileIdentity sbkLock = _fileIdentityResolver.OpenReadAndResolve(sbkPathInPartial, disallowReparsePoint: true);
+            finalSbkBytes = blockResult.FileSizeBytes;
+            finalSbkSha256 = blockResult.Sha256Hex;
+            hashedSbkIdentity = sbkLock.Identity;
+        }
+
+        var manifestImages = new List<ManifestImage>(blockResult.Sections.Count);
+        var imageSources = new List<ImageCaptureSource>(blockResult.Sections.Count);
+        int? capturedWinReIndex = null;
+
+        for (int i = 0; i < blockResult.Sections.Count; i++)
+        {
+            BlockCaptureSectionSummary sec = blockResult.Sections[i];
+            long used = sec.Role == ImageRole.Windows
+                ? BackupSharedPipeline.CalculateVolumeUsedBytes(sourceWinVol)
+                : sec.SourceUsedBytes;
+            long expanded = Math.Max(used, sec.ExpandedSizeUpperBoundBytes);
+
+            manifestImages.Add(new ManifestImage
+            {
+                Index = sec.Index,
+                Role = sec.Role,
+                FileCount = sec.FileCount,
+                SourceUsedBytes = used,
+                ExpandedSizeUpperBoundBytes = expanded,
+                SourcePartitionGuid = sec.SourcePartitionGuid
+            });
+
+            if (sec.Role == ImageRole.Windows)
+            {
+                imageSources.Add(new ImageCaptureSource
+                {
+                    Index = sec.Index,
+                    Source = "offline-volume-block",
+                    CapturedUtc = winCapUtc
+                });
+            }
+            else
+            {
+                var auxMeta = auxTimestamps[i - 1];
+                imageSources.Add(new ImageCaptureSource
+                {
+                    Index = sec.Index,
+                    Source = auxMeta.SourceLabel,
+                    CapturedUtc = auxMeta.CapturedUtc
+                });
+                if (sec.Role == ImageRole.WinRe)
+                {
+                    capturedWinReIndex = sec.Index;
+                }
+            }
+        }
+
+        WinReManifest winReManifest = BuildOfflineWinReManifest(capturedWinReIndex, offlineOsMeta);
+        BackupSource sourceMeta = BackupSharedPipeline.BuildBackupSourceMetadata(
+            preflight.SourceDisk,
+            preflight.SourceWindowsPartition,
+            preflight.SourceEspPartition,
+            preflight.SourceWinRePartition,
+            offlineOsMeta);
+
+        string producerVersion = typeof(OfflineBackupCoordinator).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?.Split('+')[0]
+            ?? "1.0.0";
+
+        var manifest = new BackupManifest
+        {
+            SchemaVersion = BackupManifestSerializer.CurrentSchemaVersion,
+            MinReaderVersion = BackupManifestSerializer.CurrentReaderVersion,
+            BackupId = backupId,
+            CreatedUtc = _timeProvider.GetUtcNow(),
+            ProducerVersion = producerVersion,
+            Engine = BackupEngineKind.Block,
+            Source = sourceMeta,
+            Capture = new BackupCapture
+            {
+                Method = CaptureMethod.Offline,
+                CapturedUtc = winCapUtc,
+                VssWriters = null,
+                ExclusionPolicyVersion = WimExclusionPolicy.CurrentVersion,
+                ImageSources = imageSources,
+                SourceEncryption = SourceEncryptionState.NotEncrypted
+            },
+            Images = manifestImages,
+            WinRe = winReManifest,
+            Wim = null,
+            BlockImage = new BlockImageManifest
+            {
+                FileSizeBytes = finalSbkBytes,
+                Compression = blockResult.Compression,
+                Sha256 = finalSbkSha256,
+                SourcePartitionLengthBytes = blockResult.SourcePartitionLengthBytes,
+                LogicalSectorSize = blockResult.LogicalSectorSize,
+                BytesPerCluster = blockResult.BytesPerCluster,
+                AllocatedPayloadBytes = blockResult.AllocatedPayloadBytes,
+                ZeroedExcludeBytes = blockResult.ZeroedExcludeBytes,
+                ChunkSizeBytes = blockResult.ChunkSizeBytes,
+                ChunkCount = blockResult.ChunkCount
+            }
+        };
+
+        ReportStage(progress, BackupWorkflowStage.WritingManifest, 97, "正在写入并回读离线备份清单…");
+        await BackupSharedPipeline.WriteFlushAndReadBackManifestAsync(jsonPathInPartial, manifest, cancellationToken).ConfigureAwait(false);
+        await WriteStepResultAsync(activeJournal, operationId, 4, "verify-and-write-block-manifest", cancellationToken).ConfigureAwait(false);
+
+        await WriteStepIntentAsync(activeJournal, operationId, 5, "publish-and-verify-offline-backup", cancellationToken).ConfigureAwait(false);
+        ReportStage(progress, BackupWorkflowStage.VerifyingPublishedBackup, 99, "正在发布并锁定复核备份完整性…");
+
+        BackupFileIdentity publishedId = await _sharedPipeline.PublishAndVerifyDirectoryAfterHashingAsync(
+            partialDir,
+            sessionMarkerPath,
+            staging.ExternalWorkspaceDirectory ?? staging.WimTempDirectory,
+            staging.ExternalSessionMarkerPath,
+            operationId,
+            finalDir,
+            hashedSbkIdentity,
+            finalSbkSha256,
+            cancellationToken).ConfigureAwait(false);
+
+        markPublishedClean();
+
+        await WriteStepResultAsync(activeJournal, operationId, 5, "publish-and-verify-offline-backup", cancellationToken).ConfigureAwait(false);
+        await activeJournal.WriteEventAsync(new OperationJournalEntry
+        {
+            OperationId = operationId,
+            TaskKind = OperationKind.BackupOffline,
+            TimestampUtc = _timeProvider.GetUtcNow(),
+            Kind = JournalEntryKind.OperationCompleted,
+            Phase = OperationPhase.Completed,
+            Message = $"Offline block backup {backupId:D} published and verified."
+        }, CancellationToken.None).ConfigureAwait(false);
+        await activeJournal.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+
+        ReportStage(progress, BackupWorkflowStage.Completed, 100, "离线整分区极速备份已完成并通过完整性核验。");
+
+        return new OnlineBackupResult
+        {
+            BackupId = backupId,
+            BackupDirectoryPath = finalDir,
+            WimPath = Path.Combine(finalDir, stem + ".sbk"),
+            ManifestPath = Path.Combine(finalDir, stem + ".json"),
+            Manifest = manifest,
+            BackupIdentity = publishedId,
+            IsSamePhysicalDiskAsSource = preflight.IsSamePhysicalDiskAsSource,
+            CapturedPlaintextFromUnlockedBitLocker = false,
+            JournalLocation = activeJournal.Location
+        };
     }
 
     public static void VerifyNotHibernatedOrFastStartupOrThrow(string mountedWindowsRootPath)

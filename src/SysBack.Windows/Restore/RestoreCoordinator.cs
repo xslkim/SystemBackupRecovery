@@ -9,6 +9,7 @@ using SysBack.Core.Manifest;
 using SysBack.Core.Planning;
 using SysBack.Windows.Backups;
 using SysBack.Windows.Boot;
+using SysBack.Windows.Imaging;
 
 namespace SysBack.Windows.Restore;
 
@@ -38,6 +39,7 @@ public sealed class RestoreCoordinator
 
     private readonly IStorageExecutor _storageExecutor;
     private readonly IWimEngine _wimEngine;
+    private readonly IPartitionBlockEngine _blockEngine;
     private readonly IRestoreTargetVolumeBinder _volumeBinder;
     private readonly EspArchiver _espArchiver;
     private readonly OfflineMountedDevicesService _mountedDevicesService;
@@ -51,13 +53,15 @@ public sealed class RestoreCoordinator
         EspArchiver? espArchiver = null,
         OfflineMountedDevicesService? mountedDevicesService = null,
         UefiBootService? uefiBootService = null,
-        WinReConfigurationService? winReService = null)
+        WinReConfigurationService? winReService = null,
+        IPartitionBlockEngine? blockEngine = null)
     {
         ArgumentNullException.ThrowIfNull(storageExecutor);
         ArgumentNullException.ThrowIfNull(wimEngine);
 
         _storageExecutor = storageExecutor;
         _wimEngine = wimEngine;
+        _blockEngine = blockEngine ?? SbkPartitionBlockEngine.CreateDefault();
         _volumeBinder = volumeBinder ?? new Win32RestoreTargetVolumeBinder();
         _espArchiver = espArchiver ?? new EspArchiver();
         _mountedDevicesService = mountedDevicesService ?? new OfflineMountedDevicesService();
@@ -189,7 +193,7 @@ public sealed class RestoreCoordinator
             string wimTempDir = Path.Combine(workRoot, "wim-temp");
             Directory.CreateDirectory(wimTempDir);
 
-            // 5. Role-based WIM Image Application (NEVER hardcode image 2 = WinRE; look up actual index by ImageRole!)
+            // 5. Engine-aware Windows Partition & Optional Separate WinRE Restoration
             ManifestImage windowsImage = request.VerifiedBackup.Manifest.Images.FirstOrDefault(i => i.Role == ImageRole.Windows)
                 ?? throw CreateError(SysBackErrorId.BackupInvalid, currentPhase, "Backup manifest contains no Windows role image.");
 
@@ -197,30 +201,62 @@ public sealed class RestoreCoordinator
             currentStep = applyWinStep;
             AddModifiedScopeOnce(modifiedScopes, RestoreJournalRecoveryInspector.DescribeStepImpact(applyWinStep.StepKey));
 
-            await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, applyWinStep,
-                $"Applying Windows WIM image index {windowsImage.Index} to target Windows partition.", cancellationToken).ConfigureAwait(false);
-
-            var wimApplyProg = new SynchronousProgress<WimProgress>(wp =>
+            if (request.VerifiedBackup.Manifest.Engine == BackupEngineKind.Block)
             {
-                int? pct = wp.Percent.HasValue ? 22 + (int)Math.Round(wp.Percent.Value * 0.55) : null;
-                progress?.Report(new RestoreProgress(OperationPhase.PartitionsReady, "正在还原 Windows 系统文件（含完整性核对）…", pct, wp.CurrentPath));
-            });
+                await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, applyWinStep,
+                    "Applying block-level NTFS Windows partition image (.sbk) and reconciling partition size.", cancellationToken).ConfigureAwait(false);
 
-            // Never auto-retry on WIM apply failure (§5.7, T42)
-            await _wimEngine.ApplyImageAsync(new WimApplyRequest
+                int targetLogicalSector = request.ConfirmedSnapshot.Disks
+                    .FirstOrDefault(d => d.DiskNumber == targetDiskNumber)?.LogicalSectorSize
+                    ?? request.VerifiedBackup.Manifest.Source.LogicalSectorSize;
+
+                string targetWinDevPath = $@"\\.\{boundTargets.WindowsRootPath.TrimEnd('\\')}";
+                var blkApplyProg = new SynchronousProgress<BlockProgress>(bp =>
+                {
+                    int? pct = bp.Percent.HasValue ? 22 + (int)Math.Round(bp.Percent.Value * 0.55) : null;
+                    progress?.Report(new RestoreProgress(OperationPhase.PartitionsReady, "正在极速还原系统分区数据块…", pct, bp.PhaseText));
+                });
+
+                await _blockEngine.ApplyWindowsPartitionAsync(new BlockApplyRequest
+                {
+                    SbkPath = request.VerifiedBackup.WimPath,
+                    TargetVolumeDevicePath = targetWinDevPath,
+                    TargetMountedRootPath = boundTargets.WindowsRootPath,
+                    TargetPartitionOffsetBytes = windowsRange.StartByte,
+                    TargetPartitionLengthBytes = windowsRange.LengthBytes,
+                    TargetLogicalSectorSize = targetLogicalSector
+                }, blkApplyProg, cancellationToken).ConfigureAwait(false);
+
+                await WriteStepResultAsync(journal, operationId, request.Plan.Kind, OperationPhase.WindowsApplied, applyWinStep,
+                    "Windows block-level partition image applied, verified, and reconciled to target partition bounds.", cancellationToken).ConfigureAwait(false);
+            }
+            else
             {
-                WimPath = request.VerifiedBackup.WimPath,
-                ImageIndex = windowsImage.Index,
-                TargetRootPath = boundTargets.WindowsRootPath,
-                TemporaryPath = wimTempDir
-            }, wimApplyProg, cancellationToken).ConfigureAwait(false);
+                await WriteStepIntentAsync(journal, operationId, request.Plan.Kind, currentPhase, applyWinStep,
+                    $"Applying Windows WIM image index {windowsImage.Index} to target Windows partition.", cancellationToken).ConfigureAwait(false);
 
-            await WriteStepResultAsync(journal, operationId, request.Plan.Kind, OperationPhase.WindowsApplied, applyWinStep,
-                "Windows WIM image applied and verified.", cancellationToken).ConfigureAwait(false);
+                var wimApplyProg = new SynchronousProgress<WimProgress>(wp =>
+                {
+                    int? pct = wp.Percent.HasValue ? 22 + (int)Math.Round(wp.Percent.Value * 0.55) : null;
+                    progress?.Report(new RestoreProgress(OperationPhase.PartitionsReady, "正在还原 Windows 系统文件（含完整性核对）…", pct, wp.CurrentPath));
+                });
+
+                // Never auto-retry on WIM apply failure (§5.7, T42)
+                await _wimEngine.ApplyImageAsync(new WimApplyRequest
+                {
+                    WimPath = request.VerifiedBackup.WimPath,
+                    ImageIndex = windowsImage.Index,
+                    TargetRootPath = boundTargets.WindowsRootPath,
+                    TemporaryPath = wimTempDir
+                }, wimApplyProg, cancellationToken).ConfigureAwait(false);
+
+                await WriteStepResultAsync(journal, operationId, request.Plan.Kind, OperationPhase.WindowsApplied, applyWinStep,
+                    "Windows WIM image applied and verified.", cancellationToken).ConfigureAwait(false);
+            }
 
             currentPhase = OperationPhase.WindowsApplied;
 
-            // Optional separate WinRE WIM image application in Mode B (using actual ManifestImage.Index where Role == ImageRole.WinRe!)
+            // Optional separate WinRE restoration in Mode B
             if (request.Plan.Kind == OperationKind.RestoreModeB &&
                 winReStep is not null &&
                 !string.IsNullOrWhiteSpace(boundTargets.WinReRootPath) &&
@@ -232,13 +268,25 @@ public sealed class RestoreCoordinator
                     currentStep = winReStep;
                     progress?.Report(new RestoreProgress(currentPhase, "正在还原系统自带恢复环境分区文件…", 80));
 
-                    await _wimEngine.ApplyImageAsync(new WimApplyRequest
+                    if (request.VerifiedBackup.Manifest.Engine == BackupEngineKind.Block)
                     {
-                        WimPath = request.VerifiedBackup.WimPath,
-                        ImageIndex = separateWinReImage.Index,
-                        TargetRootPath = boundTargets.WinReRootPath,
-                        TemporaryPath = wimTempDir
-                    }, progress: null, cancellationToken).ConfigureAwait(false);
+                        await _blockEngine.ExtractAuxiliarySectionAsync(new BlockAuxiliaryExtractRequest
+                        {
+                            SbkPath = request.VerifiedBackup.WimPath,
+                            Role = ImageRole.WinRe,
+                            TargetRootPath = boundTargets.WinReRootPath
+                        }, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _wimEngine.ApplyImageAsync(new WimApplyRequest
+                        {
+                            WimPath = request.VerifiedBackup.WimPath,
+                            ImageIndex = separateWinReImage.Index,
+                            TargetRootPath = boundTargets.WinReRootPath,
+                            TemporaryPath = wimTempDir
+                        }, progress: null, cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
 

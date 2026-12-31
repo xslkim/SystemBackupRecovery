@@ -27,6 +27,9 @@ public sealed record OfflineWindowsInstallationCandidate
     public required string ProductName { get; init; }
 
     public required string WindowsBuild { get; init; }
+
+    /// <summary>该离线系统分区是否启用了 BitLocker（当前处于已解锁状态）。</summary>
+    public bool IsBitLockerEncryptedUnlocked { get; init; }
 }
 
 public sealed record OfflineBackupRequest
@@ -46,6 +49,9 @@ public sealed record OfflineBackupRequest
     public bool IncludeSeparateWinReImage { get; init; } = true;
 
     public bool AcknowledgeSamePhysicalDiskRisk { get; init; }
+
+    /// <summary>备份镜像引擎；支持 <see cref="BackupEngineKind.Block"/>（极速整分区有效块）与 <see cref="BackupEngineKind.Wim"/>（文件级兼容）。</summary>
+    public BackupEngineKind Engine { get; init; } = BackupEngineKind.Wim;
 
     /// <summary>WIM 压缩模式；默认采用高速 <see cref="WimCompression.Xpress"/>，可选 <see cref="WimCompression.Lzx"/>。</summary>
     public WimCompression Compression { get; init; } = WimCompression.Xpress;

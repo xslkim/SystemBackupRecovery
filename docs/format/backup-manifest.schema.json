@@ -14,8 +14,7 @@
     "source",
     "capture",
     "images",
-    "winre",
-    "wim"
+    "winre"
   ],
   "properties": {
     "schemaVersion": {
@@ -36,6 +35,10 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64
+    },
+    "engine": {
+      "type": "string",
+      "enum": ["wim", "block"]
     },
     "source": {
       "type": "object",
@@ -217,7 +220,7 @@
       }
     },
     "wim": {
-      "type": "object",
+      "type": ["object", "null"],
       "additionalProperties": false,
       "required": ["fileSizeBytes", "compression", "sha256"],
       "properties": {
@@ -233,6 +236,34 @@
           "type": "string",
           "pattern": "^[0-9a-fA-F]{64}$"
         }
+      }
+    },
+    "blockImage": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "fileSizeBytes",
+        "compression",
+        "sha256",
+        "sourcePartitionLengthBytes",
+        "logicalSectorSize",
+        "bytesPerCluster",
+        "allocatedPayloadBytes",
+        "zeroedExcludeBytes",
+        "chunkSizeBytes",
+        "chunkCount"
+      ],
+      "properties": {
+        "fileSizeBytes": { "type": "integer", "minimum": 1 },
+        "compression": { "type": "string", "enum": ["zstd", "none"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "sourcePartitionLengthBytes": { "type": "integer", "minimum": 1 },
+        "logicalSectorSize": { "type": "integer", "enum": [512, 4096] },
+        "bytesPerCluster": { "type": "integer", "minimum": 512, "maximum": 2097152 },
+        "allocatedPayloadBytes": { "type": "integer", "minimum": 1 },
+        "zeroedExcludeBytes": { "type": "integer", "minimum": 0 },
+        "chunkSizeBytes": { "type": "integer", "minimum": 65536, "maximum": 67108864 },
+        "chunkCount": { "type": "integer", "minimum": 1 }
       }
     }
   },

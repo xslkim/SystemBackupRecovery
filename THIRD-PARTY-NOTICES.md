@@ -12,6 +12,7 @@ SysBack 生产程序（`SysBack.Core`、`SysBack.Windows`、`SysBack.UI`、`SysB
 | --- | --- | --- | --- | --- |
 | `.NET Runtime / Windows Forms`（`Microsoft.NETCore.App`、`Microsoft.WindowsDesktop.App`） | `10.0.x`（由 `.NET SDK 10.0.405` 自包含发布） | Microsoft Corporation（https://github.com/dotnet/runtime 、https://github.com/dotnet/winforms ） | MIT License | 自包含运行时与桌面图形界面框架 |
 | `Microsoft.Management.Infrastructure` | `3.0.0` | Microsoft Corporation（https://www.nuget.org/packages/Microsoft.Management.Infrastructure/3.0.0 ） | MIT License | 只读与受控调用 Windows Storage WMI / BitLocker `Win32_EncryptableVolume` CIM 接口 |
+| `ZstdSharp.Port` | `0.9.1` | Oleg Stepanischev / Zstandard contributors（https://www.nuget.org/packages/ZstdSharp.Port/0.9.1 ） | MIT License | 纯托管 C# Zstandard 分块并行压缩与解压引擎（用于整分区有效块备份格式 `.sbk`） |
 
 ### MIT License 标准许可摘要（适用于上述 Microsoft 开源组件）
 

@@ -21,16 +21,43 @@ public sealed record BackupManifest
     /// <summary>生成工具版本。</summary>
     public required string ProducerVersion { get; init; }
 
+    /// <summary>备份镜像引擎类型；缺省为 <see cref="BackupEngineKind.Wim"/>（完全兼容既有 v1 清单）。</summary>
+    public BackupEngineKind Engine { get; init; } = BackupEngineKind.Wim;
+
     public required BackupSource Source { get; init; }
 
     public required BackupCapture Capture { get; init; }
 
-    /// <summary>WIM 中实际 image 的列表（1 起始索引）；image 1 必须为 windows。</summary>
+    /// <summary>映像列表（1 起始索引）；image 1 必须为 windows。</summary>
     public required IReadOnlyList<ManifestImage> Images { get; init; }
 
     public required WinReManifest WinRe { get; init; }
 
-    public required WimManifest Wim { get; init; }
+    /// <summary>当 <see cref="Engine"/> 为 <see cref="BackupEngineKind.Wim"/> 时必填；块级引擎下为 null。</summary>
+    public WimManifest? Wim { get; init; }
+
+    /// <summary>当 <see cref="Engine"/> 为 <see cref="BackupEngineKind.Block"/> 时必填；文件级引擎下为 null。</summary>
+    public BlockImageManifest? BlockImage { get; init; }
+
+    public long PrimaryPayloadSizeBytes => Engine == BackupEngineKind.Block
+        ? (BlockImage?.FileSizeBytes ?? 0L)
+        : (Wim?.FileSizeBytes ?? 0L);
+
+    public string PrimaryPayloadSha256 => Engine == BackupEngineKind.Block
+        ? (BlockImage?.Sha256 ?? string.Empty)
+        : (Wim?.Sha256 ?? string.Empty);
+}
+
+public enum BackupEngineKind
+{
+    Wim = 0,
+    Block = 1
+}
+
+public enum BlockCompressionKind
+{
+    Zstd = 0,
+    None = 1
 }
 
 public enum FirmwareMode
@@ -204,4 +231,30 @@ public sealed record WimManifest
 
     /// <summary>完整 SHA-256，64 个十六进制字符。</summary>
     public required string Sha256 { get; init; }
+}
+
+/// <summary>整分区有效块镜像文件（<c>.sbk</c>）描述。</summary>
+public sealed record BlockImageManifest
+{
+    public required long FileSizeBytes { get; init; }
+
+    public required BlockCompressionKind Compression { get; init; }
+
+    /// <summary>完整 SHA-256，64 个十六进制字符。</summary>
+    public required string Sha256 { get; init; }
+
+    /// <summary>源 Windows 分区精确字节总长（恢复时目标分区长度必须 >= 此值）。</summary>
+    public required long SourcePartitionLengthBytes { get; init; }
+
+    public required int LogicalSectorSize { get; init; }
+
+    public required int BytesPerCluster { get; init; }
+
+    public required long AllocatedPayloadBytes { get; init; }
+
+    public required long ZeroedExcludeBytes { get; init; }
+
+    public required int ChunkSizeBytes { get; init; }
+
+    public required int ChunkCount { get; init; }
 }

@@ -29,11 +29,13 @@ public static class BackupManifestSerializer
         "backupId",
         "createdUtc",
         "producerVersion",
+        "engine",
         "source",
         "capture",
         "images",
         "winre",
         "wim",
+        "blockImage",
     };
 
     private static readonly HashSet<string> AllowedSourceProperties = new(StringComparer.Ordinal)
@@ -106,6 +108,20 @@ public static class BackupManifestSerializer
         "fileSizeBytes",
         "compression",
         "sha256",
+    };
+
+    private static readonly HashSet<string> AllowedBlockImageProperties = new(StringComparer.Ordinal)
+    {
+        "fileSizeBytes",
+        "compression",
+        "sha256",
+        "sourcePartitionLengthBytes",
+        "logicalSectorSize",
+        "bytesPerCluster",
+        "allocatedPayloadBytes",
+        "zeroedExcludeBytes",
+        "chunkSizeBytes",
+        "chunkCount",
     };
 
     /// <summary>校验并序列化备份清单为规范 UTF-8 JSON 字符串（无 BOM）。</summary>
@@ -206,11 +222,21 @@ public static class BackupManifestSerializer
         Guid backupId = ReadRequiredGuid(root, "backupId");
         DateTimeOffset createdUtc = ReadRequiredUtcTimestamp(root, "createdUtc");
         string producerVersion = ReadRequiredString(root, "producerVersion", maxLength: 64);
+        BackupEngineKind engine = root.TryGetProperty("engine", out JsonElement engProp) && engProp.ValueKind != JsonValueKind.Null
+            ? ParseEngineKind(ReadRequiredString(root, "engine", maxLength: 16))
+            : BackupEngineKind.Wim;
         BackupSource source = ParseSource(ReadRequiredObject(root, "source"));
         BackupCapture capture = ParseCapture(ReadRequiredObject(root, "capture"));
         IReadOnlyList<ManifestImage> images = ParseImages(ReadRequiredArray(root, "images", maxItems: 3));
         WinReManifest winRe = ParseWinRe(ReadRequiredObject(root, "winre"));
-        WimManifest wim = ParseWim(ReadRequiredObject(root, "wim"));
+
+        WimManifest? wim = root.TryGetProperty("wim", out JsonElement wimProp) && wimProp.ValueKind != JsonValueKind.Null
+            ? ParseWim(ReadRequiredObject(root, "wim"))
+            : null;
+
+        BlockImageManifest? blockImage = root.TryGetProperty("blockImage", out JsonElement blkProp) && blkProp.ValueKind != JsonValueKind.Null
+            ? ParseBlockImage(ReadRequiredObject(root, "blockImage"))
+            : null;
 
         var manifest = new BackupManifest
         {
@@ -219,11 +245,13 @@ public static class BackupManifestSerializer
             BackupId = backupId,
             CreatedUtc = createdUtc,
             ProducerVersion = producerVersion,
+            Engine = engine,
             Source = source,
             Capture = capture,
             Images = images,
             WinRe = winRe,
             Wim = wim,
+            BlockImage = blockImage,
         };
 
         Validate(manifest);
@@ -265,16 +293,49 @@ public static class BackupManifestSerializer
             throw CreateInvalid("winre is required.");
         }
 
-        if (manifest.Wim is null)
+        if (!Enum.IsDefined(manifest.Engine))
         {
-            throw CreateInvalid("wim is required.");
+            throw CreateInvalid("engine must be 'wim' or 'block'.");
         }
 
         ValidateSource(manifest.Source);
         ValidateImages(manifest.Images, manifest.Source);
         ValidateCapture(manifest.Capture, manifest.Images);
         ValidateWinRe(manifest.WinRe, manifest.Images);
-        ValidateWim(manifest.Wim);
+
+        if (manifest.Engine == BackupEngineKind.Wim)
+        {
+            if (manifest.Wim is null)
+            {
+                throw CreateInvalid("wim is required when engine is 'wim'.");
+            }
+
+            if (manifest.BlockImage is not null)
+            {
+                throw CreateInvalid("blockImage must be omitted or null when engine is 'wim'.");
+            }
+
+            ValidateWim(manifest.Wim);
+        }
+        else
+        {
+            if (manifest.BlockImage is null)
+            {
+                throw CreateInvalid("blockImage is required when engine is 'block'.");
+            }
+
+            if (manifest.Wim is not null)
+            {
+                throw CreateInvalid("wim must be omitted or null when engine is 'block'.");
+            }
+
+            if (manifest.Capture.SourceEncryption != SourceEncryptionState.NotEncrypted)
+            {
+                throw CreateInvalid("Block-level partition backups require an unencrypted NTFS source volume (sourceEncryption = 'not-encrypted').");
+            }
+
+            ValidateBlockImage(manifest.BlockImage, manifest.Source);
+        }
     }
 
     private static void ValidateVersions(int schemaVersion, int minReaderVersion)
@@ -659,6 +720,66 @@ public static class BackupManifestSerializer
         }
     }
 
+    private static void ValidateBlockImage(BlockImageManifest block, BackupSource source)
+    {
+        if (block.FileSizeBytes <= 0)
+        {
+            throw CreateInvalid("blockImage.fileSizeBytes must be > 0.");
+        }
+
+        if (!Enum.IsDefined(block.Compression))
+        {
+            throw CreateInvalid("blockImage.compression must be 'zstd' or 'none'.");
+        }
+
+        if (!IsValidSha256Hex(block.Sha256))
+        {
+            throw CreateInvalid("blockImage.sha256 must be exactly 64 hexadecimal characters.");
+        }
+
+        if (block.LogicalSectorSize != source.LogicalSectorSize)
+        {
+            throw CreateInvalid("blockImage.logicalSectorSize must match source.logicalSectorSize.");
+        }
+
+        if (block.BytesPerCluster < block.LogicalSectorSize ||
+            block.BytesPerCluster > 2 * 1024 * 1024 ||
+            !BitOperations.IsPow2(block.BytesPerCluster))
+        {
+            throw CreateInvalid("blockImage.bytesPerCluster must be a power of two within [logicalSectorSize, 2 MiB].");
+        }
+
+        SourcePartition winPart = source.Partitions.FirstOrDefault(p => p.Role == SourcePartitionRole.Windows)
+            ?? throw CreateInvalid("source.partitions is missing Windows partition.");
+
+        if (block.SourcePartitionLengthBytes != winPart.LengthBytes)
+        {
+            throw CreateInvalid("blockImage.sourcePartitionLengthBytes must equal the source Windows partition lengthBytes.");
+        }
+
+        if (block.AllocatedPayloadBytes <= 0 || block.AllocatedPayloadBytes > block.SourcePartitionLengthBytes)
+        {
+            throw CreateInvalid("blockImage.allocatedPayloadBytes must be in (0, sourcePartitionLengthBytes].");
+        }
+
+        if (block.ZeroedExcludeBytes < 0 || block.ZeroedExcludeBytes > block.SourcePartitionLengthBytes)
+        {
+            throw CreateInvalid("blockImage.zeroedExcludeBytes is out of range.");
+        }
+
+        if (block.ChunkSizeBytes < 64 * 1024 ||
+            block.ChunkSizeBytes > 64 * 1024 * 1024 ||
+            block.ChunkSizeBytes % block.BytesPerCluster != 0)
+        {
+            throw CreateInvalid("blockImage.chunkSizeBytes must be a multiple of bytesPerCluster within [64 KiB, 64 MiB].");
+        }
+
+        if (block.ChunkCount <= 0)
+        {
+            throw CreateInvalid("blockImage.chunkCount must be > 0.");
+        }
+    }
+
     public static bool IsValidSha256Hex(string? value)
     {
         if (value is null || value.Length != 64)
@@ -981,6 +1102,24 @@ public static class BackupManifestSerializer
         };
     }
 
+    private static BlockImageManifest ParseBlockImage(JsonElement obj)
+    {
+        EnsureAllowedProperties(obj, AllowedBlockImageProperties, "blockImage");
+        return new BlockImageManifest
+        {
+            FileSizeBytes = ReadRequiredInt64(obj, "fileSizeBytes"),
+            Compression = ParseBlockCompression(ReadRequiredString(obj, "compression", maxLength: 16)),
+            Sha256 = ReadRequiredString(obj, "sha256", maxLength: 64),
+            SourcePartitionLengthBytes = ReadRequiredInt64(obj, "sourcePartitionLengthBytes"),
+            LogicalSectorSize = ReadRequiredInt32(obj, "logicalSectorSize"),
+            BytesPerCluster = ReadRequiredInt32(obj, "bytesPerCluster"),
+            AllocatedPayloadBytes = ReadRequiredInt64(obj, "allocatedPayloadBytes"),
+            ZeroedExcludeBytes = ReadRequiredInt64(obj, "zeroedExcludeBytes"),
+            ChunkSizeBytes = ReadRequiredInt32(obj, "chunkSizeBytes"),
+            ChunkCount = ReadRequiredInt32(obj, "chunkCount"),
+        };
+    }
+
     private static void WriteManifest(Utf8JsonWriter writer, BackupManifest manifest)
     {
         writer.WriteStartObject();
@@ -989,6 +1128,10 @@ public static class BackupManifestSerializer
         writer.WriteString("backupId", manifest.BackupId.ToString("D"));
         writer.WriteString("createdUtc", FormatUtc(manifest.CreatedUtc));
         writer.WriteString("producerVersion", manifest.ProducerVersion);
+        if (manifest.Engine != BackupEngineKind.Wim)
+        {
+            writer.WriteString("engine", FormatEngineKind(manifest.Engine));
+        }
 
         writer.WritePropertyName("source");
         writer.WriteStartObject();
@@ -1110,12 +1253,31 @@ public static class BackupManifestSerializer
 
         writer.WriteEndObject();
 
-        writer.WritePropertyName("wim");
-        writer.WriteStartObject();
-        writer.WriteNumber("fileSizeBytes", manifest.Wim.FileSizeBytes);
-        writer.WriteString("compression", FormatWimCompression(manifest.Wim.Compression));
-        writer.WriteString("sha256", manifest.Wim.Sha256.ToLowerInvariant());
-        writer.WriteEndObject();
+        if (manifest.Engine == BackupEngineKind.Wim && manifest.Wim is not null)
+        {
+            writer.WritePropertyName("wim");
+            writer.WriteStartObject();
+            writer.WriteNumber("fileSizeBytes", manifest.Wim.FileSizeBytes);
+            writer.WriteString("compression", FormatWimCompression(manifest.Wim.Compression));
+            writer.WriteString("sha256", manifest.Wim.Sha256.ToLowerInvariant());
+            writer.WriteEndObject();
+        }
+        else if (manifest.Engine == BackupEngineKind.Block && manifest.BlockImage is not null)
+        {
+            writer.WritePropertyName("blockImage");
+            writer.WriteStartObject();
+            writer.WriteNumber("fileSizeBytes", manifest.BlockImage.FileSizeBytes);
+            writer.WriteString("compression", FormatBlockCompression(manifest.BlockImage.Compression));
+            writer.WriteString("sha256", manifest.BlockImage.Sha256.ToLowerInvariant());
+            writer.WriteNumber("sourcePartitionLengthBytes", manifest.BlockImage.SourcePartitionLengthBytes);
+            writer.WriteNumber("logicalSectorSize", manifest.BlockImage.LogicalSectorSize);
+            writer.WriteNumber("bytesPerCluster", manifest.BlockImage.BytesPerCluster);
+            writer.WriteNumber("allocatedPayloadBytes", manifest.BlockImage.AllocatedPayloadBytes);
+            writer.WriteNumber("zeroedExcludeBytes", manifest.BlockImage.ZeroedExcludeBytes);
+            writer.WriteNumber("chunkSizeBytes", manifest.BlockImage.ChunkSizeBytes);
+            writer.WriteNumber("chunkCount", manifest.BlockImage.ChunkCount);
+            writer.WriteEndObject();
+        }
 
         writer.WriteEndObject();
     }
@@ -1441,6 +1603,34 @@ public static class BackupManifestSerializer
         WimCompression.Lzx => "lzx",
         WimCompression.Xpress => "xpress",
         _ => throw CreateInvalid($"Unsupported WIM compression '{compression}'."),
+    };
+
+    private static BackupEngineKind ParseEngineKind(string raw) => raw switch
+    {
+        "wim" => BackupEngineKind.Wim,
+        "block" => BackupEngineKind.Block,
+        _ => throw CreateInvalid($"Unsupported backup engine '{raw}'."),
+    };
+
+    private static string FormatEngineKind(BackupEngineKind engine) => engine switch
+    {
+        BackupEngineKind.Wim => "wim",
+        BackupEngineKind.Block => "block",
+        _ => throw CreateInvalid($"Unsupported backup engine '{engine}'."),
+    };
+
+    private static BlockCompressionKind ParseBlockCompression(string raw) => raw switch
+    {
+        "zstd" => BlockCompressionKind.Zstd,
+        "none" => BlockCompressionKind.None,
+        _ => throw CreateInvalid($"Unsupported block compression '{raw}'."),
+    };
+
+    private static string FormatBlockCompression(BlockCompressionKind compression) => compression switch
+    {
+        BlockCompressionKind.Zstd => "zstd",
+        BlockCompressionKind.None => "none",
+        _ => throw CreateInvalid($"Unsupported block compression '{compression}'."),
     };
 
     internal static SysBackException CreateInvalid(string detail, Exception? inner = null) =>

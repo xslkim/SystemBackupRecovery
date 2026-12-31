@@ -38,6 +38,8 @@ public sealed class BackupWizardView : UserControl
     private bool _includeWinRe = true;
     private bool _includeEspArchive;
     private bool _useMaxCompression;
+    private BackupEngineKind _selectedEngine = BackupEngineKind.Block;
+    private bool _sourceIsBitLockerEncrypted;
     private string _userNote = string.Empty;
 
     private BackupPreflightInspection? _latestPreflight;
@@ -90,6 +92,13 @@ public sealed class BackupWizardView : UserControl
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool IsBusy { get; private set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public BackupEngineKind SelectedEngine
+    {
+        get => _selectedEngine;
+        set => _selectedEngine = value;
+    }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string UserNoteText
@@ -161,6 +170,12 @@ public sealed class BackupWizardView : UserControl
             VolumeInfo? winVol = snapshot.Volumes.FirstOrDefault(v =>
                 v.DriveLetter is char dl &&
                 string.Equals($"{char.ToUpperInvariant(dl)}:\\", NormalizeRoot(_backend.ActiveWindowsRootPath), StringComparison.OrdinalIgnoreCase));
+
+            _sourceIsBitLockerEncrypted = winVol?.BitLockerState is BitLockerState.Unlocked or BitLockerState.Locked;
+            if (_sourceIsBitLockerEncrypted)
+            {
+                _selectedEngine = BackupEngineKind.Wim;
+            }
 
             long winUsed = winVol is { SizeBytes: long sz, FreeBytes: long fr } && sz > fr
                 ? sz - fr
@@ -451,6 +466,8 @@ public sealed class BackupWizardView : UserControl
         };
         body.Controls.Add(_step1InlineConflictLabel);
 
+        body.Controls.Add(BuildEngineSelectorCard());
+
         var noteRow = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -674,7 +691,8 @@ public sealed class BackupWizardView : UserControl
         {
             AutoSize = true,
             Checked = _useMaxCompression,
-            Text = "使用极限高压缩（体积约再小 10%，但耗时会增加数倍；默认使用极速压缩）",
+            Visible = _selectedEngine == BackupEngineKind.Wim,
+            Text = "文件级模式下使用极限高压缩（体积约再小 10%，但耗时会增加数倍；默认使用极速压缩）",
             Margin = new Padding(0, 4, 0, 0)
         };
         maxCompChk.CheckedChanged += (_, _) => _useMaxCompression = maxCompChk.Checked;
@@ -1255,7 +1273,7 @@ public sealed class BackupWizardView : UserControl
             .ToLocalTime()
             .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
-        string sizeText = BackupLocationRecommender.FormatGigabytes(result.Manifest.Wim.FileSizeBytes);
+        string sizeText = BackupLocationRecommender.FormatGigabytes(result.Manifest.PrimaryPayloadSizeBytes);
         string excludedSummary = _latestPreflight is { OtherLocalDataVolumeDescriptions.Count: > 0 }
             ? $"{string.Join("、", _latestPreflight.OtherLocalDataVolumeDescriptions)} 等独立数据分区未包含在内，请另行备份重要个人文件"
             : "系统分区以外的其他独立数据分区未包含在内，请另行备份重要个人文件";
@@ -1369,9 +1387,10 @@ public sealed class BackupWizardView : UserControl
             Text = string.Join(Environment.NewLine,
             [
                 $"BackupId={result.BackupId:D}",
+                $"Engine={result.Manifest.Engine}",
                 $"CapturedUtc={result.Manifest.Capture.CapturedUtc:O}",
                 $"ImageCount={result.Manifest.Images.Count}",
-                $"FileSizeBytes={result.Manifest.Wim.FileSizeBytes}",
+                $"FileSizeBytes={result.Manifest.PrimaryPayloadSizeBytes}",
                 $"Journal={result.JournalLocation ?? "in-memory"}"
             ])
         };
@@ -1525,12 +1544,95 @@ public sealed class BackupWizardView : UserControl
         }
     }
 
+    private Control BuildEngineSelectorCard()
+    {
+        var card = new ModernCardPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            CornerRadius = 10,
+            CardFillColor = UiTheme.CardBack,
+            BorderColor = UiTheme.CardBorder,
+            Padding = new Padding(14, 9, 14, 9),
+            Margin = new Padding(0, 0, 0, 8)
+        };
+
+        var flow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            WrapContents = true,
+            Margin = Padding.Empty
+        };
+
+        flow.Controls.Add(new Label
+        {
+            AutoSize = true,
+            Font = new Font(Font, FontStyle.Bold),
+            ForeColor = UiTheme.TextPrimary,
+            Text = "备份引擎：",
+            Margin = new Padding(0, 4, 8, 2)
+        });
+
+        var rbBlock = new RadioButton
+        {
+            AutoSize = true,
+            Checked = !_sourceIsBitLockerEncrypted && _selectedEngine == BackupEngineKind.Block,
+            Enabled = !_sourceIsBitLockerEncrypted,
+            Font = new Font(Font, FontStyle.Bold),
+            Text = "⚡ 极速整分区备份（推荐 · 只打包已用数据并压缩，不占全盘空间）",
+            Margin = new Padding(0, 2, 14, 2)
+        };
+        HoverHelp.Bind(
+            rbBlock,
+            _sourceIsBitLockerEncrypted
+                ? "当前系统盘开启了磁盘加密，为确保恢复后重新加密稳妥一致，已自动选用文件级兼容备份。"
+                : "自动跳过空闲未使用空间及虚拟内存、休眠文件，只并行压缩实际已用有效数据块（如 256 GB 系统盘实际占用 100 GB，备份文件仅约 40～60 GB，无需 256 GB 空间；仅要求将来恢复的目标分区容量不小于当前系统分区）。");
+
+        var rbWim = new RadioButton
+        {
+            AutoSize = true,
+            Checked = _sourceIsBitLockerEncrypted || _selectedEngine == BackupEngineKind.Wim,
+            Text = "📦 文件级兼容备份（支持迁移到更小硬盘或加密盘）",
+            Margin = new Padding(0, 2, 4, 2)
+        };
+        HoverHelp.Bind(
+            rbWim,
+            "逐个文件打包压缩，耗时较长，但支持将来恢复到总容量更小的新硬盘，且适配开启了磁盘加密的系统分区。");
+
+        rbBlock.CheckedChanged += (_, _) =>
+        {
+            if (rbBlock.Checked && _selectedEngine != BackupEngineKind.Block)
+            {
+                _selectedEngine = BackupEngineKind.Block;
+                RenderStep1Body();
+            }
+        };
+        rbWim.CheckedChanged += (_, _) =>
+        {
+            if (rbWim.Checked && _selectedEngine != BackupEngineKind.Wim)
+            {
+                _selectedEngine = BackupEngineKind.Wim;
+                RenderStep1Body();
+            }
+        };
+
+        flow.Controls.Add(rbBlock);
+        flow.Controls.Add(rbWim);
+        card.Controls.Add(flow);
+        return card;
+    }
+
     private OnlineBackupRequest BuildCurrentRequest() => new()
     {
         TargetRootDirectory = _selectedTargetDirectory,
         IncludeEspImage = _includeEspArchive,
         IncludeSeparateWinReImage = _includeWinRe,
         AcknowledgeSamePhysicalDiskRisk = _acknowledgeSameDiskRisk,
+        Engine = _sourceIsBitLockerEncrypted ? BackupEngineKind.Wim : _selectedEngine,
         Compression = _useMaxCompression ? WimCompression.Lzx : WimCompression.Xpress
     };
 

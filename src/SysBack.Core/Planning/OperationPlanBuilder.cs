@@ -115,6 +115,15 @@ public static class OperationPlanBuilder
                 "Target disk sector geometry is unavailable.");
         }
 
+        if (request.BackupEngine == BackupEngineKind.Block &&
+            request.RequiredLogicalSectorSize is int reqModeASector &&
+            targetDisk.LogicalSectorSize.Value != reqModeASector)
+        {
+            return PlanningEvaluationResult<OperationPlan>.Failure(
+                SysBackErrorId.VersionUnsupported,
+                $"Block-level backup requires target disk logical sector size {reqModeASector} B (actual {targetDisk.LogicalSectorSize.Value} B).");
+        }
+
         if (request.TargetWindowsPartitionGuid == Guid.Empty)
         {
             return PlanningEvaluationResult<OperationPlan>.Failure(
@@ -131,6 +140,14 @@ public static class OperationPlanBuilder
         }
 
         var winRange = new ByteRange(winPart.OffsetBytes, winPart.LengthBytes);
+        if (request.BackupEngine == BackupEngineKind.Block &&
+            request.RequiredMinimumWindowsPartitionBytes is long minModeAWinBytes &&
+            winPart.LengthBytes < minModeAWinBytes)
+        {
+            return PlanningEvaluationResult<OperationPlan>.Failure(
+                SysBackErrorId.InsufficientSpace,
+                $"Block-level backup requires target Windows partition size >= {minModeAWinBytes} bytes (actual {winPart.LengthBytes} bytes).");
+        }
         VolumeInfo? winVol = FindVolumeForPartition(request.Snapshot, targetDisk.DiskNumber, winRange);
         if (winVol is null
             || winVol.BitLockerState == BitLockerState.Locked
@@ -451,6 +468,15 @@ public static class OperationPlanBuilder
                 "Target disk sector geometry is unavailable.");
         }
 
+        if (request.BackupEngine == BackupEngineKind.Block &&
+            request.RequiredLogicalSectorSize is int reqModeBSector &&
+            targetDisk.LogicalSectorSize.Value != reqModeBSector)
+        {
+            return PlanningEvaluationResult<OperationPlan>.Failure(
+                SysBackErrorId.VersionUnsupported,
+                $"Block-level backup requires target disk logical sector size {reqModeBSector} B (actual {targetDisk.LogicalSectorSize.Value} B).");
+        }
+
         // §5.1 Table Row 2: Mode B rejects if ANY partition on target disk holds ANY backup (including when using an external copy!)
         List<DetectedBackupLocation> allBackups = MergeDetectedBackups(request.ActiveBackupLocation, request.AllDetectedBackups);
         if (allBackups.Any(b => b.DiskNumber == targetDisk.DiskNumber))
@@ -495,12 +521,20 @@ public static class OperationPlanBuilder
             }
         }
 
+        WindowsSpaceBudgetRequest effectiveModeBBudget =
+            request.BackupEngine == BackupEngineKind.Block && request.RequiredMinimumWindowsPartitionBytes is long minModeBWinBytes
+                ? request.WindowsBudget with
+                {
+                    MinimumOsPartitionBytes = Math.Max(request.WindowsBudget.MinimumOsPartitionBytes, minModeBWinBytes)
+                }
+                : request.WindowsBudget;
+
         LayoutResult<ModeBLayoutPlan> layoutResult = PartitionLayoutCalculator.CalculateModeBLayout(new ModeBLayoutRequest
         {
             DiskSizeBytes = targetDisk.SizeBytes,
             LogicalSectorSize = targetDisk.LogicalSectorSize.Value,
             PhysicalSectorSize = targetDisk.PhysicalSectorSize.Value,
-            WindowsBudget = request.WindowsBudget,
+            WindowsBudget = effectiveModeBBudget,
             WinReContentSizeBytes = request.WinReContentSizeBytes,
             SizingPolicy = request.SizingPolicy,
             SourceWindowsPartitionLengthBytes = request.SourceWindowsPartitionLengthBytes,
@@ -514,6 +548,17 @@ public static class OperationPlanBuilder
         }
 
         ModeBLayoutPlan layout = layoutResult.Value!;
+        if (request.BackupEngine == BackupEngineKind.Block &&
+            request.RequiredMinimumWindowsPartitionBytes is long minWinExact)
+        {
+            PlannedPartition? winPlannedCheck = layout.Partitions.FirstOrDefault(p => p.Role == PlannedPartitionRole.Windows);
+            if (winPlannedCheck is null || winPlannedCheck.LengthBytes < minWinExact)
+            {
+                return PlanningEvaluationResult<OperationPlan>.Failure(
+                    SysBackErrorId.InsufficientSpace,
+                    $"Block-level Mode B target Windows partition ({winPlannedCheck?.LengthBytes ?? 0} bytes) is smaller than source Windows partition ({minWinExact} bytes).");
+            }
+        }
         List<ProtectedRange> protectedRanges = BuildCommonProtectedRanges(
             request.Snapshot,
             request.BootSource,

@@ -35,6 +35,9 @@ public sealed record OnlineBackupRequest
     /// <summary>当目标分区与源系统位于同一块物理硬盘时，用户是否已确认单盘故障风险（§3.3 第 1 项）。</summary>
     public bool AcknowledgeSamePhysicalDiskRisk { get; init; }
 
+    /// <summary>备份镜像引擎；支持 <see cref="BackupEngineKind.Block"/>（极速整分区有效块）与 <see cref="BackupEngineKind.Wim"/>（文件级兼容）。</summary>
+    public BackupEngineKind Engine { get; init; } = BackupEngineKind.Wim;
+
     /// <summary>WIM 压缩模式；默认采用高速 <see cref="WimCompression.Xpress"/>（速度较 LZX 快 4–8 倍），亦支持 <see cref="WimCompression.Lzx"/>。</summary>
     public WimCompression Compression { get; init; } = WimCompression.Xpress;
 

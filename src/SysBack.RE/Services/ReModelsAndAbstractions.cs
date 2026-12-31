@@ -178,10 +178,15 @@ internal static class RePlanningHelper
     public static WindowsSpaceBudgetRequest BuildWindowsSpaceBudget(BackupManifest manifest)
     {
         ManifestImage winImg = manifest.Images.First(i => i.Role == ImageRole.Windows);
+        long minPartitionBytes = manifest.Engine == BackupEngineKind.Block && manifest.BlockImage is not null
+            ? Math.Max(LayoutConstants.DefaultMinimumOsPartitionBytes, manifest.BlockImage.SourcePartitionLengthBytes)
+            : LayoutConstants.DefaultMinimumOsPartitionBytes;
+
         return new WindowsSpaceBudgetRequest
         {
             ExpandedSizeUpperBoundBytes = winImg.ExpandedSizeUpperBoundBytes,
-            SourceUsedBytes = winImg.SourceUsedBytes
+            SourceUsedBytes = winImg.SourceUsedBytes,
+            MinimumOsPartitionBytes = minPartitionBytes
         };
     }
 

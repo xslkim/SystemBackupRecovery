@@ -273,7 +273,8 @@ public sealed class BackupManagerView : UserControl
                 BackupManifest m = item.Entry.Manifest;
                 string snapLocal = m.Capture.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 string edition = SanitizeDisplay(string.IsNullOrWhiteSpace(m.Source.Edition) ? "Windows 系统" : m.Source.Edition);
-                string sizeStr = BackupLocationRecommender.FormatGigabytes(m.Wim.FileSizeBytes);
+                string sizeStr = BackupLocationRecommender.FormatGigabytes(m.PrimaryPayloadSizeBytes);
+                string engineTag = m.Engine == BackupEngineKind.Block ? "⚡ 极速整分区" : "📦 文件级兼容";
                 bool verifiedNow = _verifiedInSessionIds.Contains(m.BackupId);
 
                 var card = new BackupSummaryCardControl
@@ -281,7 +282,7 @@ public sealed class BackupManagerView : UserControl
                     Dock = DockStyle.Top,
                     BackupTitle = $"{snapLocal} · {edition}",
                     VerificationBadge = verifiedNow ? "[✓ 已校验]" : "[待检查]",
-                    BackupMeta = $"{sizeStr} · {item.DriveDisplayName}",
+                    BackupMeta = $"{sizeStr} · {engineTag} · {item.DriveDisplayName}",
                     UserNote = item.UserNote,
                     IsSelected = i == _selectedIndex
                 };

@@ -37,6 +37,7 @@ public sealed class WindowsReBackend : IRecoveryWriteBackend, IReToolsBackend
     private readonly WindowsReShellWorkspace _workspace;
     private readonly WindowsDeviceEnumerator _deviceEnumerator = new();
     private readonly WimgapiEngine _wimEngine;
+    private readonly SbkPartitionBlockEngine _blockEngine;
     private readonly WindowsFileIdentityResolver _identityResolver = new();
     private readonly BackupRepository _backupRepository;
     private readonly OfflineBackupCoordinator _offlineBackupCoordinator;
@@ -48,9 +49,10 @@ public sealed class WindowsReBackend : IRecoveryWriteBackend, IReToolsBackend
         ArgumentNullException.ThrowIfNull(workspace);
         _workspace = workspace;
         _wimEngine = WimgapiEngine.CreateDefault();
-        _backupRepository = new BackupRepository(_wimEngine, _identityResolver);
+        _blockEngine = SbkPartitionBlockEngine.CreateDefault();
+        _backupRepository = new BackupRepository(_wimEngine, _identityResolver, _blockEngine);
         var sharedPipeline = new BackupSharedPipeline(_identityResolver, _backupRepository);
-        _offlineBackupCoordinator = new OfflineBackupCoordinator(_deviceEnumerator, _wimEngine, sharedPipeline);
+        _offlineBackupCoordinator = new OfflineBackupCoordinator(_deviceEnumerator, _wimEngine, sharedPipeline, blockEngine: _blockEngine);
     }
 
     public DeviceSnapshot ProbeLiveDevicesWithoutMutatingSession() => _deviceEnumerator.Enumerate();
@@ -421,7 +423,7 @@ public sealed class WindowsReBackend : IRecoveryWriteBackend, IReToolsBackend
 
         var storageBackend = new WmiWin32StorageExecutionBackend(_deviceEnumerator);
         var storageExecutor = new WindowsStorageExecutor(storageBackend, contextProvider, _workspace.Journal);
-        var coordinator = new RestoreCoordinator(storageExecutor, _wimEngine);
+        var coordinator = new RestoreCoordinator(storageExecutor, _wimEngine, blockEngine: _blockEngine);
 
         try
         {
@@ -718,7 +720,9 @@ public sealed class WindowsReBackend : IRecoveryWriteBackend, IReToolsBackend
     {
         try
         {
-            if (!Directory.EnumerateFiles(candidateDir, "*.wim", SearchOption.TopDirectoryOnly).Any())
+            bool hasPayload = Directory.EnumerateFiles(candidateDir, "*.wim", SearchOption.TopDirectoryOnly).Any()
+                || Directory.EnumerateFiles(candidateDir, "*.sbk", SearchOption.TopDirectoryOnly).Any();
+            if (!hasPayload)
             {
                 return;
             }

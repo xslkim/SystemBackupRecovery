@@ -571,4 +571,104 @@ public sealed class BackupWizardTests
 
         return null;
     }
+
+    [Fact]
+    public void DualEngineSelector_DefaultsToBlockOnUnencryptedNtfs_AndAutomaticallyFallsBackToWimWhenBitLockerUnlocked()
+    {
+        RunOnSta(() =>
+        {
+            // 1. Unencrypted NTFS Windows volume -> defaults to Block engine and contains zero forbidden acronyms
+            var g1 = new ManualResetEventSlim(false);
+            var g2 = new ManualResetEventSlim(true);
+            var unencryptedBackend = new BlockingPreflightBackend(g1, g2);
+
+            using var form1 = new Form { Width = 960, Height = 660 };
+            var wizard1 = new BackupWizardView(unencryptedBackend, onReturnHome: () => { }, onNavigateMediaMaker: () => { });
+            form1.Controls.Add(wizard1);
+            form1.Show();
+            Application.DoEvents();
+
+            Assert.Equal(BackupEngineKind.Block, wizard1.SelectedEngine);
+            string texts1 = CollectAllTexts(wizard1.Shell.BodyPanel);
+            Assert.Contains("极速整分区备份", texts1, StringComparison.Ordinal);
+            Assert.Contains("文件级兼容备份", texts1, StringComparison.Ordinal);
+            Assert.Empty(SysBack.Core.Text.UiTerminologyCatalog.FindForbiddenMainUiTerms(texts1));
+
+            // 2. BitLocker-unlocked Windows volume -> automatically selects Wim and disables Block radio button
+            var bitLockerBackend = new BitLockerUnlockedAppBackend(unencryptedBackend);
+            using var form2 = new Form { Width = 960, Height = 660 };
+            var wizard2 = new BackupWizardView(bitLockerBackend, onReturnHome: () => { }, onNavigateMediaMaker: () => { });
+            form2.Controls.Add(wizard2);
+            form2.Show();
+            Application.DoEvents();
+
+            Assert.Equal(BackupEngineKind.Wim, wizard2.SelectedEngine);
+            RadioButton? blockRadio = FindRadioContainingText(wizard2.Shell.BodyPanel, "极速整分区备份");
+            RadioButton? wimRadio = FindRadioContainingText(wizard2.Shell.BodyPanel, "文件级兼容备份");
+            Assert.NotNull(blockRadio);
+            Assert.NotNull(wimRadio);
+            Assert.False(blockRadio!.Enabled);
+            Assert.True(wimRadio!.Checked);
+
+            string texts2 = CollectAllTexts(wizard2.Shell.BodyPanel);
+            Assert.Empty(SysBack.Core.Text.UiTerminologyCatalog.FindForbiddenMainUiTerms(texts2));
+        });
+    }
+
+    private static RadioButton? FindRadioContainingText(Control root, string substring)
+    {
+        foreach (Control child in root.Controls)
+        {
+            if (child is RadioButton rb && rb.Text.Contains(substring, StringComparison.Ordinal))
+            {
+                return rb;
+            }
+
+            RadioButton? nested = FindRadioContainingText(child, substring);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class BitLockerUnlockedAppBackend(IAppWorkspaceBackend inner) : IAppWorkspaceBackend
+    {
+        public string ActiveWindowsRootPath => inner.ActiveWindowsRootPath;
+
+        public DeviceSnapshot EnumerateDevices(CancellationToken cancellationToken = default)
+        {
+            DeviceSnapshot snap = inner.EnumerateDevices(cancellationToken);
+            return snap with
+            {
+                Volumes = snap.Volumes.Select(v =>
+                    v.DriveLetter == 'C' ? v with { BitLockerState = BitLockerState.Unlocked } : v).ToArray()
+            };
+        }
+
+        public BackupPreflightInspection InspectBackupPreflight(OnlineBackupRequest request, CancellationToken cancellationToken = default) =>
+            inner.InspectBackupPreflight(request, cancellationToken);
+
+        public Task<OnlineBackupResult> ExecuteOnlineBackupAsync(OnlineBackupRequest request, string? userNote, IProgress<OnlineBackupProgress>? progress = null, CancellationToken cancellationToken = default) =>
+            inner.ExecuteOnlineBackupAsync(request, userNote, progress, cancellationToken);
+
+        public IReadOnlyList<DiscoveredBackupItem> DiscoverBackups(string? explicitCatalogDirectory = null) => [];
+
+        public IReadOnlyList<InvalidBackupDirectoryEntry> GetLastInvalidBackupEntries() => [];
+
+        public Task VerifyBackupFullAsync(string backupDirectoryPath, IProgress<BackupVerificationProgress>? progress = null, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<BackupDeletionPlan> PrepareDeleteBackupAsync(string backupDirectoryPath, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public BackupDeletionResult ExecuteDeleteBackup(BackupDeletionPlan plan) =>
+            throw new NotSupportedException();
+
+        public IReadOnlyList<BrowserVolumeItem> GetBrowsableVolumes(bool forBackupTarget) => [];
+
+        public IReadOnlyList<string> ListSubdirectoriesSafe(string parentPath) => [];
+    }
 }

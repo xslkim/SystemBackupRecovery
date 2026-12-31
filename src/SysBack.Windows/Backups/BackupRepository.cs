@@ -5,11 +5,12 @@ using SysBack.Core.Diagnostics;
 using SysBack.Core.Imaging;
 using SysBack.Core.Manifest;
 using SysBack.Windows.Files;
+using SysBack.Windows.Imaging;
 
 namespace SysBack.Windows.Backups;
 
 /// <summary>
-/// 备份目录快速扫描、完整防替换校验与安全删除服务（PLAN.md §3.1、§5.5 第 1 项、§6.5；TASKS.md T22）。
+/// 备份目录快速扫描、完整防替换校验与安全删除服务（支持 <c>.wim</c> 文件级与 <c>.sbk</c> 整分区块级双引擎）。
 /// </summary>
 public sealed class BackupRepository
 {
@@ -18,13 +19,18 @@ public sealed class BackupRepository
     private static ReadOnlySpan<byte> WimMagicSignature => "MSWIM\0\0\0"u8;
 
     private readonly IWimEngine _wimEngine;
+    private readonly IPartitionBlockEngine _blockEngine;
     private readonly WindowsFileIdentityResolver _identityResolver;
 
-    public BackupRepository(IWimEngine wimEngine, WindowsFileIdentityResolver? identityResolver = null)
+    public BackupRepository(
+        IWimEngine wimEngine,
+        WindowsFileIdentityResolver? identityResolver = null,
+        IPartitionBlockEngine? blockEngine = null)
     {
         ArgumentNullException.ThrowIfNull(wimEngine);
         _wimEngine = wimEngine;
         _identityResolver = identityResolver ?? new WindowsFileIdentityResolver();
+        _blockEngine = blockEngine ?? SbkPartitionBlockEngine.CreateDefault();
     }
 
     public BackupCatalogScanResult ScanDirectory(string catalogRootDirectory)
@@ -73,10 +79,10 @@ public sealed class BackupRepository
 
     public BackupListEntry InspectQuick(string backupDirectoryOrFilePath)
     {
-        var (dirPath, wimPath, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
+        var (dirPath, payloadPath, fileEngine, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
 
         EnsureDirectoryNotReparsePoint(dirPath);
-        EnsureFileNotReparsePoint(wimPath);
+        EnsureFileNotReparsePoint(payloadPath);
         EnsureFileNotReparsePoint(jsonPath);
 
         FileInfo jsonInfo = new(jsonPath);
@@ -87,18 +93,24 @@ public sealed class BackupRepository
 
         byte[] jsonBytes = File.ReadAllBytes(jsonPath);
         BackupManifest manifest = BackupManifestSerializer.Deserialize(jsonBytes);
-
-        FileInfo wimInfo = new(wimPath);
-        if (wimInfo.Length != manifest.Wim.FileSizeBytes)
+        if (manifest.Engine != fileEngine)
         {
             throw CreateBackupInvalid(
-                $"WIM actual byte length ({wimInfo.Length}) does not match manifest wim.fileSizeBytes ({manifest.Wim.FileSizeBytes}).");
+                $"Backup payload file type ({fileEngine}) conflicts with manifest engine ({manifest.Engine}).");
+        }
+
+        FileInfo payloadInfo = new(payloadPath);
+        long expectedBytes = manifest.PrimaryPayloadSizeBytes;
+        if (payloadInfo.Length != expectedBytes)
+        {
+            throw CreateBackupInvalid(
+                $"Backup archive actual byte length ({payloadInfo.Length}) does not match manifest fileSizeBytes ({expectedBytes}).");
         }
 
         return new BackupListEntry
         {
             DirectoryPath = dirPath,
-            WimPath = wimPath,
+            WimPath = payloadPath,
             ManifestPath = jsonPath,
             Manifest = manifest
         };
@@ -110,23 +122,22 @@ public sealed class BackupRepository
         CancellationToken cancellationToken = default)
     {
         ThrowIfCanceled(cancellationToken);
-        var (dirPath, wimPath, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
+        var (dirPath, payloadPath, fileEngine, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
 
         SafeFileHandle? dirGuard = null;
-        LockedFileIdentity? wimLock = null;
+        LockedFileIdentity? payloadLock = null;
         LockedFileIdentity? jsonLock = null;
 
         try
         {
             dirGuard = OpenDirectoryGuardHandleNoFollow(dirPath);
             jsonLock = _identityResolver.OpenReadAndResolve(jsonPath, disallowReparsePoint: true);
-            wimLock = _identityResolver.OpenReadAndResolve(wimPath, disallowReparsePoint: true);
+            payloadLock = _identityResolver.OpenReadAndResolve(payloadPath, disallowReparsePoint: true);
 
-            // PLAN.md §5.1 item 3: WIM and JSON must reside in the same directory and on the same volume.
-            if (jsonLock.Identity.VolumeGuid != wimLock.Identity.VolumeGuid ||
-                jsonLock.Identity.VolumeSerialNumber != wimLock.Identity.VolumeSerialNumber)
+            if (jsonLock.Identity.VolumeGuid != payloadLock.Identity.VolumeGuid ||
+                jsonLock.Identity.VolumeSerialNumber != payloadLock.Identity.VolumeSerialNumber)
             {
-                throw CreateBackupInvalid("Backup WIM and JSON files do not reside on the same underlying volume.");
+                throw CreateBackupInvalid("Backup archive and JSON files do not reside on the same underlying volume.");
             }
 
             long jsonLen = jsonLock.Identity.FileSizeBytes;
@@ -139,77 +150,70 @@ public sealed class BackupRepository
             string manifestSha256 = Convert.ToHexString(SHA256.HashData(jsonBytes)).ToLowerInvariant();
             BackupManifest manifest = BackupManifestSerializer.Deserialize(jsonBytes);
 
-            long wimLen = wimLock.Identity.FileSizeBytes;
-            if (wimLen != manifest.Wim.FileSizeBytes)
+            if (manifest.Engine != fileEngine)
+            {
+                throw CreateBackupInvalid($"Backup payload file type ({fileEngine}) conflicts with manifest engine ({manifest.Engine}).");
+            }
+
+            long payloadLen = payloadLock.Identity.FileSizeBytes;
+            long expectedBytes = manifest.PrimaryPayloadSizeBytes;
+            if (payloadLen != expectedBytes)
             {
                 throw CreateBackupInvalid(
-                    $"WIM file size ({wimLen}) conflicts with manifest wim.fileSizeBytes ({manifest.Wim.FileSizeBytes}).");
+                    $"Backup archive file size ({payloadLen}) conflicts with manifest fileSizeBytes ({expectedBytes}).");
             }
 
-            VerifyWimHeaderMagic(wimLock.Handle, wimLen);
+            await ValidatePayloadHeadersAndCrossMetadataAsync(payloadLock.Handle, payloadLen, payloadPath, manifest, cancellationToken)
+                .ConfigureAwait(false);
 
-            // Cross-check WIM header and XML descriptions via IWimEngine (opens GENERIC_READ, compatible with wimLock).
-            WimInfo wimInfo = await _wimEngine.ReadInfoAsync(wimPath, cancellationToken).ConfigureAwait(false);
-            if (wimInfo.FileSizeBytes != manifest.Wim.FileSizeBytes || wimInfo.Compression != manifest.Wim.Compression)
-            {
-                throw CreateBackupInvalid("WIM header compression or byte size conflicts with manifest.");
-            }
-
-            WimXmlDocument xmlDoc = MapWimInfoToXmlDocument(wimInfo);
-            WimXmlMetadata.ValidateAgainstManifest(manifest, xmlDoc);
-
-            // Stream the entire WIM file sequentially from the locked SafeFileHandle to verify SHA-256.
-            string actualWimSha256 = await ComputeSha256FromLockedHandleAsync(
-                wimLock.Handle,
-                wimLen,
+            // Stream the entire archive sequentially from the locked SafeFileHandle to verify SHA-256.
+            string actualPayloadSha256 = await ComputeSha256FromLockedHandleAsync(
+                payloadLock.Handle,
+                payloadLen,
                 progress,
                 cancellationToken).ConfigureAwait(false);
 
-            if (!string.Equals(actualWimSha256, manifest.Wim.Sha256, StringComparison.OrdinalIgnoreCase))
+            string expectedSha = manifest.PrimaryPayloadSha256;
+            if (!string.Equals(actualPayloadSha256, expectedSha, StringComparison.OrdinalIgnoreCase))
             {
                 throw CreateBackupInvalid(
-                    $"WIM SHA-256 digest mismatch (expected {manifest.Wim.Sha256}, actual {actualWimSha256}).");
+                    $"Backup archive SHA-256 digest mismatch (expected {expectedSha}, actual {actualPayloadSha256}).");
             }
 
             var backupIdentity = new BackupFileIdentity
             {
                 BackupId = manifest.BackupId,
-                WimFileSizeBytes = wimLen,
-                WimSha256 = actualWimSha256,
+                WimFileSizeBytes = payloadLen,
+                WimSha256 = actualPayloadSha256,
                 ManifestFileSizeBytes = jsonLen,
                 ManifestSha256 = manifestSha256
             };
 
             var verified = new VerifiedBackup(
                 dirPath,
-                wimPath,
+                payloadPath,
                 jsonPath,
                 manifest,
                 backupIdentity,
                 dirGuard,
-                wimLock,
+                payloadLock,
                 jsonLock,
                 _identityResolver);
 
             // Ownership transferred to VerifiedBackup
             dirGuard = null;
-            wimLock = null;
+            payloadLock = null;
             jsonLock = null;
             return verified;
         }
         finally
         {
-            wimLock?.Dispose();
+            payloadLock?.Dispose();
             jsonLock?.Dispose();
             dirGuard?.Dispose();
         }
     }
 
-    /// <summary>
-    /// 备份刚刚在同一卷完成全量 SHA-256 顺序读取并执行原子目录改名（<c>.partial</c> → 正式目录）后的快速发布复核。
-    /// 打开防替换只读句柄核对同一卷、清单完整性、WIM 头与 XML 跨文件一致性；若底层 128 位文件 ID、卷标识与长度完全未变，
-    /// 则直接复用刚测得的 SHA-256，避免在外置移动硬盘上重复读取数十 GB 的 WIM 文件第二次。
-    /// </summary>
     public async Task<BackupFileIdentity> VerifyPublishedAfterHashingAsync(
         string backupDirectoryOrFilePath,
         FileIdentityInfo preMoveHashedWimIdentity,
@@ -220,16 +224,16 @@ public sealed class BackupRepository
         ArgumentException.ThrowIfNullOrWhiteSpace(preMoveWimSha256);
         ThrowIfCanceled(cancellationToken);
 
-        var (dirPath, wimPath, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
+        var (dirPath, payloadPath, fileEngine, jsonPath) = ResolveAndValidateBackupPairPaths(backupDirectoryOrFilePath);
 
         using SafeFileHandle dirGuard = OpenDirectoryGuardHandleNoFollow(dirPath);
         using LockedFileIdentity jsonLock = _identityResolver.OpenReadAndResolve(jsonPath, disallowReparsePoint: true);
-        using LockedFileIdentity wimLock = _identityResolver.OpenReadAndResolve(wimPath, disallowReparsePoint: true);
+        using LockedFileIdentity payloadLock = _identityResolver.OpenReadAndResolve(payloadPath, disallowReparsePoint: true);
 
-        if (jsonLock.Identity.VolumeGuid != wimLock.Identity.VolumeGuid ||
-            jsonLock.Identity.VolumeSerialNumber != wimLock.Identity.VolumeSerialNumber)
+        if (jsonLock.Identity.VolumeGuid != payloadLock.Identity.VolumeGuid ||
+            jsonLock.Identity.VolumeSerialNumber != payloadLock.Identity.VolumeSerialNumber)
         {
-            throw CreateBackupInvalid("Backup WIM and JSON files do not reside on the same underlying volume.");
+            throw CreateBackupInvalid("Backup archive and JSON files do not reside on the same underlying volume.");
         }
 
         long jsonLen = jsonLock.Identity.FileSizeBytes;
@@ -242,50 +246,49 @@ public sealed class BackupRepository
         string manifestSha256 = Convert.ToHexString(SHA256.HashData(jsonBytes)).ToLowerInvariant();
         BackupManifest manifest = BackupManifestSerializer.Deserialize(jsonBytes);
 
-        long wimLen = wimLock.Identity.FileSizeBytes;
-        if (wimLen != manifest.Wim.FileSizeBytes)
+        if (manifest.Engine != fileEngine)
+        {
+            throw CreateBackupInvalid($"Backup payload file type ({fileEngine}) conflicts with manifest engine ({manifest.Engine}).");
+        }
+
+        long payloadLen = payloadLock.Identity.FileSizeBytes;
+        long expectedBytes = manifest.PrimaryPayloadSizeBytes;
+        if (payloadLen != expectedBytes)
         {
             throw CreateBackupInvalid(
-                $"WIM file size ({wimLen}) conflicts with manifest wim.fileSizeBytes ({manifest.Wim.FileSizeBytes}).");
+                $"Backup archive file size ({payloadLen}) conflicts with manifest fileSizeBytes ({expectedBytes}).");
         }
 
-        VerifyWimHeaderMagic(wimLock.Handle, wimLen);
+        await ValidatePayloadHeadersAndCrossMetadataAsync(payloadLock.Handle, payloadLen, payloadPath, manifest, cancellationToken)
+            .ConfigureAwait(false);
 
-        WimInfo wimInfo = await _wimEngine.ReadInfoAsync(wimPath, cancellationToken).ConfigureAwait(false);
-        if (wimInfo.FileSizeBytes != manifest.Wim.FileSizeBytes || wimInfo.Compression != manifest.Wim.Compression)
+        string actualPayloadSha256;
+        if (payloadLock.Identity.HasSameFileIdentity(preMoveHashedWimIdentity) &&
+            payloadLock.Identity.FileSizeBytes == preMoveHashedWimIdentity.FileSizeBytes)
         {
-            throw CreateBackupInvalid("WIM header compression or byte size conflicts with manifest.");
-        }
-
-        WimXmlDocument xmlDoc = MapWimInfoToXmlDocument(wimInfo);
-        WimXmlMetadata.ValidateAgainstManifest(manifest, xmlDoc);
-
-        string actualWimSha256;
-        if (wimLock.Identity.HasSameFileIdentity(preMoveHashedWimIdentity) &&
-            wimLock.Identity.FileSizeBytes == preMoveHashedWimIdentity.FileSizeBytes)
-        {
-            actualWimSha256 = preMoveWimSha256.ToLowerInvariant();
+            actualPayloadSha256 = preMoveWimSha256.ToLowerInvariant();
         }
         else
         {
-            actualWimSha256 = await ComputeSha256FromLockedHandleAsync(
-                wimLock.Handle,
-                wimLen,
+            actualPayloadSha256 = await ComputeSha256FromLockedHandleAsync(
+                payloadLock.Handle,
+                payloadLen,
                 progress: null,
                 cancellationToken).ConfigureAwait(false);
         }
 
-        if (!string.Equals(actualWimSha256, manifest.Wim.Sha256, StringComparison.OrdinalIgnoreCase))
+        string expectedSha = manifest.PrimaryPayloadSha256;
+        if (!string.Equals(actualPayloadSha256, expectedSha, StringComparison.OrdinalIgnoreCase))
         {
             throw CreateBackupInvalid(
-                $"WIM SHA-256 digest mismatch (expected {manifest.Wim.Sha256}, actual {actualWimSha256}).");
+                $"Backup archive SHA-256 digest mismatch (expected {expectedSha}, actual {actualPayloadSha256}).");
         }
 
         return new BackupFileIdentity
         {
             BackupId = manifest.BackupId,
-            WimFileSizeBytes = wimLen,
-            WimSha256 = actualWimSha256,
+            WimFileSizeBytes = payloadLen,
+            WimSha256 = actualPayloadSha256,
             ManifestFileSizeBytes = jsonLen,
             ManifestSha256 = manifestSha256
         };
@@ -308,15 +311,15 @@ public sealed class BackupRepository
         }
 
         EnsureDirectoryNotReparsePoint(fullDir);
-        var (dirPath, wimPath, jsonPath) = ResolveAndValidateBackupPairPaths(fullDir);
+        var (dirPath, payloadPath, fileEngine, jsonPath) = ResolveAndValidateBackupPairPaths(fullDir);
 
         using LockedFileIdentity jsonLock = _identityResolver.OpenReadAndResolve(jsonPath, disallowReparsePoint: true);
-        using LockedFileIdentity wimLock = _identityResolver.OpenReadAndResolve(wimPath, disallowReparsePoint: true);
+        using LockedFileIdentity payloadLock = _identityResolver.OpenReadAndResolve(payloadPath, disallowReparsePoint: true);
 
-        if (jsonLock.Identity.VolumeGuid != wimLock.Identity.VolumeGuid ||
-            jsonLock.Identity.VolumeSerialNumber != wimLock.Identity.VolumeSerialNumber)
+        if (jsonLock.Identity.VolumeGuid != payloadLock.Identity.VolumeGuid ||
+            jsonLock.Identity.VolumeSerialNumber != payloadLock.Identity.VolumeSerialNumber)
         {
-            throw CreateBackupInvalid("WIM and JSON reside on different volumes; refusing delete.");
+            throw CreateBackupInvalid("Backup archive and JSON reside on different volumes; refusing delete.");
         }
 
         long jsonLen = jsonLock.Identity.FileSizeBytes;
@@ -327,19 +330,34 @@ public sealed class BackupRepository
 
         byte[] jsonBytes = ReadAllBytesFromHandle(jsonLock.Handle, checked((int)jsonLen));
         BackupManifest manifest = BackupManifestSerializer.Deserialize(jsonBytes);
-        VerifyWimHeaderMagic(wimLock.Handle, wimLock.Identity.FileSizeBytes);
-
-        // Verify WIM XML carries the same backupId so we never delete an unrelated .wim file.
-        WimInfo wimInfo = await _wimEngine.ReadInfoAsync(wimPath, cancellationToken).ConfigureAwait(false);
-        if (wimInfo.Images.Count == 0 || wimInfo.Images.Any(img => img.BackupId != manifest.BackupId))
+        if (manifest.Engine != fileEngine)
         {
-            throw CreateBackupInvalid("WIM backupId does not match manifest backupId; refusing delete.");
+            throw CreateBackupInvalid("Backup payload file type conflicts with manifest engine; refusing delete.");
         }
 
-        var filesToDelete = new[] { wimPath, jsonPath };
+        if (manifest.Engine == BackupEngineKind.Wim)
+        {
+            VerifyWimHeaderMagic(payloadLock.Handle, payloadLock.Identity.FileSizeBytes);
+            WimInfo wimInfo = await _wimEngine.ReadInfoAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+            if (wimInfo.Images.Count == 0 || wimInfo.Images.Any(img => img.BackupId != manifest.BackupId))
+            {
+                throw CreateBackupInvalid("WIM backupId does not match manifest backupId; refusing delete.");
+            }
+        }
+        else
+        {
+            VerifySbkHeaderMagic(payloadLock.Handle, payloadLock.Identity.FileSizeBytes);
+            BlockArchiveInfo blkInfo = await _blockEngine.ReadInfoAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+            if (blkInfo.BackupId != manifest.BackupId)
+            {
+                throw CreateBackupInvalid("SBK backupId does not match manifest backupId; refusing delete.");
+            }
+        }
+
+        var filesToDelete = new[] { payloadPath, jsonPath };
         var preservedUnrelated = Directory.EnumerateFileSystemEntries(dirPath)
             .Where(entry =>
-                !string.Equals(Path.GetFullPath(entry), wimPath, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(Path.GetFullPath(entry), payloadPath, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(Path.GetFullPath(entry), jsonPath, StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -348,9 +366,9 @@ public sealed class BackupRepository
         {
             DirectoryPath = dirPath,
             BackupId = manifest.BackupId,
-            WimPath = wimPath,
+            WimPath = payloadPath,
             ManifestPath = jsonPath,
-            WimIdentity = wimLock.Identity,
+            WimIdentity = payloadLock.Identity,
             ManifestIdentity = jsonLock.Identity,
             FilesToDelete = filesToDelete,
             PreservedUnrelatedEntries = preservedUnrelated
@@ -419,8 +437,8 @@ public sealed class BackupRepository
             PreservedEntries: remainingEntries);
     }
 
-    private static (string DirectoryPath, string WimPath, string ManifestPath) ResolveAndValidateBackupPairPaths(
-        string backupDirectoryOrFilePath)
+    private static (string DirectoryPath, string PayloadPath, BackupEngineKind DetectedFileEngine, string ManifestPath)
+        ResolveAndValidateBackupPairPaths(string backupDirectoryOrFilePath)
     {
         if (string.IsNullOrWhiteSpace(backupDirectoryOrFilePath))
         {
@@ -438,9 +456,10 @@ public sealed class BackupRepository
         {
             string ext = Path.GetExtension(fullInput);
             if (!ext.Equals(".wim", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".sbk", StringComparison.OrdinalIgnoreCase) &&
                 !ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
             {
-                throw CreateBackupInvalid("Selected file is neither a .wim nor a .json backup file.");
+                throw CreateBackupInvalid("Selected file is not a recognized SysBack backup file (.wim, .sbk, or .json).");
             }
 
             dirPath = Path.GetDirectoryName(fullInput)
@@ -457,11 +476,13 @@ public sealed class BackupRepository
         }
 
         string[] wimFiles = Directory.GetFiles(dirPath, "*.wim", SearchOption.TopDirectoryOnly);
+        string[] sbkFiles = Directory.GetFiles(dirPath, "*.sbk", SearchOption.TopDirectoryOnly);
         string[] jsonFiles = Directory.GetFiles(dirPath, "*.json", SearchOption.TopDirectoryOnly);
 
-        if (wimFiles.Length == 0)
+        int payloadCount = wimFiles.Length + sbkFiles.Length;
+        if (payloadCount == 0)
         {
-            throw CreateBackupInvalid("Backup directory does not contain a .wim file.");
+            throw CreateBackupInvalid("Backup directory does not contain a .wim or .sbk archive file.");
         }
 
         if (jsonFiles.Length == 0)
@@ -469,24 +490,25 @@ public sealed class BackupRepository
             throw CreateBackupInvalid("Backup directory is missing its companion .json manifest file.");
         }
 
-        if (wimFiles.Length > 1 || jsonFiles.Length > 1)
+        if (payloadCount > 1 || jsonFiles.Length > 1)
         {
             throw CreateBackupInvalid(
-                $"Backup directory contains conflicting file pairs ({wimFiles.Length} .wim, {jsonFiles.Length} .json).");
+                $"Backup directory contains conflicting file pairs ({wimFiles.Length} .wim, {sbkFiles.Length} .sbk, {jsonFiles.Length} .json).");
         }
 
-        string wimPath = Path.GetFullPath(wimFiles[0]);
+        bool isBlock = sbkFiles.Length == 1;
+        string payloadPath = Path.GetFullPath(isBlock ? sbkFiles[0] : wimFiles[0]);
         string jsonPath = Path.GetFullPath(jsonFiles[0]);
-        string wimStem = Path.GetFileNameWithoutExtension(wimPath);
+        string payloadStem = Path.GetFileNameWithoutExtension(payloadPath);
         string jsonStem = Path.GetFileNameWithoutExtension(jsonPath);
 
-        if (!string.Equals(wimStem, jsonStem, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(payloadStem, jsonStem, StringComparison.OrdinalIgnoreCase))
         {
             throw CreateBackupInvalid(
-                $"Backup WIM and JSON base names do not match ('{wimStem}.wim' vs '{jsonStem}.json').");
+                $"Backup archive and JSON base names do not match ('{Path.GetFileName(payloadPath)}' vs '{jsonStem}.json').");
         }
 
-        return (dirPath, wimPath, jsonPath);
+        return (dirPath, payloadPath, isBlock ? BackupEngineKind.Block : BackupEngineKind.Wim, jsonPath);
     }
 
     private static bool IsInsidePartialDirectory(string directoryPath)
@@ -579,6 +601,59 @@ public sealed class BackupRepository
         return buffer;
     }
 
+    private async Task ValidatePayloadHeadersAndCrossMetadataAsync(
+        SafeFileHandle payloadHandle,
+        long payloadLength,
+        string payloadPath,
+        BackupManifest manifest,
+        CancellationToken cancellationToken)
+    {
+        if (manifest.Engine == BackupEngineKind.Wim)
+        {
+            VerifyWimHeaderMagic(payloadHandle, payloadLength);
+            WimInfo wimInfo = await _wimEngine.ReadInfoAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+            if (wimInfo.FileSizeBytes != manifest.Wim!.FileSizeBytes || wimInfo.Compression != manifest.Wim.Compression)
+            {
+                throw CreateBackupInvalid("WIM header compression or byte size conflicts with manifest.");
+            }
+
+            WimXmlDocument xmlDoc = MapWimInfoToXmlDocument(wimInfo);
+            WimXmlMetadata.ValidateAgainstManifest(manifest, xmlDoc);
+            return;
+        }
+
+        VerifySbkHeaderMagic(payloadHandle, payloadLength);
+        BlockArchiveInfo blkInfo = await _blockEngine.ReadInfoAsync(payloadPath, cancellationToken).ConfigureAwait(false);
+        BlockImageManifest expectedBlk = manifest.BlockImage
+            ?? throw CreateBackupInvalid("Manifest is missing blockImage metadata for block-engine backup.");
+
+        if (blkInfo.BackupId != manifest.BackupId ||
+            blkInfo.FileSizeBytes != expectedBlk.FileSizeBytes ||
+            blkInfo.Compression != expectedBlk.Compression ||
+            blkInfo.SourcePartitionLengthBytes != expectedBlk.SourcePartitionLengthBytes ||
+            blkInfo.LogicalSectorSize != expectedBlk.LogicalSectorSize ||
+            blkInfo.BytesPerCluster != expectedBlk.BytesPerCluster ||
+            blkInfo.AllocatedPayloadBytes != expectedBlk.AllocatedPayloadBytes ||
+            blkInfo.ZeroedExcludeBytes != expectedBlk.ZeroedExcludeBytes ||
+            blkInfo.ChunkCount != expectedBlk.ChunkCount ||
+            blkInfo.Sections.Count != manifest.Images.Count)
+        {
+            throw CreateBackupInvalid("SBK archive header or directory metadata conflicts with manifest.");
+        }
+
+        for (int i = 0; i < manifest.Images.Count; i++)
+        {
+            ManifestImage expectedImg = manifest.Images[i];
+            BlockCaptureSectionSummary actualSec = blkInfo.Sections[i];
+            if (actualSec.Index != expectedImg.Index ||
+                actualSec.Role != expectedImg.Role ||
+                actualSec.SourcePartitionGuid != expectedImg.SourcePartitionGuid)
+            {
+                throw CreateBackupInvalid($"SBK section #{i + 1} metadata conflicts with manifest images[{i}].");
+            }
+        }
+    }
+
     private static void VerifyWimHeaderMagic(SafeFileHandle wimHandle, long wimLength)
     {
         if (wimLength < 8)
@@ -591,6 +666,21 @@ public sealed class BackupRepository
         if (read != 8 || !magic.SequenceEqual(WimMagicSignature))
         {
             throw CreateBackupInvalid("WIM file does not start with a valid MSWIM signature.");
+        }
+    }
+
+    private static void VerifySbkHeaderMagic(SafeFileHandle sbkHandle, long sbkLength)
+    {
+        if (sbkLength < 128)
+        {
+            throw CreateBackupInvalid("SBK file is smaller than the 128-byte SYSBLK01 header.");
+        }
+
+        Span<byte> magic = stackalloc byte[8];
+        int read = RandomAccess.Read(sbkHandle, magic, 0);
+        if (read != 8 || !magic.SequenceEqual(SbkPartitionBlockEngine.HeaderMagic))
+        {
+            throw CreateBackupInvalid("SBK file does not start with a valid SYSBLK01 signature.");
         }
     }
 

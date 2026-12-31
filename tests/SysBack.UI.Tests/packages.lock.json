@@ -176,9 +176,9 @@
       "sysback.app": {
         "type": "Project",
         "dependencies": {
-          "SysBack.Core": "[1.0.0, )",
-          "SysBack.UI": "[1.0.0, )",
-          "SysBack.Windows": "[1.0.0, )"
+          "SysBack.Core": "[1.0.0-rc14, )",
+          "SysBack.UI": "[1.0.0-rc14, )",
+          "SysBack.Windows": "[1.0.0-rc14, )"
         }
       },
       "sysback.core": {
@@ -187,22 +187,23 @@
       "sysback.re": {
         "type": "Project",
         "dependencies": {
-          "SysBack.Core": "[1.0.0, )",
-          "SysBack.UI": "[1.0.0, )",
-          "SysBack.Windows": "[1.0.0, )"
+          "SysBack.Core": "[1.0.0-rc14, )",
+          "SysBack.UI": "[1.0.0-rc14, )",
+          "SysBack.Windows": "[1.0.0-rc14, )"
         }
       },
       "sysback.ui": {
         "type": "Project",
         "dependencies": {
-          "SysBack.Core": "[1.0.0, )"
+          "SysBack.Core": "[1.0.0-rc14, )"
         }
       },
       "sysback.windows": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Management.Infrastructure": "[3.0.0, )",
-          "SysBack.Core": "[1.0.0, )"
+          "SysBack.Core": "[1.0.0-rc14, )",
+          "ZstdSharp.Port": "[0.9.1, )"
         }
       },
       "Microsoft.Management.Infrastructure": {
@@ -214,6 +215,12 @@
           "Microsoft.Management.Infrastructure.Runtime.Unix": "3.0.0",
           "Microsoft.Management.Infrastructure.Runtime.Win": "3.0.0"
         }
+      },
+      "ZstdSharp.Port": {
+        "type": "CentralTransitive",
+        "requested": "[0.9.1, )",
+        "resolved": "0.9.1",
+        "contentHash": "aPp8RlT857yr/2KcUs1VxeSGnsdyJVoUwxcQWl1EWlt540GJ7C8ufR+nRwUX/4M5DQScwL3FkcJxw0cE7UKrAg=="
       }
     },
     "net10.0-windows7.0/win-x64": {

@@ -546,18 +546,129 @@ public sealed class BackupManifestSerializerTests
     {
         BackupManifest xpressManifest = CreateValidOnlineManifest() with
         {
-            Wim = CreateValidOnlineManifest().Wim with { Compression = WimCompression.Xpress }
+            Wim = CreateValidOnlineManifest().Wim! with { Compression = WimCompression.Xpress }
         };
 
         string xpressJson = BackupManifestSerializer.Serialize(xpressManifest);
         Assert.Contains("\"compression\": \"xpress\"", xpressJson, StringComparison.Ordinal);
 
         BackupManifest parsedXpress = BackupManifestSerializer.Deserialize(xpressJson);
-        Assert.Equal(WimCompression.Xpress, parsedXpress.Wim.Compression);
+        Assert.Equal(WimCompression.Xpress, parsedXpress.Wim!.Compression);
 
         string unknownJson = xpressJson.Replace("\"compression\": \"xpress\"", "\"compression\": \"lzms\"", StringComparison.Ordinal);
         var badEx = Assert.Throws<SysBackException>(() => BackupManifestSerializer.Deserialize(unknownJson));
         Assert.Equal(SysBackErrorId.BackupInvalid, badEx.Error.Id);
+    }
+
+    [Fact]
+    public void RoundTrip_BlockEngineManifest_SerializesAndValidates_AndOmitsEngineForLegacyWim()
+    {
+        BackupManifest wimManifest = CreateValidOnlineManifest();
+        string wimJson = BackupManifestSerializer.Serialize(wimManifest);
+        Assert.DoesNotContain("\"engine\":", wimJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"blockImage\":", wimJson, StringComparison.Ordinal);
+        Assert.Equal(BackupEngineKind.Wim, BackupManifestSerializer.Deserialize(wimJson).Engine);
+
+        SourcePartition winPart = wimManifest.Source.Partitions.Single(p => p.Role == SourcePartitionRole.Windows);
+        const string sampleBlockSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        BackupManifest blockManifest = wimManifest with
+        {
+            Engine = BackupEngineKind.Block,
+            Capture = wimManifest.Capture with { SourceEncryption = SourceEncryptionState.NotEncrypted },
+            Wim = null,
+            BlockImage = new BlockImageManifest
+            {
+                FileSizeBytes = 12_345_678_901L,
+                Compression = BlockCompressionKind.Zstd,
+                Sha256 = sampleBlockSha,
+                SourcePartitionLengthBytes = winPart.LengthBytes,
+                LogicalSectorSize = wimManifest.Source.LogicalSectorSize,
+                BytesPerCluster = 4096,
+                AllocatedPayloadBytes = 25_000_000_000L,
+                ZeroedExcludeBytes = 17_179_869_184L,
+                ChunkSizeBytes = 4 * 1024 * 1024,
+                ChunkCount = 5961
+            }
+        };
+
+        string blockJson = BackupManifestSerializer.Serialize(blockManifest);
+        Assert.Contains("\"engine\": \"block\"", blockJson, StringComparison.Ordinal);
+        Assert.Contains("\"blockImage\":", blockJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"wim\":", blockJson, StringComparison.Ordinal);
+
+        BackupManifest parsedBlock = BackupManifestSerializer.Deserialize(blockJson);
+        Assert.Equal(BackupEngineKind.Block, parsedBlock.Engine);
+        Assert.Null(parsedBlock.Wim);
+        Assert.NotNull(parsedBlock.BlockImage);
+        Assert.Equal(12_345_678_901L, parsedBlock.PrimaryPayloadSizeBytes);
+        Assert.Equal(sampleBlockSha, parsedBlock.PrimaryPayloadSha256);
+        Assert.Equal(BlockCompressionKind.Zstd, parsedBlock.BlockImage!.Compression);
+        Assert.Equal(17_179_869_184L, parsedBlock.BlockImage.ZeroedExcludeBytes);
+    }
+
+    [Fact]
+    public void Validate_BlockEngineInvariants_RejectsBitLockerOrWimPresenceOrMismatchedGeometry()
+    {
+        BackupManifest wimBase = CreateValidOnlineManifest();
+        SourcePartition winPart = wimBase.Source.Partitions.Single(p => p.Role == SourcePartitionRole.Windows);
+        var validBlockInfo = new BlockImageManifest
+        {
+            FileSizeBytes = 8_000_000_000L,
+            Compression = BlockCompressionKind.Zstd,
+            Sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            SourcePartitionLengthBytes = winPart.LengthBytes,
+            LogicalSectorSize = wimBase.Source.LogicalSectorSize,
+            BytesPerCluster = 4096,
+            AllocatedPayloadBytes = 16_000_000_000L,
+            ZeroedExcludeBytes = 8_000_000_000L,
+            ChunkSizeBytes = 4 * 1024 * 1024,
+            ChunkCount = 3815
+        };
+
+        BackupManifest validBlock = wimBase with
+        {
+            Engine = BackupEngineKind.Block,
+            Capture = wimBase.Capture with { SourceEncryption = SourceEncryptionState.NotEncrypted },
+            Wim = null,
+            BlockImage = validBlockInfo
+        };
+        BackupManifestSerializer.Validate(validBlock);
+
+        // 1. Engine = Block with non-null Wim -> BackupInvalid
+        var withBoth = validBlock with { Wim = wimBase.Wim };
+        Assert.Equal(SysBackErrorId.BackupInvalid, Assert.Throws<SysBackException>(() => BackupManifestSerializer.Validate(withBoth)).Error.Id);
+
+        // 2. Engine = Block with null BlockImage -> BackupInvalid
+        var withoutBlock = validBlock with { BlockImage = null };
+        Assert.Equal(SysBackErrorId.BackupInvalid, Assert.Throws<SysBackException>(() => BackupManifestSerializer.Validate(withoutBlock)).Error.Id);
+
+        // 3. Engine = Block with BitLocker UnlockedCaptured -> BackupInvalid
+        var withBitLocker = validBlock with
+        {
+            Capture = validBlock.Capture with { SourceEncryption = SourceEncryptionState.UnlockedCaptured }
+        };
+        Assert.Equal(SysBackErrorId.BackupInvalid, Assert.Throws<SysBackException>(() => BackupManifestSerializer.Validate(withBitLocker)).Error.Id);
+
+        // 4. Engine = Block with mismatched SourcePartitionLengthBytes -> BackupInvalid
+        var badPartLen = validBlock with
+        {
+            BlockImage = validBlockInfo with { SourcePartitionLengthBytes = winPart.LengthBytes + 4096 }
+        };
+        Assert.Equal(SysBackErrorId.BackupInvalid, Assert.Throws<SysBackException>(() => BackupManifestSerializer.Validate(badPartLen)).Error.Id);
+
+        // 5. Engine = Block with mismatched LogicalSectorSize or non-power-of-two BytesPerCluster -> BackupInvalid
+        var badSector = validBlock with
+        {
+            BlockImage = validBlockInfo with { LogicalSectorSize = 4096 }
+        };
+        Assert.Equal(SysBackErrorId.BackupInvalid, Assert.Throws<SysBackException>(() => BackupManifestSerializer.Validate(badSector)).Error.Id);
+
+        var badCluster = validBlock with
+        {
+            BlockImage = validBlockInfo with { BytesPerCluster = 6144 }
+        };
+        Assert.Equal(SysBackErrorId.BackupInvalid, Assert.Throws<SysBackException>(() => BackupManifestSerializer.Validate(badCluster)).Error.Id);
     }
 
     [Fact]

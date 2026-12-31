@@ -241,6 +241,7 @@ public sealed class WimgapiEngine : IWimEngine
                     request.TargetRootPath.TrimEnd('\\'),
                     enableCaptureExclusions: false,
                     isFastCompression: true,
+                    ramdiskSingleFileCompressCapBytes: 0,
                     progress,
                     cancellationToken);
                 WimgapiMessageProc callbackDelegate = cbState.HandleMessage;
@@ -361,11 +362,17 @@ public sealed class WimgapiEngine : IWimEngine
                     throw CreateWimFailed(tmpErr, $"WIMSetTemporaryPath failed with Win32 error {tmpErr}.");
                 }
 
+                // 当临时压缩目录位于 WinPE X:\ 内存盘（512 MiB ScratchSpace）时，超过 48 MiB 的极大单文件自动走免压缩直存，
+                // 既让 99.99% 的系统零碎小文件在 DDR 内存中零寻道高速压缩，又彻底杜绝单个超大未压缩文件撑满 X:\ 内存盘！
+                bool isRamdiskScratch = Path.GetFullPath(temporaryPath).StartsWith("X:\\", StringComparison.OrdinalIgnoreCase);
+                long ramdiskFileCap = isRamdiskScratch ? 48L * 1024 * 1024 : 0L;
+
                 var cbState = new CallbackState(
                     operation,
                     sourceNoSlash,
                     enableCaptureExclusions: true,
                     isFastCompression: compression == WimCompression.Xpress,
+                    ramdiskSingleFileCompressCapBytes: ramdiskFileCap,
                     progress,
                     cancellationToken);
                 WimgapiMessageProc callbackDelegate = cbState.HandleMessage;
@@ -664,6 +671,7 @@ public sealed class WimgapiEngine : IWimEngine
         private readonly string _sourceRootNoSlash;
         private readonly bool _enableCaptureExclusions;
         private readonly string _packVerb;
+        private readonly long _ramdiskSingleFileCompressCapBytes;
         private readonly IProgress<WimProgress>? _progress;
         private readonly char[] _pathScratch = new char[4096];
         private string? _currentRelativePath;
@@ -677,6 +685,7 @@ public sealed class WimgapiEngine : IWimEngine
             string sourceRootNoSlash,
             bool enableCaptureExclusions,
             bool isFastCompression,
+            long ramdiskSingleFileCompressCapBytes,
             IProgress<WimProgress>? progress,
             CancellationToken cancellationToken)
         {
@@ -684,6 +693,7 @@ public sealed class WimgapiEngine : IWimEngine
             _sourceRootNoSlash = sourceRootNoSlash;
             _enableCaptureExclusions = enableCaptureExclusions;
             _packVerb = isFastCompression ? "正在极速打包" : "正在高压缩打包";
+            _ramdiskSingleFileCompressCapBytes = ramdiskSingleFileCompressCapBytes;
             _progress = progress;
             CancellationToken = cancellationToken;
         }
@@ -755,7 +765,8 @@ public sealed class WimgapiEngine : IWimEngine
                         if (_enableCaptureExclusions && wParam != IntPtr.Zero && lParam != IntPtr.Zero)
                         {
                             ReadOnlySpan<char> fullSpan = ReadUtf16Span(wParam, out _);
-                            if (WimExclusionPolicy.ShouldSkipCompressionForPathSpan(fullSpan))
+                            if (WimExclusionPolicy.ShouldSkipCompressionForPathSpan(fullSpan) ||
+                                (_ramdiskSingleFileCompressCapBytes > 0 && ExceedsSingleFileSizeThreshold(wParam, _ramdiskSingleFileCompressCapBytes)))
                             {
                                 Marshal.WriteInt32(lParam, 0);
                             }
@@ -868,6 +879,38 @@ public sealed class WimgapiEngine : IWimEngine
 
         [DllImport("ucrtbase.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern nuint wcslen(IntPtr str);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Win32FileAttributeData
+        {
+            public uint FileAttributes;
+            public uint CreationTimeLow;
+            public uint CreationTimeHigh;
+            public uint LastAccessTimeLow;
+            public uint LastAccessTimeHigh;
+            public uint LastWriteTimeLow;
+            public uint LastWriteTimeHigh;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+        }
+
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = false)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileAttributesExW(
+            IntPtr lpFileName,
+            int fInfoLevelId,
+            out Win32FileAttributeData lpFileInformation);
+
+        private static bool ExceedsSingleFileSizeThreshold(IntPtr utf16PathPtr, long maxBytes)
+        {
+            if (!GetFileAttributesExW(utf16PathPtr, 0, out Win32FileAttributeData attr))
+            {
+                return false;
+            }
+
+            long size = ((long)attr.FileSizeHigh << 32) | attr.FileSizeLow;
+            return size > maxBytes;
+        }
 
         private void RecordUnreadableFileError(IntPtr wParamPath, IntPtr lParamWin32Err)
         {

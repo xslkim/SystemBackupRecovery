@@ -493,6 +493,7 @@ public sealed class ReWizardsAndDryRunTests
 
                     // Single Windows installation on the machine -> auto-selected by default! Next stays disabled until target folder chosen.
                     Assert.NotNull(offWiz.SelectedInstallation);
+                    Assert.Equal(BackupEngineKind.Block, offWiz.SelectedEngine);
                     Assert.False(offWiz.Shell.NextButton.Enabled);
                     AssertFooterButtonsNotClipped(offWiz.Shell, hostOff);
                     AssertNoForbiddenTermsInVisibleControls(offWiz);
@@ -525,8 +526,28 @@ public sealed class ReWizardsAndDryRunTests
                     Application.DoEvents();
                     Assert.Equal(OfflineBackupWizardStep.Completed, offWiz.CurrentStep);
                     Assert.Equal(1, backend.ExecuteOfflineBackupCallCount);
+                    Assert.Equal(BackupEngineKind.Block, backend.LastOfflineBackupEngine);
                     AssertNoForbiddenTermsInVisibleControls(offWiz);
                 }
+
+                // 3. Offline Backup Wizard when offline system is BitLocker-unlocked -> auto-falls back to WIM engine!
+                backend.SimulateBitLockerUnlockedOfflineCandidate = true;
+                using (var hostBl = new Form { Size = new Size(1024, 768) })
+                {
+                    if (scale > 1.0f)
+                    {
+                        hostBl.Font = new Font(hostBl.Font.FontFamily, hostBl.Font.Size * scale);
+                    }
+
+                    var blWiz = new OfflineBackupWizardView(workspace, backend, onReturn: () => { });
+                    hostBl.Controls.Add(blWiz);
+                    hostBl.Show();
+                    Application.DoEvents();
+
+                    Assert.Equal(BackupEngineKind.Wim, blWiz.SelectedEngine);
+                    AssertNoForbiddenTermsInVisibleControls(blWiz);
+                }
+                backend.SimulateBitLockerUnlockedOfflineCandidate = false;
             }
         });
     }
@@ -1133,6 +1154,10 @@ public sealed class ReWizardsAndDryRunTests
 
         public int ExecuteOfflineBackupCallCount { get; private set; }
 
+        public BackupEngineKind? LastOfflineBackupEngine { get; private set; }
+
+        public bool SimulateBitLockerUnlockedOfflineCandidate { get; set; }
+
         public int ExportedFileWriteCount { get; private set; }
 
         public OperationPlan? LastExecutedPlan { get; private set; }
@@ -1162,7 +1187,7 @@ public sealed class ReWizardsAndDryRunTests
             var identity = new BackupFileIdentity
             {
                 BackupId = item.Manifest.BackupId,
-                WimFileSizeBytes = item.Manifest.Wim.FileSizeBytes,
+                WimFileSizeBytes = item.Manifest.PrimaryPayloadSizeBytes,
                 WimSha256 = SampleShaA,
                 ManifestFileSizeBytes = 2048,
                 ManifestSha256 = SampleShaB
@@ -1242,7 +1267,8 @@ public sealed class ReWizardsAndDryRunTests
                 CurrentPeMountedRootPath = @"C:\",
                 OfflineRegistryWindowsDriveLetter = "C:",
                 ProductName = "Windows 11 专业版",
-                WindowsBuild = "26100.2605"
+                WindowsBuild = "26100.2605",
+                IsBitLockerEncryptedUnlocked = SimulateBitLockerUnlockedOfflineCandidate
             }
         ];
 
@@ -1252,6 +1278,7 @@ public sealed class ReWizardsAndDryRunTests
             CancellationToken cancellationToken = default)
         {
             ExecuteOfflineBackupCallCount++;
+            LastOfflineBackupEngine = request.Engine;
             progress?.Report(new OnlineBackupProgress { Stage = BackupWorkflowStage.Completed, Percent = 100, CurrentItem = "离线备份完成" });
             BackupManifest mf = CreateSampleManifest();
             return Task.FromResult(new OnlineBackupResult
@@ -1264,7 +1291,7 @@ public sealed class ReWizardsAndDryRunTests
                 BackupIdentity = new BackupFileIdentity
                 {
                     BackupId = mf.BackupId,
-                    WimFileSizeBytes = mf.Wim.FileSizeBytes,
+                    WimFileSizeBytes = mf.PrimaryPayloadSizeBytes,
                     WimSha256 = SampleShaA,
                     ManifestFileSizeBytes = 2048,
                     ManifestSha256 = SampleShaB

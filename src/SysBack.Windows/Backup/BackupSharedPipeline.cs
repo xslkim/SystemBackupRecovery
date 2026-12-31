@@ -332,9 +332,12 @@ public sealed class BackupSharedPipeline
         BackupPreflightReport preflight,
         string partialDirectory,
         string backupStem,
-        Guid operationId)
+        Guid operationId,
+        string archiveExtension = ".wim",
+        bool allowLiveSystemTempForVssScratch = false)
     {
-        string finalPartialWimPath = Path.Combine(partialDirectory, backupStem + ".wim");
+        string normalizedExt = archiveExtension.StartsWith('.') ? archiveExtension : "." + archiveExtension;
+        string finalPartialWimPath = Path.Combine(partialDirectory, backupStem + normalizedExt);
         string fallbackTempDir = Path.Combine(partialDirectory, ".wimtemp");
 
         bool targetIsUsb = preflight.TargetVolume.DiskExtents.Any(ext =>
@@ -398,7 +401,7 @@ public sealed class BackupSharedPipeline
                     File.WriteAllText(marker, operationId.ToString("D"), Encoding.ASCII);
 
                     string captureWim = canFullStage
-                        ? Path.Combine(sessionDir, backupStem + ".wim")
+                        ? Path.Combine(sessionDir, backupStem + normalizedExt)
                         : finalPartialWimPath;
 
                     return new WimStagingAllocation(
@@ -411,8 +414,21 @@ public sealed class BackupSharedPipeline
                 }
                 catch
                 {
-                    // Fall through to next candidate or fallback inside .partial
+                    // Fall through to next candidate
                 }
+            }
+
+            // 单分区电脑（只有 C 盘、无 D 盘）向移动机械硬盘备份 .wim 时：
+            // 绝不能把 wimgapi 多线程并发读写的 .wimtemp 与主 .wim 混在同一块移动机械硬盘上（8~16 个并发临时文件流会导致磁头/叠瓦盘退化到 1~2 MB/s）！
+            // 1) WinPE 离线环境下：优先使用 X:\Windows\Temp（512 MiB DDR 内存盘，20 GB/s 零寻道）；
+            // 2) Windows 在线热备下：因读取源为冻结的只读 VSS 卷影快照，将小体积 .wimtemp 放在本机高速 SSD 的 %TEMP% 中（不整包暂存以免放大 VSS 写时复制区）。
+            WimStagingAllocation? ramOrSsdScratch = TryAllocateRamdiskOrSystemSsdWimScratch(
+                finalPartialWimPath,
+                operationId,
+                allowLiveSystemTempForVssScratch);
+            if (ramOrSsdScratch is not null)
+            {
+                return ramOrSsdScratch;
             }
         }
 
@@ -424,6 +440,62 @@ public sealed class BackupSharedPipeline
             ExternalWorkspaceDirectory: null,
             ExternalSessionMarkerPath: null,
             IsStagedOnFastLocalVolume: false);
+    }
+
+    private static WimStagingAllocation? TryAllocateRamdiskOrSystemSsdWimScratch(
+        string finalPartialWimPath,
+        Guid operationId,
+        bool allowLiveSystemTempForVssScratch)
+    {
+        try
+        {
+            string sysTemp = Path.GetFullPath(Path.GetTempPath());
+            string? tempRoot = Path.GetPathRoot(sysTemp);
+            string? targetRoot = Path.GetPathRoot(Path.GetFullPath(finalPartialWimPath));
+            if (string.IsNullOrWhiteSpace(tempRoot) ||
+                string.Equals(tempRoot, targetRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            bool isWinPeRamdisk = tempRoot.StartsWith("X:", StringComparison.OrdinalIgnoreCase);
+            if (!isWinPeRamdisk && !allowLiveSystemTempForVssScratch)
+            {
+                return null;
+            }
+
+            var di = new DriveInfo(tempRoot);
+            if (!di.IsReady)
+            {
+                return null;
+            }
+
+            // WinPE X: 内存盘配置有 512 MiB ScratchSpace（留足 >= 160 MiB 即可配合 WimgapiEngine 大单文件免压缩直通）；在线 SSD %TEMP% 要求 >= 6 GiB 余量
+            long minFreeRequired = isWinPeRamdisk
+                ? 160L * 1024 * 1024
+                : 6L * 1024 * 1024 * 1024;
+            if (di.AvailableFreeSpace < minFreeRequired)
+            {
+                return null;
+            }
+
+            string sessionDir = Path.Combine(sysTemp, "SysBackTemp", $".wimtemp_{operationId:N}");
+            Directory.CreateDirectory(sessionDir);
+            string marker = Path.Combine(sessionDir, $".sysback-session-{operationId:N}");
+            File.WriteAllText(marker, operationId.ToString("D"), Encoding.ASCII);
+
+            return new WimStagingAllocation(
+                CaptureWimPath: finalPartialWimPath,
+                FinalPartialWimPath: finalPartialWimPath,
+                WimTempDirectory: sessionDir,
+                ExternalWorkspaceDirectory: sessionDir,
+                ExternalSessionMarkerPath: marker,
+                IsStagedOnFastLocalVolume: false);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public async Task<(long FileSizeBytes, string Sha256Hex, FileIdentityInfo WimIdentity)> CommitStagedWimAndComputeSha256Async(
