@@ -89,6 +89,7 @@ public static class WimgapiConstants
 
     public const uint WimMsgSuccess = 0;
     public const uint WimMsgDone = 0xFFFFFFF0;
+    public const uint WimMsgSkipError = 0xFFFFFFFE;
     public const uint WimMsgAbortImage = 0xFFFFFFFF;
     public const uint InvalidCallbackValue = 0xFFFFFFFF;
 

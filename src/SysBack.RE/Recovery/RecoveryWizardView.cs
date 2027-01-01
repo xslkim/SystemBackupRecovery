@@ -486,6 +486,17 @@ public sealed class RecoveryWizardView : UserControl
         };
         partitionSubPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
+        var diskGroupPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            ColumnCount = 1,
+            Margin = Padding.Empty
+        };
+        diskGroupPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
         foreach (DiskInfo disk in snap.Disks.OrderBy(d => d.DiskNumber))
         {
             bool isProtected = RePlanningHelper.IsDiskProtectedFromSelection(
@@ -498,7 +509,7 @@ public sealed class RecoveryWizardView : UserControl
 
             if (isProtected)
             {
-                panel.Controls.Add(new Label
+                diskGroupPanel.Controls.Add(new Label
                 {
                     AutoSize = true,
                     ForeColor = SystemColors.GrayText,
@@ -527,8 +538,10 @@ public sealed class RecoveryWizardView : UserControl
                     UpdateStep2NextButtonState();
                 }
             };
-            panel.Controls.Add(diskRadio);
+            diskGroupPanel.Controls.Add(diskRadio);
         }
+
+        panel.Controls.Add(diskGroupPanel);
 
         panel.Controls.Add(new Label
         {
@@ -537,6 +550,17 @@ public sealed class RecoveryWizardView : UserControl
             Text = "2. 选择恢复方式：",
             Margin = new Padding(0, 8, 0, 6)
         });
+
+        var modeGroupPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            ColumnCount = 1,
+            Margin = Padding.Empty
+        };
+        modeGroupPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
         var modeARadio = new RadioButton
         {
@@ -575,8 +599,9 @@ public sealed class RecoveryWizardView : UserControl
             }
         };
 
-        panel.Controls.Add(modeARadio);
-        panel.Controls.Add(modeBRadio);
+        modeGroupPanel.Controls.Add(modeARadio);
+        modeGroupPanel.Controls.Add(modeBRadio);
+        panel.Controls.Add(modeGroupPanel);
         panel.Controls.Add(partitionSubPanel);
         return panel;
     }
@@ -584,6 +609,9 @@ public sealed class RecoveryWizardView : UserControl
     private void RebuildManualModeAPartitions(DeviceSnapshot snap, TableLayoutPanel host)
     {
         host.Controls.Clear();
+        _selectedWinPartitionGuid = null;
+        _selectedEspPartitionGuid = null;
+
         if (_selectedRecoveryMode != RecoveryModeSelection.ModeAOnlyWindows || _selectedTargetDiskNumber is not int diskNum)
         {
             host.Visible = false;
@@ -598,6 +626,20 @@ public sealed class RecoveryWizardView : UserControl
         }
 
         host.Visible = true;
+        List<PartitionInfo> winCandidates = disk.Partitions
+            .Where(p => p.TypeGuid == LayoutConstants.GptBasicDataTypeGuid && p.UniqueGuid.HasValue)
+            .ToList();
+        List<PartitionInfo> espCandidates = disk.Partitions
+            .Where(p => p.TypeGuid == LayoutConstants.GptEspTypeGuid && p.UniqueGuid.HasValue)
+            .ToList();
+
+        if (disk.PartitionStyle != PartitionStyle.Gpt || winCandidates.Count == 0 || espCandidates.Count == 0)
+        {
+            host.Controls.Add(CreateBannerLabel(
+                "[!] 当前这块硬盘上未找到现成的系统分区或启动分区（原分区可能已被删除或分区表已清空），无法只覆盖单个分区；请改选上方的“清空整块硬盘并恢复”以自动重建标准系统分区。"));
+            return;
+        }
+
         host.Controls.Add(new Label
         {
             AutoSize = true,
@@ -607,7 +649,7 @@ public sealed class RecoveryWizardView : UserControl
         });
 
         var winGroup = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown };
-        foreach (PartitionInfo wp in disk.Partitions.Where(p => p.TypeGuid == LayoutConstants.GptBasicDataTypeGuid && p.UniqueGuid.HasValue))
+        foreach (PartitionInfo wp in winCandidates)
         {
             VolumeInfo? vol = RePlanningHelper.FindSingleExtentVolume(snap, diskNum, wp);
             var rb = new RadioButton
@@ -630,7 +672,7 @@ public sealed class RecoveryWizardView : UserControl
         host.Controls.Add(winGroup);
 
         var espGroup = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown };
-        foreach (PartitionInfo ep in disk.Partitions.Where(p => p.TypeGuid == LayoutConstants.GptEspTypeGuid && p.UniqueGuid.HasValue))
+        foreach (PartitionInfo ep in espCandidates)
         {
             VolumeInfo? vol = RePlanningHelper.FindSingleExtentVolume(snap, diskNum, ep);
             var rb = new RadioButton
@@ -928,6 +970,14 @@ public sealed class RecoveryWizardView : UserControl
                 return false;
             }
 
+            SourcePartition? srcWinMeta = _verifiedLease.Manifest.Source.Partitions
+                .FirstOrDefault(p => p.Role == SourcePartitionRole.Windows);
+            bool matchesOriginalWinPart = winPart is not null &&
+                srcWinMeta is not null &&
+                winPart.UniqueGuid == srcWinMeta.UniqueGuid &&
+                winPart.OffsetBytes == srcWinMeta.OffsetBytes &&
+                winPart.LengthBytes == srcWinMeta.LengthBytes;
+
             PlanningEvaluationResult<OperationPlan> res = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
             {
                 Snapshot = snap,
@@ -944,6 +994,7 @@ public sealed class RecoveryWizardView : UserControl
                     ? _verifiedLease.Manifest.Source.LogicalSectorSize
                     : null,
                 RequiredMinimumWindowsPartitionBytes = _verifiedLease.Manifest.BlockImage?.SourcePartitionLengthBytes,
+                TargetMatchesSourceWindowsPartitionIdentity = matchesOriginalWinPart,
                 EspArchiveDestinationDiskNumber = aux.DiskNumber,
                 EspArchiveDestinationRange = aux.VolumeRange
             });

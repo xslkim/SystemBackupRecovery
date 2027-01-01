@@ -401,10 +401,109 @@ public sealed class WimgapiEngineTests
 
         Assert.Equal(WimgapiConstants.GenericRead, fakeBackend.LastDesiredAccess);
         Assert.Equal(
-            WimgapiConstants.FlagNoRpFix | WimgapiConstants.FlagVerify | WimgapiConstants.FlagSupportEa,
+            WimgapiConstants.FlagNoRpFix | WimgapiConstants.FlagVerify,
             fakeBackend.LastApplyFlags);
         Assert.Contains("SeRestorePrivilege", privs.EnabledPrivileges);
         Assert.Contains("SeTakeOwnershipPrivilege", privs.EnabledPrivileges);
+    }
+
+    [Fact]
+    public async Task ApplyImageAsync_SkipsOneDriveCloudPlaceholderError87WithWimMsgSkipError_WhileStillAbortingOnSystem32OrIoErrors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempTestDir();
+        string wimPath = Path.Combine(temp.Root, "onedrive.wim");
+        await File.WriteAllBytesAsync(wimPath, new byte[1024], ct);
+
+        // 1. OneDrive cloud placeholder under Users\youmi\OneDrive\... triggers WIM_MSG_ERROR with Win32 error 87 -> MUST return WIM_MSG_SKIP_ERROR!
+        uint observedOneDriveReturnCode = 0;
+        var oneDriveBackend = new FakeWimgapiBackend
+        {
+            OnApply = (targetRoot, _, cb) =>
+            {
+                string cloudPath = Path.Combine(targetRoot, @"Users\youmi\OneDrive\图片\test\20260727201933_34_9.jpg");
+                IntPtr ptr = Marshal.StringToHGlobalUni(cloudPath);
+                try
+                {
+                    observedOneDriveReturnCode = cb!.Invoke(WimgapiConstants.WimMsgError, ptr, new IntPtr(87), IntPtr.Zero);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            }
+        };
+
+        var engine1 = new WimgapiEngine(oneDriveBackend, new RecordingPrivilegeEnabler());
+        await engine1.ApplyImageAsync(new WimApplyRequest
+        {
+            WimPath = wimPath,
+            ImageIndex = 1,
+            TargetRootPath = temp.CreateSubDir("apply_ok")
+        }, cancellationToken: ct);
+        Assert.Equal(WimgapiConstants.WimMsgSkipError, observedOneDriveReturnCode);
+
+        // 2. Error 87 inside Windows\System32\... MUST STILL ABORT with WIM_MSG_ABORT_IMAGE!
+        uint observedSystem32ReturnCode = 0;
+        var sys32Backend = new FakeWimgapiBackend
+        {
+            OnApply = (targetRoot, _, cb) =>
+            {
+                string sysPath = Path.Combine(targetRoot, @"Windows\System32\ntoskrnl.exe");
+                IntPtr ptr = Marshal.StringToHGlobalUni(sysPath);
+                try
+                {
+                    observedSystem32ReturnCode = cb!.Invoke(WimgapiConstants.WimMsgError, ptr, new IntPtr(87), IntPtr.Zero);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            },
+            SimulatedApplyFailureWin32Error = WimgapiConstants.ErrorRequestAborted
+        };
+
+        var engine2 = new WimgapiEngine(sys32Backend, new RecordingPrivilegeEnabler());
+        SysBackException sysEx = await Assert.ThrowsAsync<SysBackException>(() =>
+            engine2.ApplyImageAsync(new WimApplyRequest
+            {
+                WimPath = wimPath,
+                ImageIndex = 1,
+                TargetRootPath = temp.CreateSubDir("apply_sys_fail")
+            }, cancellationToken: ct));
+        Assert.Equal(WimgapiConstants.WimMsgAbortImage, observedSystem32ReturnCode);
+        Assert.Equal(87, sysEx.Error.NativeErrorCode);
+
+        // 3. Hardware I/O error (ERROR_CRC = 23) even inside Users\youmi\OneDrive\... MUST STILL ABORT!
+        uint observedCrcReturnCode = 0;
+        var crcBackend = new FakeWimgapiBackend
+        {
+            OnApply = (targetRoot, _, cb) =>
+            {
+                string cloudPath = Path.Combine(targetRoot, @"Users\youmi\OneDrive\图片\test\20260727201933_34_9.jpg");
+                IntPtr ptr = Marshal.StringToHGlobalUni(cloudPath);
+                try
+                {
+                    observedCrcReturnCode = cb!.Invoke(WimgapiConstants.WimMsgError, ptr, new IntPtr(23), IntPtr.Zero);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            },
+            SimulatedApplyFailureWin32Error = WimgapiConstants.ErrorRequestAborted
+        };
+
+        var engine3 = new WimgapiEngine(crcBackend, new RecordingPrivilegeEnabler());
+        SysBackException crcEx = await Assert.ThrowsAsync<SysBackException>(() =>
+            engine3.ApplyImageAsync(new WimApplyRequest
+            {
+                WimPath = wimPath,
+                ImageIndex = 1,
+                TargetRootPath = temp.CreateSubDir("apply_crc_fail")
+            }, cancellationToken: ct));
+        Assert.Equal(WimgapiConstants.WimMsgAbortImage, observedCrcReturnCode);
+        Assert.Equal(23, crcEx.Error.NativeErrorCode);
     }
 
     [Fact(Explicit = true)]
@@ -928,9 +1027,11 @@ public sealed class WimgapiEngineTests
         public uint ImageCount { get; set; } = 1;
         public uint ReportedCompressionType { get; set; } = WimgapiConstants.CompressLzx;
         public int SimulatedCaptureFailureWin32Error { get; init; }
+        public int SimulatedApplyFailureWin32Error { get; init; }
         public string WimRootXml { get; init; } = "<WIM />";
         public byte[]? LastSetXmlBytes { get; private set; }
         public Action<string, uint, WimgapiMessageProc?>? OnCapture { get; init; }
+        public Action<string, uint, WimgapiMessageProc?>? OnApply { get; init; }
 
         public IntPtr CreateFile(string wimPath, uint desiredAccess, uint creationDisposition, uint flagsAndAttributes, uint compressionType, out uint creationResult, out int lastWin32Error)
         {
@@ -998,6 +1099,13 @@ public sealed class WimgapiEngineTests
         public bool ApplyImage(IntPtr imageHandle, string targetPath, uint applyFlags, out int lastWin32Error)
         {
             LastApplyFlags = applyFlags;
+            OnApply?.Invoke(targetPath, applyFlags, _registeredCallback);
+            if (SimulatedApplyFailureWin32Error != 0)
+            {
+                lastWin32Error = SimulatedApplyFailureWin32Error;
+                return false;
+            }
+
             lastWin32Error = 0;
             return true;
         }

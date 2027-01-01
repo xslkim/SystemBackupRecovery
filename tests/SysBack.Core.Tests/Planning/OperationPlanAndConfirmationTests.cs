@@ -1057,4 +1057,59 @@ public sealed class OperationPlanAndConfirmationTests
         });
         Assert.True(modeBLargerOk.IsSuccess);
     }
+
+    [Fact]
+    public void ModeA_CorruptedRawTargetWindowsFilesystem_AllowedWhenMatchesOriginalSourcePartitionIdentity_RejectedWhenUnknown()
+    {
+        DeviceSnapshot baseSnap = CreateStandardMultiDiskSnapshot();
+        DeviceSnapshot corruptedRawWinSnap = baseSnap with
+        {
+            Volumes = baseSnap.Volumes.Select(v =>
+                v.VolumeGuid == WinVolGuid ? v with { FileSystem = "RAW" } : v).ToArray()
+        };
+
+        var externalBackupOnDisk1 = new DetectedBackupLocation
+        {
+            DiskNumber = 1,
+            VolumeRange = new ByteRange(1 * MiB, 200 * GiB),
+            BackupId = Guid.Parse("99999999-0000-4000-8000-000000000088"),
+        };
+
+        // 1. Unknown/unmatched RAW partition -> rejected with RepartitionRequired (prevents wiping unknown foreign partition)
+        PlanningEvaluationResult<OperationPlan> unknownRawRejected = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
+        {
+            Snapshot = corruptedRawWinSnap,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            TargetWindowsPartitionGuid = WinPartGuid,
+            TargetEspPartitionGuid = EspPartGuid,
+            ReusedEspRequest = CreateHealthyReusedEspRequest(),
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            TargetMatchesSourceWindowsPartitionIdentity = false,
+            EspArchiveDestinationDiskNumber = 2,
+            EspArchiveDestinationRange = new ByteRange(2 * GiB, 10 * GiB),
+        });
+        Assert.False(unknownRawRejected.IsSuccess);
+        Assert.Equal(SysBackErrorId.RepartitionRequired, unknownRawRejected.Error!.Id);
+
+        // 2. Corrupted RAW partition whose GPT GUID + Offset + Length match the backup's own original Windows partition -> Mode A SUCCEEDS (preserves D:!)
+        PlanningEvaluationResult<OperationPlan> verifiedOriginalRawOk = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
+        {
+            Snapshot = corruptedRawWinSnap,
+            BootSource = BootSourceResolution.UniquePhysicalDisk(bootDiskNumber: 2),
+            ActiveBackupLocation = externalBackupOnDisk1,
+            AllDetectedBackups = [externalBackupOnDisk1],
+            TargetDiskNumber = 0,
+            TargetWindowsPartitionGuid = WinPartGuid,
+            TargetEspPartitionGuid = EspPartGuid,
+            ReusedEspRequest = CreateHealthyReusedEspRequest(),
+            WindowsBudget = CreateDefaultWindowsBudget(),
+            TargetMatchesSourceWindowsPartitionIdentity = true,
+            EspArchiveDestinationDiskNumber = 2,
+            EspArchiveDestinationRange = new ByteRange(2 * GiB, 10 * GiB),
+        });
+        Assert.True(verifiedOriginalRawOk.IsSuccess);
+    }
 }

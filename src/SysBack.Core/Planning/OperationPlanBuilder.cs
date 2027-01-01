@@ -149,9 +149,14 @@ public static class OperationPlanBuilder
                 $"Block-level backup requires target Windows partition size >= {minModeAWinBytes} bytes (actual {winPart.LengthBytes} bytes).");
         }
         VolumeInfo? winVol = FindVolumeForPartition(request.Snapshot, targetDisk.DiskNumber, winRange);
+        bool hasRecognizedOrVerifiedWinIdentity = winVol is not null &&
+            (!string.IsNullOrWhiteSpace(winVol.FileSystem) &&
+             !string.Equals(winVol.FileSystem, "RAW", StringComparison.OrdinalIgnoreCase) ||
+             request.TargetMatchesSourceWindowsPartitionIdentity);
+
         if (winVol is null
             || winVol.BitLockerState == BitLockerState.Locked
-            || string.IsNullOrWhiteSpace(winVol.FileSystem)
+            || !hasRecognizedOrVerifiedWinIdentity
             || winVol.IsOffline
             || winVol.IsReadOnly
             || winPart.IsReadOnly)

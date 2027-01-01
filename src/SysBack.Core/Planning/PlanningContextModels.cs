@@ -232,6 +232,12 @@ public sealed record RestoreModeAPlanRequest
 
     public long? RequiredMinimumWindowsPartitionBytes { get; init; }
 
+    /// <summary>
+    /// 目标 Windows 分区的 GPT 唯一 GUID、偏移和长度是否与备份清单记录的原系统分区完全一致（PLAN.md §5.2）。
+    /// 一致且未处于 BitLocker 锁定时，即便原分区文件系统已损坏变为 RAW，也允许按模式 A 重新格式化并恢复 Windows，无需清空整盘。
+    /// </summary>
+    public bool TargetMatchesSourceWindowsPartitionIdentity { get; init; }
+
     /// <summary>模式 A 写入前用于独立留档现有 ESP 内容的外部可写目标盘与区间（§5.2、§5.7）。</summary>
     public required int EspArchiveDestinationDiskNumber { get; init; }
 

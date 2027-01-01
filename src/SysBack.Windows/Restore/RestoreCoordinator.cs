@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 using SysBack.Core.Diagnostics;
 using SysBack.Core.Execution;
 using SysBack.Core.Imaging;
@@ -21,13 +23,16 @@ public sealed class RestoreCoordinator
 {
     private const string DefaultWinPePostRestoreSourceDir = @"X:\Program Files\SysBack\PostRestore";
 
-    private static readonly string[] KnownSystemJunctionRelativePaths =
+    private static readonly (string JunctionRelativePath, string ExpectedTargetRelativePath)[] KnownSystemJunctionSpecs =
     [
-        "Documents and Settings",
-        @"Users\Default User",
-        @"ProgramData\Application Data",
-        @"ProgramData\Desktop",
-        @"ProgramData\Documents"
+        ("Documents and Settings", "Users"),
+        (@"Users\All Users", "ProgramData"),
+        (@"Users\Default User", @"Users\Default"),
+        (@"ProgramData\Application Data", "ProgramData"),
+        (@"ProgramData\Desktop", @"Users\Public\Desktop"),
+        (@"ProgramData\Documents", @"Users\Public\Documents"),
+        (@"ProgramData\Start Menu", @"ProgramData\Microsoft\Windows\Start Menu"),
+        (@"ProgramData\Templates", @"ProgramData\Microsoft\Windows\Templates")
     ];
 
     private static readonly JsonSerializerOptions PostRestoreContextJsonOptions = new()
@@ -290,9 +295,11 @@ public sealed class RestoreCoordinator
                 }
             }
 
-            // 6. Verify system junctions (WIM_FLAG_NO_RP_FIX) WITHOUT following reparse points, then verify/patch offline MountedDevices!
+            // 6. Normalize/repair standard Windows compatibility junctions (e.g. 'Documents and Settings' -> 'C:\Users')
+            // WITHOUT following reparse points (handles OEM/PE-deployed systems or WIMGAPI temporary drive-letter fixups!),
+            // then verify/patch offline MountedDevices!
             char expectedDriveLetter = ParseExpectedWindowsDriveLetter(request.VerifiedBackup.Manifest.Source.WindowsDriveLetter);
-            VerifyRestoredSystemJunctionsDoNotLeakPeDriveLetters(boundTargets.WindowsRootPath, expectedDriveLetter);
+            RepairSystemCompatibilityJunctionsBestEffort(boundTargets.WindowsRootPath, expectedDriveLetter);
 
             currentStep = mountedDevStep;
             progress?.Report(new RestoreProgress(currentPhase, "正在核对并修正系统盘符离线注册表映射…", 84));
@@ -445,44 +452,229 @@ public sealed class RestoreCoordinator
         }
     }
 
-    private static void VerifyRestoredSystemJunctionsDoNotLeakPeDriveLetters(string windowsRootPath, char expectedWindowsDriveLetter)
+    /// <summary>
+    /// 在不跟随重解析点的前提下，检查离线 Windows 分区上的内置系统兼容联接点（如 <c>Documents and Settings</c> → <c>C:\Users</c>）。
+    /// 若发现原系统曾由第三方 PE 部署工具写入了其他盘符（如 <c>D:\Users</c>、<c>W:\Users</c>）或残留临时挂载盘符，自动就地修正回目标系统盘符，绝不因历史兼容联接点盘符偏差导致整机恢复功亏一篑。
+    /// </summary>
+    public static int RepairSystemCompatibilityJunctionsBestEffort(string windowsRootPath, char expectedWindowsDriveLetter)
     {
-        string expectedPrefix = $"{char.ToUpperInvariant(expectedWindowsDriveLetter)}:\\";
+        char expectedUpper = char.ToUpperInvariant(expectedWindowsDriveLetter);
+        string expectedDosPrefix = $"{expectedUpper}:\\";
+        string expectedNtPrefix = $@"\??\{expectedUpper}:\";
         string trimmedRoot = windowsRootPath.TrimEnd('\\');
+        int repairedCount = 0;
 
-        foreach (string rel in KnownSystemJunctionRelativePaths)
+        foreach ((string relJunction, string expectedTargetRel) in KnownSystemJunctionSpecs)
         {
-            string candidatePath = Path.Combine(trimmedRoot, rel);
-            var di = new DirectoryInfo(candidatePath);
-            if (!di.Exists && (di.Attributes == (FileAttributes)(-1)))
+            string junctionFullPath = Path.Combine(trimmedRoot, relJunction);
+            try
             {
-                continue;
-            }
-
-            if ((di.Attributes & FileAttributes.ReparsePoint) == 0)
-            {
-                continue;
-            }
-
-            string? linkTarget = di.LinkTarget;
-            if (string.IsNullOrWhiteSpace(linkTarget))
-            {
-                continue;
-            }
-
-            // Reject if WIMGAPI path fixup leaked a temporary WinPE drive letter (like W:\ or X:\) instead of expected C:\!
-            if (linkTarget.Length >= 3 && char.IsAsciiLetter(linkTarget[0]) && linkTarget[1] == ':' && linkTarget[2] == '\\')
-            {
-                if (!linkTarget.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                if (!TryReadMountPointSubstituteName(junctionFullPath, out string? subName) ||
+                    string.IsNullOrWhiteSpace(subName))
                 {
-                    throw CreateError(
-                        SysBackErrorId.WimFailed,
-                        OperationPhase.WindowsApplied,
-                        $"System junction '{rel}' points to '{linkTarget}' instead of expected '{expectedPrefix}...' (WIM_FLAG_NO_RP_FIX invariant violated).");
+                    continue;
+                }
+
+                // Already pointing to \??\C:\... or C:\... -> nothing to repair
+                if (subName.StartsWith(expectedNtPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    subName.StartsWith(expectedDosPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Check if SubstituteName is \??\<WrongLetter>:\<rest> or <WrongLetter>:\<rest>
+                string? restAfterDrive = null;
+                if (subName.StartsWith(@"\??\", StringComparison.Ordinal) &&
+                    subName.Length >= 7 &&
+                    char.IsAsciiLetter(subName[4]) &&
+                    subName[5] == ':' &&
+                    subName[6] == '\\')
+                {
+                    restAfterDrive = subName[7..].TrimEnd('\\');
+                }
+                else if (subName.Length >= 3 &&
+                         char.IsAsciiLetter(subName[0]) &&
+                         subName[1] == ':' &&
+                         subName[2] == '\\')
+                {
+                    restAfterDrive = subName[3..].TrimEnd('\\');
+                }
+
+                if (restAfterDrive is null)
+                {
+                    continue;
+                }
+
+                // Only rewrite if it targets the expected built-in Windows relative directory (or an existing directory inside restored Windows volume)
+                bool matchesExpectedTarget = string.Equals(restAfterDrive, expectedTargetRel, StringComparison.OrdinalIgnoreCase) ||
+                    Directory.Exists(Path.Combine(trimmedRoot, restAfterDrive));
+                if (!matchesExpectedTarget)
+                {
+                    continue;
+                }
+
+                string targetSubPath = string.IsNullOrWhiteSpace(restAfterDrive) ? expectedTargetRel : restAfterDrive;
+                string newPrintName = $"{expectedUpper}:\\{targetSubPath}";
+                string newSubstituteName = $@"\??\{newPrintName}";
+                if (TryWriteMountPointJunctionTarget(junctionFullPath, newSubstituteName, newPrintName))
+                {
+                    repairedCount++;
+                }
+            }
+            catch
+            {
+                // Best-effort repair on optional legacy compatibility junction; never abort OS restore after Windows files are applied!
+            }
+        }
+
+        return repairedCount;
+    }
+
+    private static bool TryReadMountPointSubstituteName(string junctionDirPath, out string? substituteName)
+    {
+        substituteName = null;
+        const uint FileReadAttributes = 0x00000080;
+        const uint ShareAll = 0x00000001 | 0x00000002 | 0x00000004;
+        const uint OpenExisting = 3;
+        const uint BackupAndOpenReparse = 0x02000000 | 0x00200000;
+        const uint FsctlGetReparsePoint = 0x000900A8;
+        const uint IoReparseTagMountPoint = 0xA0000003;
+
+        using SafeFileHandle h = CreateFileW(
+            junctionDirPath,
+            FileReadAttributes,
+            ShareAll,
+            IntPtr.Zero,
+            OpenExisting,
+            BackupAndOpenReparse,
+            IntPtr.Zero);
+
+        if (h.IsInvalid)
+        {
+            return false;
+        }
+
+        byte[] outBuf = new byte[4096];
+        if (!DeviceIoControlBytes(h, FsctlGetReparsePoint, null, 0, outBuf, outBuf.Length, out int returned, IntPtr.Zero) ||
+            returned < 16)
+        {
+            return false;
+        }
+
+        uint tag = BitConverter.ToUInt32(outBuf, 0);
+        if (tag != IoReparseTagMountPoint)
+        {
+            return false;
+        }
+
+        ushort subOff = BitConverter.ToUInt16(outBuf, 8);
+        ushort subLen = BitConverter.ToUInt16(outBuf, 10);
+        if (16 + subOff + subLen > returned)
+        {
+            return false;
+        }
+
+        substituteName = Encoding.Unicode.GetString(outBuf, 16 + subOff, subLen);
+        return true;
+    }
+
+    private static bool TryWriteMountPointJunctionTarget(string junctionDirPath, string substituteName, string printName)
+    {
+        const uint GenericWrite = 0x40000000;
+        const uint ShareAll = 0x00000001 | 0x00000002 | 0x00000004;
+        const uint OpenExisting = 3;
+        const uint BackupAndOpenReparse = 0x02000000 | 0x00200000;
+        const uint FsctlSetReparsePoint = 0x000900A4;
+        const uint IoReparseTagMountPoint = 0xA0000003;
+
+        FileAttributes origAttrs = FileAttributes.Directory;
+        bool hadReadOnly = false;
+        try
+        {
+            origAttrs = File.GetAttributes(junctionDirPath);
+            if ((origAttrs & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(junctionDirPath, origAttrs & ~FileAttributes.ReadOnly);
+                hadReadOnly = true;
+            }
+        }
+        catch
+        {
+            // Ignore attribute pre-read failure
+        }
+
+        try
+        {
+            byte[] subBytes = Encoding.Unicode.GetBytes(substituteName);
+            byte[] prnBytes = Encoding.Unicode.GetBytes(printName);
+            ushort subLen = checked((ushort)subBytes.Length);
+            ushort prnOff = checked((ushort)(subLen + 2));
+            ushort prnLen = checked((ushort)prnBytes.Length);
+            ushort dataLen = checked((ushort)(8 + subLen + 2 + prnLen + 2));
+            byte[] inBuf = new byte[8 + dataLen];
+
+            BitConverter.GetBytes(IoReparseTagMountPoint).CopyTo(inBuf, 0);
+            BitConverter.GetBytes(dataLen).CopyTo(inBuf, 4);
+            BitConverter.GetBytes((ushort)0).CopyTo(inBuf, 8);
+            BitConverter.GetBytes(subLen).CopyTo(inBuf, 10);
+            BitConverter.GetBytes(prnOff).CopyTo(inBuf, 12);
+            BitConverter.GetBytes(prnLen).CopyTo(inBuf, 14);
+            Array.Copy(subBytes, 0, inBuf, 16, subLen);
+            Array.Copy(prnBytes, 0, inBuf, 16 + prnOff, prnLen);
+
+            using SafeFileHandle h = CreateFileW(
+                junctionDirPath,
+                GenericWrite,
+                ShareAll,
+                IntPtr.Zero,
+                OpenExisting,
+                BackupAndOpenReparse,
+                IntPtr.Zero);
+
+            if (h.IsInvalid)
+            {
+                return false;
+            }
+
+            return DeviceIoControlBytes(h, FsctlSetReparsePoint, inBuf, inBuf.Length, null, 0, out _, IntPtr.Zero);
+        }
+        finally
+        {
+            if (hadReadOnly)
+            {
+                try
+                {
+                    File.SetAttributes(junctionDirPath, origAttrs);
+                }
+                catch
+                {
+                    // Ignore restore attribute error
                 }
             }
         }
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControlBytes(
+        SafeFileHandle hDevice,
+        uint dwIoControlCode,
+        byte[]? lpInBuffer,
+        int nInBufferSize,
+        byte[]? lpOutBuffer,
+        int nOutBufferSize,
+        out int lpBytesReturned,
+        IntPtr lpOverlapped);
 
     private static (bool Deployed, string? Warning, IReadOnlyList<string> ManualSteps) TryDeployPostRestoreOffline(
         string windowsRootPath,

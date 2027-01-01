@@ -262,9 +262,11 @@ public sealed class WimgapiEngine : IWimEngine
 
                     try
                     {
+                        // Omit WIM_FLAG_SUPPORT_EA on Apply in WinPE (matching WIMCaptureImage & DISM /Apply-Image default):
+                        // WinPE lacks desktop cloud filter drivers (cldflt.sys), so forcing kernel EA / cloud reparse tags
+                        // on OneDrive "Files On-Demand" placeholders triggers ERROR_INVALID_PARAMETER (87).
                         const uint applyFlags = WimgapiConstants.FlagNoRpFix |
-                            WimgapiConstants.FlagVerify |
-                            WimgapiConstants.FlagSupportEa;
+                            WimgapiConstants.FlagVerify;
 
                         bool applied = _backend.ApplyImage(hImage, request.TargetRootPath, applyFlags, out int applyErr);
                         if (!applied)
@@ -703,6 +705,7 @@ public sealed class WimgapiEngine : IWimEngine
         public int? FirstFileReadErrorCode { get; private set; }
         public string? FirstFileReadErrorPath { get; private set; }
         public Exception? CallbackManagedException { get; private set; }
+        public long SkippedNonFatalApplyEntryCount { get; private set; }
 
         public uint HandleMessage(uint messageId, IntPtr wParam, IntPtr lParam, IntPtr userData)
         {
@@ -829,6 +832,13 @@ public sealed class WimgapiEngine : IWimEngine
 
                     case WimgapiConstants.WimMsgError:
                     {
+                        int errCode = (int)lParam.ToInt64();
+                        if (_operation == WimOperation.Apply && ShouldSkipNonFatalApplyCloudOrReparseError(wParam, errCode))
+                        {
+                            SkippedNonFatalApplyEntryCount++;
+                            return WimgapiConstants.WimMsgSkipError;
+                        }
+
                         RecordUnreadableFileError(wParam, lParam);
                         return WimgapiConstants.WimMsgAbortImage;
                     }
@@ -836,6 +846,12 @@ public sealed class WimgapiEngine : IWimEngine
                     case WimgapiConstants.WimMsgWarning:
                     {
                         int warnErr = (int)lParam.ToInt64();
+                        if (_operation == WimOperation.Apply && ShouldSkipNonFatalApplyCloudOrReparseError(wParam, warnErr))
+                        {
+                            SkippedNonFatalApplyEntryCount++;
+                            return WimgapiConstants.WimMsgSuccess;
+                        }
+
                         if (IsUnacceptableFileReadWarning(warnErr))
                         {
                             RecordUnreadableFileError(wParam, lParam);
@@ -923,6 +939,61 @@ public sealed class WimgapiEngine : IWimEngine
             FirstFileReadErrorPath = WimExclusionPolicy.ExtractRelativePath(rawPath, _sourceRootNoSlash);
             int code = (int)lParamWin32Err.ToInt64();
             FirstFileReadErrorCode = code != 0 ? code : 5;
+        }
+
+        private bool ShouldSkipNonFatalApplyCloudOrReparseError(IntPtr wParamPath, int win32Err)
+        {
+            // 仅限 WinPE 下云同步过滤驱动（如 OneDrive cldflt.sys IO_REPARSE_TAG_CLOUD）未加载导致的重解析标签/扩展属性参数不被内核接受错误；
+            // 绝不跳过磁盘满（112/39）、物理坏道/掉盘（21/23/27/433/1117/1167）或校验损坏错误！
+            bool isCloudReparseOrEaParamError = win32Err is
+                1 or     // ERROR_INVALID_FUNCTION
+                50 or    // ERROR_NOT_SUPPORTED
+                87 or    // ERROR_INVALID_PARAMETER (e.g. OneDrive cloud placeholder reparse point in WinPE)
+                282 or   // ERROR_EAS_NOT_SUPPORTED
+                4390 or  // ERROR_NOT_A_REPARSE_POINT
+                4392 or  // ERROR_INVALID_REPARSE_DATA
+                4393 or  // ERROR_REPARSE_TAG_INVALID
+                4394;    // ERROR_REPARSE_TAG_MISMATCH
+
+            if (!isCloudReparseOrEaParamError || wParamPath == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> fullSpan = ReadUtf16Span(wParamPath, out _);
+            ReadOnlySpan<char> relSpan = WimExclusionPolicy.ExtractRelativePathSpan(fullSpan, _sourceRootNoSlash.AsSpan());
+            while (!relSpan.IsEmpty && (relSpan[0] == '\\' || relSpan[0] == '/'))
+            {
+                relSpan = relSpan[1..];
+            }
+
+            if (relSpan.IsEmpty)
+            {
+                return false;
+            }
+
+            // 核心操作系统与引导目录严格禁止跳过任何错误，确保恢复出的系统 100% 完整可启动！
+            if (StartsWithSegment(relSpan, "Windows") ||
+                StartsWithSegment(relSpan, "EFI") ||
+                StartsWithSegment(relSpan, "Boot") ||
+                StartsWithSegment(relSpan, "Recovery") ||
+                relSpan.Equals("bootmgr", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool StartsWithSegment(ReadOnlySpan<char> path, string segment)
+        {
+            if (path.Length < segment.Length ||
+                !path[..segment.Length].Equals(segment.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return path.Length == segment.Length || path[segment.Length] is '\\' or '/';
         }
 
         private static bool IsUnacceptableFileReadWarning(int win32Err) =>

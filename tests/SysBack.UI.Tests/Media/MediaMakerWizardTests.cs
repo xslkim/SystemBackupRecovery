@@ -47,7 +47,7 @@ public sealed class MediaMakerWizardTests
         }
 
         Assert.Empty(violations);
-        Assert.Equal("v1.0.0-rc15", MainForm.GetDisplayVersionTag());
+        Assert.Equal("v1.0.0-rc17", MainForm.GetDisplayVersionTag());
 
         RunOnSta(() =>
         {

@@ -384,6 +384,17 @@ public sealed class DryRunWizardView : UserControl
         };
         partitionSubPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
+        var diskGroupPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            ColumnCount = 1,
+            Margin = Padding.Empty
+        };
+        diskGroupPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
         foreach (DiskInfo disk in snap.Disks.OrderBy(d => d.DiskNumber))
         {
             bool isProtected = RePlanningHelper.IsDiskProtectedFromSelection(
@@ -396,7 +407,7 @@ public sealed class DryRunWizardView : UserControl
 
             if (isProtected)
             {
-                panel.Controls.Add(new Label
+                diskGroupPanel.Controls.Add(new Label
                 {
                     AutoSize = true,
                     ForeColor = SystemColors.GrayText,
@@ -424,8 +435,10 @@ public sealed class DryRunWizardView : UserControl
                     UpdateStep2NextEnabled();
                 }
             };
-            panel.Controls.Add(diskRadio);
+            diskGroupPanel.Controls.Add(diskRadio);
         }
+
+        panel.Controls.Add(diskGroupPanel);
 
         panel.Controls.Add(new Label
         {
@@ -434,6 +447,17 @@ public sealed class DryRunWizardView : UserControl
             Text = "2. 选择要演练预览的恢复方式（均不预先选中）：",
             Margin = new Padding(0, 8, 0, 6)
         });
+
+        var modeGroupPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            ColumnCount = 1,
+            Margin = Padding.Empty
+        };
+        modeGroupPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
         var modeARadio = new RadioButton
         {
@@ -470,8 +494,9 @@ public sealed class DryRunWizardView : UserControl
             }
         };
 
-        panel.Controls.Add(modeARadio);
-        panel.Controls.Add(modeBRadio);
+        modeGroupPanel.Controls.Add(modeARadio);
+        modeGroupPanel.Controls.Add(modeBRadio);
+        panel.Controls.Add(modeGroupPanel);
         panel.Controls.Add(partitionSubPanel);
         return panel;
     }
@@ -479,6 +504,9 @@ public sealed class DryRunWizardView : UserControl
     private void RebuildManualModeAPartitionSelectors(DeviceSnapshot snap, TableLayoutPanel host)
     {
         host.Controls.Clear();
+        _manualWinPartGuid = null;
+        _manualEspPartGuid = null;
+
         if (_manualMode != RecoveryModeSelection.ModeAOnlyWindows || _manualDiskNumber is not int diskNum)
         {
             host.Visible = false;
@@ -493,6 +521,20 @@ public sealed class DryRunWizardView : UserControl
         }
 
         host.Visible = true;
+        List<PartitionInfo> winCandidates = disk.Partitions
+            .Where(p => p.TypeGuid == LayoutConstants.GptBasicDataTypeGuid && p.UniqueGuid.HasValue)
+            .ToList();
+        List<PartitionInfo> espCandidates = disk.Partitions
+            .Where(p => p.TypeGuid == LayoutConstants.GptEspTypeGuid && p.UniqueGuid.HasValue)
+            .ToList();
+
+        if (disk.PartitionStyle != PartitionStyle.Gpt || winCandidates.Count == 0 || espCandidates.Count == 0)
+        {
+            host.Controls.Add(CreateBannerLabel(
+                "[!] 当前这块硬盘上未找到现成的系统分区或启动分区（原分区可能已被删除或分区表已清空），无法模拟仅覆盖单个分区；请改选上方的“清空整块硬盘并恢复”进行预览。"));
+            return;
+        }
+
         host.Controls.Add(new Label
         {
             AutoSize = true,
@@ -501,13 +543,7 @@ public sealed class DryRunWizardView : UserControl
             Margin = new Padding(0, 0, 0, 4)
         });
 
-        List<PartitionInfo> winCandidates = disk.Partitions
-            .Where(p => p.TypeGuid == LayoutConstants.GptBasicDataTypeGuid && p.UniqueGuid.HasValue)
-            .ToList();
-        List<PartitionInfo> espCandidates = disk.Partitions
-            .Where(p => p.TypeGuid == LayoutConstants.GptEspTypeGuid && p.UniqueGuid.HasValue)
-            .ToList();
-
+        var winGroup = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown };
         foreach (PartitionInfo wp in winCandidates)
         {
             VolumeInfo? vol = RePlanningHelper.FindSingleExtentVolume(snap, diskNum, wp);
@@ -525,8 +561,10 @@ public sealed class DryRunWizardView : UserControl
                     UpdateStep2NextEnabled();
                 }
             };
-            host.Controls.Add(rb);
+            winGroup.Controls.Add(rb);
         }
+
+        host.Controls.Add(winGroup);
 
         if (espCandidates.Count > 0)
         {
@@ -735,6 +773,13 @@ public sealed class DryRunWizardView : UserControl
                 return "未找到位于目标分区范围外的可写暂存盘用于留档原启动分区。";
             }
 
+            SourcePartition? srcWinMeta = _verifiedLease.Manifest.Source.Partitions
+                .FirstOrDefault(p => p.Role == SourcePartitionRole.Windows);
+            bool matchesOriginalWinPart = srcWinMeta is not null &&
+                winPart.UniqueGuid == srcWinMeta.UniqueGuid &&
+                winPart.OffsetBytes == srcWinMeta.OffsetBytes &&
+                winPart.LengthBytes == srcWinMeta.LengthBytes;
+
             PlanningEvaluationResult<OperationPlan> eval = OperationPlanBuilder.BuildRestoreModeAPlan(new RestoreModeAPlanRequest
             {
                 Snapshot = snap,
@@ -751,6 +796,7 @@ public sealed class DryRunWizardView : UserControl
                     ? _verifiedLease.Manifest.Source.LogicalSectorSize
                     : null,
                 RequiredMinimumWindowsPartitionBytes = _verifiedLease.Manifest.BlockImage?.SourcePartitionLengthBytes,
+                TargetMatchesSourceWindowsPartitionIdentity = matchesOriginalWinPart,
                 EspArchiveDestinationDiskNumber = aux.DiskNumber,
                 EspArchiveDestinationRange = aux.VolumeRange
             });

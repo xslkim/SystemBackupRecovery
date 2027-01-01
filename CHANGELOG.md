@@ -4,6 +4,29 @@
 
 ---
 
+## [1.0.0-rc17] - 2027-01-01（未签名测试版 / 候选验收版）
+
+### 自动就地修正历史系统兼容联接点（`Documents and Settings` 等）盘符偏差，避免 `Phase=WindowsApplied` 写完系统后中止恢复
+
+- **将恢复完成后的系统兼容联接点检查升级为自动就地修正（`RestoreCoordinator.RepairSystemCompatibilityJunctionsBestEffort`）**：
+  - 根因：部分电脑原厂或早期由第三方 PE 工具部署安装 Windows 时，`Documents and Settings`、`Users\Default User`、`ProgramData\Application Data` 等历史兼容目录联接点（`IO_REPARSE_TAG_MOUNT_POINT`）内部本身指向了当初装机时的非 `C:` 盘符（如 `D:\Users` 或 `W:\Users`）；在启用 `WIM_FLAG_NO_RP_FIX` 原样还原完 100% 系统文件（`Phase=WindowsApplied`）后，旧版后置断言发现其前缀不是 `C:\` 便直接抛出 `WIM_FLAG_NO_RP_FIX invariant violated` 中止了最后的盘符注册表修正与 `bcdboot` 引导创建；
+  - 修复：在不跟随重解析点的前提下（`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`），通过 `FSCTL_GET_REPARSE_POINT` / `FSCTL_SET_REPARSE_POINT` 自动将该类内置兼容联接点就地修正回目标系统盘符（如 `\??\C:\Users`），并在独立启动修复工具中同步接入该修正，绝不因历史兼容联接点盘符偏差阻断整机恢复。
+
+---
+
+## [1.0.0-rc16] - 2027-01-01（未签名测试版 / 候选验收版）
+
+### 修复 WinPE 下恢复含 OneDrive 云端按需占位文件的 `.wim` 备份时报 `Win32 error 87` 及恢复向导单选分组问题
+
+- **兼容恢复含 OneDrive / 云同步按需占位文件（`IO_REPARSE_TAG_CLOUD`）的 `.wim` 系统备份**：
+  - 根因：Windows 10/11 登录 OneDrive“按需文件”后，用户目录下的云端占位图带有专属云过滤重解析标签与内核扩展属性；在精简 WinPE 环境中因未加载桌面 `cldflt.sys` 云过滤驱动，调用 `WIMApplyImage` 还原该类云重解析标签时内核会返回 `ERROR_INVALID_PARAMETER (87)`，此前严苛的回调策略直接返回 `WIM_MSG_ABORT_IMAGE` 导致整机恢复中止；
+  - 修复：`WIMApplyImage` 移除 WinPE 下不兼容的 `WIM_FLAG_SUPPORT_EA` 标志（与 `WIMCaptureImage` 及微软 `DISM /Apply-Image` 默认行为对齐），并在还原回调中对非操作系统核心目录（严格保护 `Windows\`、`EFI\`、`Boot\`、`Recovery\` 及所有磁盘满/坏道/掉盘错误仍立即中止）遇到的云重解析标签/扩展属性不支持错误（`87` / `50` / `4392` 等）返回官方 `WIM_MSG_SKIP_ERROR (0xFFFFFFFE)` 安全放行，开机进入桌面后 OneDrive 会自动补齐云同步占位状态。
+- **修复恢复向导与演练向导第 2 步手动模式单选框互斥串组及原系统分区损坏为 `RAW` 时的模式 A 支持**：
+  - 将“1. 选择目标硬盘”与“2. 选择恢复方式”隔离至独立单选容器，消除点击恢复方式时意外取消目标硬盘勾选的问题，并在原硬盘分区已被删除时明确提示需使用“清空整块硬盘并恢复”；
+  - 当原系统分区文件系统已损坏为 `RAW`、但 GPT 分区身份与备份记录的原系统分区完全一致时，仍允许执行模式 A（只恢复 Windows，保留同盘其他资料分区）。
+
+---
+
 ## [1.0.0-rc15] - 2027-01-01（未签名测试版 / 候选验收版）
 
 ### 双引擎备份与恢复架构（极速整分区块级 `.sbk` + 文件级兼容 `.wim`）

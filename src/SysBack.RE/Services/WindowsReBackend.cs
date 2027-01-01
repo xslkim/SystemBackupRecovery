@@ -577,11 +577,12 @@ public sealed class WindowsReBackend : IRecoveryWriteBackend, IReToolsBackend
                 Path.Combine(repairWorkDir, "esp-archive"));
             await WriteBootStepResultAsync(opId, 1, "archive-existing-esp", OperationPhase.WriteStarted, cancellationToken).ConfigureAwait(false);
 
-            // Step 2: Verify or repair offline SYSTEM\MountedDevices
+            // Step 2: Verify or repair offline SYSTEM\MountedDevices & compatibility junctions
             stageProgress?.Report("正在核对目标 Windows 系统盘符记录…");
             await WriteBootStepIntentAsync(opId, 2, "verify-mounted-devices", OperationPhase.WindowsApplied, cancellationToken).ConfigureAwait(false);
             var mountedService = new OfflineMountedDevicesService();
             char expectedDrive = mountedService.TryReadOfflineWindowsDriveLetter(bound.WindowsRootPath, windowsPartitionGuid) ?? 'C';
+            _ = RestoreCoordinator.RepairSystemCompatibilityJunctionsBestEffort(bound.WindowsRootPath, expectedDrive);
             MountedDevicesFixResult mdResult = mountedService.VerifyOrPatchOfflineDriveLetter(
                 bound.WindowsRootPath,
                 expectedDrive,

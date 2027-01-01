@@ -208,6 +208,64 @@ public sealed class RestoreCoordinatorTests : IDisposable
         Assert.NotEmpty(interrupted.ModifiedScopeDescriptions);
     }
 
+    [Fact]
+    public void RepairSystemCompatibilityJunctionsBestEffort_RewritesLeakedDriveLetterOnDocumentsAndSettingsToExpectedDrive()
+    {
+        string simWinRoot = Path.Combine(_sandboxRoot, "junction-fix-win");
+        Directory.CreateDirectory(Path.Combine(simWinRoot, "Users"));
+        string docsAndSettings = Path.Combine(simWinRoot, "Documents and Settings");
+
+        // Simulate a system where 'Documents and Settings' pointed to W:\Users or D:\Users (from PE install or temporary mount)
+        CreateTestNtfsJunction(docsAndSettings, @"\??\W:\Users", @"W:\Users");
+
+        int repaired = RestoreCoordinator.RepairSystemCompatibilityJunctionsBestEffort(simWinRoot, 'C');
+        Assert.Equal(1, repaired);
+
+        string? actualLinkTarget = new DirectoryInfo(docsAndSettings).LinkTarget;
+        Assert.Equal(@"C:\Users", actualLinkTarget, ignoreCase: true);
+
+        // Second run is idempotent (0 changes needed)
+        Assert.Equal(0, RestoreCoordinator.RepairSystemCompatibilityJunctionsBestEffort(simWinRoot, 'C'));
+
+        // Clean up junction safely without recursing into target
+        Directory.Delete(docsAndSettings, recursive: false);
+    }
+
+    private static void CreateTestNtfsJunction(string dir, string substituteName, string printName)
+    {
+        Directory.CreateDirectory(dir);
+        byte[] sub = Encoding.Unicode.GetBytes(substituteName);
+        byte[] prn = Encoding.Unicode.GetBytes(printName);
+        ushort subLen = (ushort)sub.Length;
+        ushort prnOff = (ushort)(subLen + 2);
+        ushort prnLen = (ushort)prn.Length;
+        ushort dataLen = (ushort)(8 + subLen + 2 + prnLen + 2);
+        byte[] buf = new byte[8 + dataLen];
+        BitConverter.GetBytes(0xA0000003u).CopyTo(buf, 0);
+        BitConverter.GetBytes(dataLen).CopyTo(buf, 4);
+        BitConverter.GetBytes((ushort)0).CopyTo(buf, 8);
+        BitConverter.GetBytes(subLen).CopyTo(buf, 10);
+        BitConverter.GetBytes(prnOff).CopyTo(buf, 12);
+        BitConverter.GetBytes(prnLen).CopyTo(buf, 14);
+        Array.Copy(sub, 0, buf, 16, subLen);
+        Array.Copy(prn, 0, buf, 16 + prnOff, prnLen);
+
+        using var h = CreateJunctionFileW(dir, 0x40000000u, 7u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+        if (h.IsInvalid || !JunctionDeviceIoControl(h, 0x000900A4u, buf, buf.Length, null, 0, out _, IntPtr.Zero))
+        {
+            throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateJunctionFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool JunctionDeviceIoControl(
+        Microsoft.Win32.SafeHandles.SafeFileHandle hDevice, uint dwIoControlCode, byte[]? lpInBuffer, int nInBufferSize, byte[]? lpOutBuffer, int nOutBufferSize, out int lpBytesReturned, IntPtr lpOverlapped);
+
     private RestoreCoordinator CreateCoordinator(
         IStorageExecutor storageExecutor,
         IWimEngine wimEngine,

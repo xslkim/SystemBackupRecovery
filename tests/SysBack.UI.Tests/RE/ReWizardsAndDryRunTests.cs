@@ -634,6 +634,86 @@ public sealed class ReWizardsAndDryRunTests
         });
     }
 
+    [Fact]
+    public void Step2ManualSelection_DiskRadioAndModeRadiosAreIndependentGroups_DoNotUncheckEachOther_AndExplainMissingPartitionsForModeA()
+    {
+        RunOnSta(() =>
+        {
+            // Disk 0 has NO matching original partition GUID (simulating user wiped/deleted partitions on Disk 0)
+            DeviceSnapshot baseSnap = CreateLockedWinAndUnrecognizedTargetDiskSnapshot();
+            DeviceSnapshot wipedDisk0Snap = baseSnap with
+            {
+                Disks = baseSnap.Disks.Select(d => d.DiskNumber == 0 ? d with { Partitions = [] } : d).ToArray(),
+                Volumes = baseSnap.Volumes.Where(v => v.DiskExtents.Count == 0 || v.DiskExtents[0].DiskNumber != 0).ToArray()
+            };
+
+            var workspace = new FakeReShellWorkspace(wipedDisk0Snap);
+            var backend = new FakeReFullBackend(workspace);
+
+            using var host = new Form { Size = new Size(1024, 768) };
+            var wiz = new RecoveryWizardView(workspace, backend, onReturnHome: () => { });
+            host.Controls.Add(wiz);
+            host.Show();
+            Application.DoEvents();
+
+            SendKeysOrSelectCard(wiz.BackupCards[0]);
+            wiz.Shell.NextButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.Equal(RecoveryWizardStep.SelectTargetAndMode, wiz.CurrentStep);
+            Assert.Null(wiz.ActiveRecommendationCard);
+
+            List<RadioButton> allRadios = FindAllControlsRecursive<RadioButton>(wiz.Shell.BodyPanel);
+            RadioButton disk0Radio = Assert.Single(allRadios, r => r.Text.Contains("硬盘 #0", StringComparison.Ordinal));
+            RadioButton modeARadio = Assert.Single(allRadios, r => r.Text.Contains(UiTerminologyCatalog.ModeADisplayName, StringComparison.Ordinal));
+            RadioButton modeBRadio = Assert.Single(allRadios, r => r.Text.Contains(UiTerminologyCatalog.ModeBDisplayName, StringComparison.Ordinal));
+
+            // 1. Click Disk #0, then click Mode A -> Disk #0 MUST remain Checked!
+            disk0Radio.Checked = true;
+            Application.DoEvents();
+            Assert.True(disk0Radio.Checked);
+
+            modeARadio.Checked = true;
+            Application.DoEvents();
+            Assert.True(disk0Radio.Checked, "Selecting Mode A radio button must NOT uncheck Disk #0 radio button!");
+            Assert.True(modeARadio.Checked);
+            Assert.False(wiz.Shell.NextButton.Enabled);
+
+            // Because Disk #0 has 0 existing Windows/ESP partitions, an explicit Chinese explanation banner MUST be shown
+            string visibleText = CollectVisibleText(wiz.Shell.BodyPanel);
+            Assert.Contains("未找到现成的系统分区或启动分区", visibleText, StringComparison.Ordinal);
+            AssertNoForbiddenTermsInVisibleControls(wiz);
+
+            // 2. Switch to Mode B -> BOTH Disk #0 and Mode B stay Checked, and Next button enables cleanly
+            modeBRadio.Checked = true;
+            Application.DoEvents();
+            Assert.True(disk0Radio.Checked);
+            Assert.True(modeBRadio.Checked);
+            Assert.False(modeARadio.Checked);
+            Assert.True(wiz.Shell.NextButton.Enabled);
+        });
+    }
+
+    private static List<T> FindAllControlsRecursive<T>(Control root) where T : Control
+    {
+        var list = new List<T>();
+        void Visit(Control c)
+        {
+            if (c is T match)
+            {
+                list.Add(match);
+            }
+
+            foreach (Control child in c.Controls)
+            {
+                Visit(child);
+            }
+        }
+
+        Visit(root);
+        return list;
+    }
+
     private static void InvokeOnKeyDown(Control control, Keys key)
     {
         MethodInfo? onKeyDown = typeof(Control).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
