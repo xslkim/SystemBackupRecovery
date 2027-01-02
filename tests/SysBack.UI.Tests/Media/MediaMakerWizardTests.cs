@@ -58,6 +58,54 @@ public sealed class MediaMakerWizardTests
     }
 
     [Fact]
+    public void EnsureHydratedRePublishDirectory_ReconstructsSelfContainedReFromDeduplicatedPackage_WithoutVssOrAppFiles()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "SysBackHydrateRe_" + Guid.NewGuid().ToString("N")[..10]);
+        string appDir = Path.Combine(tempRoot, "App");
+        string reSlimDir = Path.Combine(tempRoot, "RE");
+        string cacheDir = Path.Combine(tempRoot, "Cache");
+        Directory.CreateDirectory(Path.Combine(appDir, "zh-Hans"));
+        Directory.CreateDirectory(reSlimDir);
+
+        try
+        {
+            File.WriteAllText(Path.Combine(appDir, "coreclr.dll"), "runtime");
+            File.WriteAllText(Path.Combine(appDir, "System.Windows.Forms.dll"), "winforms");
+            File.WriteAllText(Path.Combine(appDir, "SysBack.Core.dll"), "core");
+            File.WriteAllText(Path.Combine(appDir, "SysBack.App.exe"), "app-exe");
+            File.WriteAllText(Path.Combine(appDir, "SysBack.App.dll"), "app-dll");
+            File.WriteAllText(Path.Combine(appDir, "SysBack.Vss.Native.dll"), "vss-native");
+            File.WriteAllText(Path.Combine(appDir, "zh-Hans", "System.Windows.Forms.resources.dll"), "zh-res");
+
+            File.WriteAllText(Path.Combine(reSlimDir, "SysBack.RE.exe"), "re-exe");
+            File.WriteAllText(Path.Combine(reSlimDir, "SysBack.RE.dll"), "re-dll");
+            File.WriteAllText(Path.Combine(reSlimDir, "SysBack.RE.deps.json"), "{}");
+            File.WriteAllText(Path.Combine(reSlimDir, "SysBack.RE.runtimeconfig.json"), "{}");
+
+            string hydrated = WindowsMediaMakerBackend.EnsureHydratedRePublishDirectory(reSlimDir, appDir, cacheDir);
+
+            Assert.NotEqual(reSlimDir, hydrated);
+            Assert.True(File.Exists(Path.Combine(hydrated, "SysBack.RE.exe")));
+            Assert.True(File.Exists(Path.Combine(hydrated, "SysBack.RE.dll")));
+            Assert.True(File.Exists(Path.Combine(hydrated, "coreclr.dll")));
+            Assert.True(File.Exists(Path.Combine(hydrated, "System.Windows.Forms.dll")));
+            Assert.True(File.Exists(Path.Combine(hydrated, "SysBack.Core.dll")));
+            Assert.True(File.Exists(Path.Combine(hydrated, "zh-Hans", "System.Windows.Forms.resources.dll")));
+
+            Assert.False(File.Exists(Path.Combine(hydrated, "SysBack.Vss.Native.dll")));
+            Assert.False(File.Exists(Path.Combine(hydrated, "SysBack.App.exe")));
+            Assert.False(File.Exists(Path.Combine(hydrated, "SysBack.App.dll")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void Win32AuthenticodeVerifier_RejectsUnsignedOrTamperedBinary_AndAcceptsGenuineMicrosoftSignedBinary()
     {
         var verifier = new Win32AuthenticodeSignatureVerifier();

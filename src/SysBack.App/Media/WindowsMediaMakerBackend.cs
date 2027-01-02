@@ -604,34 +604,48 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
 
     private static string LocateRePublishDirectory()
     {
+        string? rawReDir = null;
         string bundled = Path.Combine(AppContext.BaseDirectory, "RE");
         if (File.Exists(Path.Combine(bundled, "SysBack.RE.exe")))
         {
-            return bundled;
+            rawReDir = bundled;
+        }
+        else
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null)
+            {
+                string siblingRe = Path.Combine(dir.FullName, "RE");
+                if (File.Exists(Path.Combine(siblingRe, "SysBack.RE.exe")))
+                {
+                    rawReDir = siblingRe;
+                    break;
+                }
+
+                string pub = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64\publish");
+                if (File.Exists(Path.Combine(pub, "SysBack.RE.exe")))
+                {
+                    rawReDir = pub;
+                    break;
+                }
+
+                string bin = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64");
+                if (File.Exists(Path.Combine(bin, "SysBack.RE.exe")))
+                {
+                    rawReDir = bin;
+                    break;
+                }
+
+                dir = dir.Parent;
+            }
         }
 
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
+        if (rawReDir is not null)
         {
-            string siblingRe = Path.Combine(dir.FullName, "RE");
-            if (File.Exists(Path.Combine(siblingRe, "SysBack.RE.exe")))
-            {
-                return siblingRe;
-            }
-
-            string pub = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64\publish");
-            if (File.Exists(Path.Combine(pub, "SysBack.RE.exe")))
-            {
-                return pub;
-            }
-
-            string bin = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64");
-            if (File.Exists(Path.Combine(bin, "SysBack.RE.exe")))
-            {
-                return bin;
-            }
-
-            dir = dir.Parent;
+            return EnsureHydratedRePublishDirectory(
+                rawReDir,
+                AppContext.BaseDirectory,
+                AdkProvisioningService.GetUnifiedTempCacheRoot());
         }
 
         throw new SysBackException(new SysBackError
@@ -641,6 +655,101 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
             Advice = "未找到救援环境程序目录（SysBack.RE.exe），请确认程序发布包完整，或导入已生成的救援启动目录。",
             Detail = "SysBack.RE publish directory not found."
         });
+    }
+
+    public static string EnsureHydratedRePublishDirectory(
+        string reSourceDir,
+        string appRuntimeDirectory,
+        string cacheRootDirectory)
+    {
+        if (File.Exists(Path.Combine(reSourceDir, "coreclr.dll")) &&
+            File.Exists(Path.Combine(reSourceDir, "System.Windows.Forms.dll")))
+        {
+            return reSourceDir;
+        }
+
+        if (!File.Exists(Path.Combine(appRuntimeDirectory, "coreclr.dll")) ||
+            !File.Exists(Path.Combine(appRuntimeDirectory, "System.Windows.Forms.dll")))
+        {
+            return reSourceDir;
+        }
+
+        string keyInput = $"{HashFileOrZero(Path.Combine(reSourceDir, "SysBack.RE.exe"))}|{HashFileOrZero(Path.Combine(reSourceDir, "SysBack.RE.dll"))}";
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyInput))).ToLowerInvariant()[..12];
+        string hydratedDir = Path.Combine(cacheRootDirectory, "HydratedRE", key);
+
+        if (File.Exists(Path.Combine(hydratedDir, "SysBack.RE.exe")) &&
+            File.Exists(Path.Combine(hydratedDir, "coreclr.dll")) &&
+            File.Exists(Path.Combine(hydratedDir, "System.Windows.Forms.dll")))
+        {
+            return hydratedDir;
+        }
+
+        if (Directory.Exists(hydratedDir))
+        {
+            Directory.Delete(hydratedDir, recursive: true);
+        }
+
+        Directory.CreateDirectory(hydratedDir);
+        CopySharedDotNetRuntimeExcludingAppAndVss(appRuntimeDirectory, hydratedDir, isTopLevel: true);
+
+        foreach (string reFile in Directory.EnumerateFiles(reSourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            var fi = new FileInfo(reFile);
+            if ((fi.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                fi.Name.Contains("vss", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            File.Copy(reFile, Path.Combine(hydratedDir, fi.Name), overwrite: true);
+        }
+
+        return hydratedDir;
+    }
+
+    private static void CopySharedDotNetRuntimeExcludingAppAndVss(string sourceDir, string destDir, bool isTopLevel)
+    {
+        Directory.CreateDirectory(destDir);
+
+        foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            var fi = new FileInfo(file);
+            if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            if (fi.Name.StartsWith("SysBack.App.", StringComparison.OrdinalIgnoreCase) ||
+                fi.Name.Equals("SysBack.App", StringComparison.OrdinalIgnoreCase) ||
+                fi.Name.Contains("vss", StringComparison.OrdinalIgnoreCase) ||
+                fi.Extension.Equals(".pdb", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            File.Copy(file, Path.Combine(destDir, fi.Name), overwrite: true);
+        }
+
+        foreach (string subDir in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            var di = new DirectoryInfo(subDir);
+            if ((di.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                di.Name.Contains("vss", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (isTopLevel &&
+                (di.Name.Equals("RE", StringComparison.OrdinalIgnoreCase) ||
+                 di.Name.Equals("pe", StringComparison.OrdinalIgnoreCase) ||
+                 di.Name.Equals("PostRestore", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            CopySharedDotNetRuntimeExcludingAppAndVss(subDir, Path.Combine(destDir, di.Name), isTopLevel: false);
+        }
     }
 
     private static string? TryLocatePostRestorePublishDirectory()
