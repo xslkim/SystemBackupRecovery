@@ -579,6 +579,12 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
+            string siblingPeCandidate = Path.Combine(dir.FullName, @"pe\Build-SysBackPeMedia.ps1");
+            if (File.Exists(siblingPeCandidate))
+            {
+                return siblingPeCandidate;
+            }
+
             string repoCandidate = Path.Combine(dir.FullName, @"build\pe\Build-SysBackPeMedia.ps1");
             if (File.Exists(repoCandidate))
             {
@@ -607,6 +613,12 @@ public sealed class WindowsMediaMakerBackend : IMediaMakerBackend
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
+            string siblingRe = Path.Combine(dir.FullName, "RE");
+            if (File.Exists(Path.Combine(siblingRe, "SysBack.RE.exe")))
+            {
+                return siblingRe;
+            }
+
             string pub = Path.Combine(dir.FullName, @"src\SysBack.RE\bin\Release\net10.0-windows\win-x64\publish");
             if (File.Exists(Path.Combine(pub, "SysBack.RE.exe")))
             {

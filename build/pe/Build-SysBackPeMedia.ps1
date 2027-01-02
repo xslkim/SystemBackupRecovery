@@ -234,7 +234,11 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($PostRestorePublishDir)) {
         $postTargetInMount = Join-Path $mountDir "Program Files\SysBack\PostRestore"
         New-Item -ItemType Directory -Force -Path $postTargetInMount | Out-Null
-        Copy-Item -Path (Join-Path $PostRestorePublishDir "*") -Destination $postTargetInMount -Recurse -Force
+        Get-ChildItem -LiteralPath $PostRestorePublishDir -Force |
+            Where-Object { $_.Name -notin @("RE", "pe", "PostRestore") } |
+            ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination $postTargetInMount -Recurse -Force
+            }
         Clear-ReadOnlyAttributesRecursive -DirectoryPath $postTargetInMount
     }
 
